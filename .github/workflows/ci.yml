@@ -37,9 +37,10 @@ jobs:
   # this package's own and runs after it. `.ci/swift-ci local` runs the same checks on a developer's machine.
   ci:
     name: Checks
-    uses: g-cqd/swift-ci/.github/workflows/swift-ci.yml@07936b09eef98d5fcef4eac36a7c3f97de133e19 # swift-ci 07936b0
+    uses: g-cqd/swift-ci/.github/workflows/swift-ci.yml@dd7a22d4eb7dd8037e6737b7ca2d7c9fc5f1d3a4 # swift-ci dd7a22d
     permissions:
-      contents: write # reusable publish permission; this package publishes no archives
+      contents: read
+      actions: write # a save prunes the caches it replaces
 
   # ---------------------------------------------------------------------------
   # SE-0458 strict memory safety — the STAGED gate (ADR 0009, superseding ADR 0002).
@@ -788,7 +789,7 @@ jobs:
 
   scan:
     name: Code Scanning
-    uses: g-cqd/swift-ci/.github/workflows/code-scanning.yml@07936b09eef98d5fcef4eac36a7c3f97de133e19 # swift-ci 07936b0
+    uses: g-cqd/swift-ci/.github/workflows/code-scanning.yml@dd7a22d4eb7dd8037e6737b7ca2d7c9fc5f1d3a4 # swift-ci dd7a22d
     permissions:
       contents: read
       security-events: write
