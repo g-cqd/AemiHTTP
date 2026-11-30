@@ -112,13 +112,13 @@ func aemiDependency() -> Package.Dependency {
         return .package(path: local)
     }
     return .package(
-        url: "https://github.com/Aemi-Studio/aemi.git",
-        revision: "4a09fe9f7d8a0d3d3b0b406456e842eb7064a654"
+        url: "https://github.com/g-cqd/Aemi.git",
+        revision: "3086356640a9d5128a5fb460058c84c8ef1e7530"
     )
 }
 
 let package = Package(
-    name: "HTTP",
+    name: "AemiHTTP",
     platforms: [
         .macOS("15.6"),
         .iOS(.v18)
@@ -162,8 +162,8 @@ let package = Package(
         .target(
             name: "HTTPCore",
             dependencies: [
-                .product(name: "AemiKernels", package: "aemi"),
-                .product(name: "AemiKernel", package: "aemi")
+                .product(name: "AemiKernels", package: "Aemi"),
+                .product(name: "AemiKernel", package: "Aemi")
             ],
             path: "Sources/Core/HTTPCore"
         ),
@@ -181,7 +181,7 @@ let package = Package(
         .target(
             name: "HTTPConcurrency",
             dependencies: [
-                .product(name: "AemiRuntime", package: "aemi")
+                .product(name: "AemiRuntime", package: "Aemi")
             ],
             path: "Sources/Core/HTTPConcurrency"
         ),
@@ -213,7 +213,7 @@ let package = Package(
                 "HTTPCore",
                 "HTTPConcurrency",
                 "HTTPTransport",
-                .product(name: "AemiTestKit", package: "aemi")
+                .product(name: "AemiTestKit", package: "Aemi")
             ],
             path: "Sources/Testing/HTTPTestSupport"
         ),
@@ -226,8 +226,8 @@ let package = Package(
             name: "HTTP1",
             dependencies: [
                 "HTTPCore",
-                .product(name: "AemiKernel", package: "aemi"),
-                .product(name: "AemiKernels", package: "aemi")
+                .product(name: "AemiKernel", package: "Aemi"),
+                .product(name: "AemiKernels", package: "Aemi")
             ],
             path: "Sources/Protocols/HTTP1"
         ),
@@ -238,7 +238,7 @@ let package = Package(
         ),
         .target(
             name: "HPACK",
-            dependencies: ["HTTPCore", .product(name: "AemiKernel", package: "aemi")],
+            dependencies: ["HTTPCore", .product(name: "AemiKernel", package: "Aemi")],
             path: "Sources/Protocols/HPACK"
         ),
         .testTarget(
@@ -248,7 +248,7 @@ let package = Package(
         ),
         .target(
             name: "QPACK",
-            dependencies: ["HTTPCore", .product(name: "AemiKernel", package: "aemi")],
+            dependencies: ["HTTPCore", .product(name: "AemiKernel", package: "Aemi")],
             path: "Sources/Protocols/QPACK"
         ),
         .testTarget(
@@ -262,7 +262,7 @@ let package = Package(
                 "HTTPCore",
                 "HPACK",
                 "HTTPConcurrency",
-                .product(name: "AemiKernel", package: "aemi")
+                .product(name: "AemiKernel", package: "Aemi")
             ],
             path: "Sources/Protocols/HTTP2"
         ),
@@ -284,8 +284,8 @@ let package = Package(
         .target(
             name: "WebSocket",
             dependencies: [
-                "HTTPCore", "HTTPDeflate", .product(name: "AemiKernels", package: "aemi"),
-                .product(name: "AemiKernel", package: "aemi")
+                "HTTPCore", "HTTPDeflate", .product(name: "AemiKernels", package: "Aemi"),
+                .product(name: "AemiKernel", package: "Aemi")
             ],
             path: "Sources/Protocols/WebSocket"
         ),
@@ -345,7 +345,7 @@ let package = Package(
             dependencies: [
                 "HTTPCore", "HTTP1", "HTTP2", "HTTP3", "WebSocket", "HTTPTransport",
                 "HTTPConcurrency",
-                .product(name: "AemiKernel", package: "aemi"),
+                .product(name: "AemiKernel", package: "Aemi"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 "HTTPDeflate",
                 "HTTPZstd",
