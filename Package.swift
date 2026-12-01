@@ -113,7 +113,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        revision: "cc43d16f858ec46e56cebfdd16f782ba773577e6"
+        revision: "9a0a0d7bc500893aa5cfe44107891ffa22d08857"
     )
 }
 
@@ -150,7 +150,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/g-cqd/AemiJSON.git",
-            revision: "6a621cbf668535038373e5f41f7bcb280d168353"
+            revision: "10b0d16d0ce3b5baa03b16ca96cd088127c028f5"
         ),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.8.1"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.16.2"),
