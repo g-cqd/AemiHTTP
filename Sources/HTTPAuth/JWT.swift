@@ -1,3 +1,10 @@
+internal import AemiJSON
+// swiftlint:disable sorted_imports - swift-format's OrderedImports sorts `_`-prefixed modules last
+public import Crypto
+internal import Foundation
+internal import HTTPCore
+public import _CryptoExtras
+
 //
 //  JWT.swift
 //  HTTPAuth
@@ -14,12 +21,6 @@
 //  leeway would silently turn `now > exp + leeway` into "not expired" and admit a dead token
 //  (CWE-754, reached via CWE-20).
 //
-
-// swiftlint:disable sorted_imports - swift-format's OrderedImports sorts `_`-prefixed modules last
-public import Crypto
-internal import Foundation
-internal import HTTPCore
-public import _CryptoExtras
 
 // swiftlint:enable sorted_imports
 
@@ -213,12 +214,13 @@ public enum JWT {
 
     /// The decoded JOSE header (`alg` plus any `crit`), or nil if it is not a decodable header (§4.1.1).
     private static func decodeHeader(_ bytes: [UInt8]) -> JOSEHeader? {
-        try? JSONDecoder().decode(JOSEHeader.self, from: Data(bytes))
+        try? AemiJSON.JSONDecoder().decode(JOSEHeader.self, from: bytes)
     }
 
     /// The registered claims from the payload, or nil if it is not a decodable claims object.
     private static func decodeClaims(_ bytes: [UInt8]) -> Claims? {
-        guard let payload = try? JSONDecoder().decode(ClaimsPayload.self, from: Data(bytes)) else {
+        guard let payload = try? AemiJSON.JSONDecoder().decode(ClaimsPayload.self, from: bytes)
+        else {
             return nil
         }
         return Claims(

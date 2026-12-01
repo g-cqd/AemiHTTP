@@ -1,0 +1,12 @@
+# Semgrep (code-scanning workflow) — paths excluded from the scan, each for a stated reason.
+# Everything else, including the benchmark servers, is scanned; their findings are handled inline
+# with `nosemgrep` and a reason.
+
+# Vendored IETF RFC text (docs/standards/fetch.sh downloads it verbatim). The WebSocket example URIs in
+# RFC 6455 trip `detect-insecure-websocket`; the files are prose, not code.
+docs/standards/
+
+# Public, throwaway RSA key generated for the JWT sign/verify tests ("Never use this key for a
+# deployed identity", see the file header). Scoped to this one file so a real secret anywhere else,
+# including the rest of Tests/, is still caught.
+Tests/Server/HTTPAuthTests/JWTRSAFixture.swift

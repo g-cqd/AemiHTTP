@@ -148,6 +148,9 @@ let package = Package(
         .trait(name: "Brotli", description: "The RFC 7932 br coding over libbrotli (non-Apple).")
     ],
     dependencies: [
+        .package(
+            url: "https://github.com/g-cqd/AemiJSON.git",
+            revision: "2c1f0a184469a1f9153ade805f82c0d5ba750038"),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.8.1"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.16.2"),
         .package(url: "https://github.com/apple/swift-metrics.git", from: "2.12.0"),
@@ -349,7 +352,8 @@ let package = Package(
                 .product(name: "Crypto", package: "swift-crypto"),
                 "HTTPDeflate",
                 "HTTPZstd",
-                .target(name: "CBrotli", condition: .when(traits: ["Brotli"]))
+                .target(name: "CBrotli", condition: .when(traits: ["Brotli"])),
+                .product(name: "AemiJSON", package: "AemiJSON")
             ],
             path: "Sources/Server/HTTPServer",
             exclude: appleCompressionSources
@@ -433,7 +437,8 @@ let package = Package(
             dependencies: [
                 "HTTPServer",
                 .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "_CryptoExtras", package: "swift-crypto")
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
+                .product(name: "AemiJSON", package: "AemiJSON")
             ],
             path: "Sources/HTTPAuth"
         ),

@@ -1,3 +1,7 @@
+internal import AemiJSON
+internal import Foundation
+public import HTTPCore
+
 //
 //  ServerResponse+Problem.swift
 //  HTTPServer
@@ -7,9 +11,6 @@
 //  `nil` problem field is omitted (synthesized `encodeIfPresent`). The Content-Type is the registered
 //  problem media type so a client can distinguish a structured error from an ordinary JSON body.
 //
-
-internal import Foundation
-public import HTTPCore
 
 extension ServerResponse {
     /// An `application/problem+json` response carrying `problem` (RFC 9457 §3).
@@ -51,11 +52,11 @@ extension ServerResponse {
     /// Encodes `problem` to deterministic JSON, falling back to a minimal `500` body on the (practically
     /// impossible) encode failure so an error response never itself fails to serialize.
     private static func encode(_ problem: ProblemDetails) -> [UInt8] {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(problem) else {
+        var encoder = AemiJSON.JSONEncoder()
+        encoder.options.keyOrder = .sorted
+        guard let bytes = try? encoder.encodeToBytes(problem) else {
             return Array(#"{"status":500,"title":"Internal Server Error"}"#.utf8)
         }
-        return [UInt8](data)
+        return bytes
     }
 }
