@@ -202,3 +202,18 @@ These are **not yet enforced** — do not rely on them until the referenced mile
 > neither `h2` nor `http/1.1`, ALPACA-class; RFC 7301 §3.2); **dual-stack IPv6 + configurable `listen`
 > backlog** on the POSIX backbones (T-F12/T-F14); decompression bounds (gzip middleware); and the
 > 2026-06-22 audit-driven items above.
+
+## Reporting a Vulnerability
+
+Report security issues privately via [GitHub Security Advisories](https://github.com/g-cqd/AemiHTTP/security/advisories/new).
+Do not open public issues with exploit details or sensitive material. Include the commit or version, platform, and a minimal reproduction.
+
+### Response targets (best-effort, solo maintainer)
+
+| Milestone | Best-effort target |
+| --- | --- |
+| Private acknowledgement | Within **7–14 days** |
+| Initial triage & severity confirmation | Within **30 days** |
+| Fix & advisory — **Critical** | Within **30 days** (sooner when actively exploited) |
+| Fix & advisory — **High** | Within **60–90 days** |
+| Fix — **Medium / Low** | Next scheduled release, as time permits |
