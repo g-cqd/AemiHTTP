@@ -16,7 +16,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESOLVED = os.path.join(REPO, "Package.resolved")
 PACKAGE = "aemi"
-LOCATION = "https://github.com/Aemi-Studio/aemi.git"
+LOCATION = "https://github.com/g-cqd/Aemi.git"
 HEX40 = re.compile(r"[0-9a-f]{40}")
 
 

@@ -16,7 +16,7 @@ PINNED = "a" * 40
 
 
 class DependencyPolicyTests(unittest.TestCase):
-    def manifest(self, requirement=None, url="https://github.com/Aemi-Studio/aemi.git"):
+    def manifest(self, requirement=None, url="https://github.com/g-cqd/Aemi.git"):
         return {"dependencies": [{"sourceControl": [{
             "identity": "aemi",
             "location": {"remote": [{"urlString": url}]},
