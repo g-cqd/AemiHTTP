@@ -10,3 +10,4 @@ docs/standards/
 # deployed identity", see the file header). Scoped to this one file so a real secret anywhere else,
 # including the rest of Tests/, is still caught.
 Tests/Server/HTTPAuthTests/JWTRSAFixture.swift
+Benchmarking/
