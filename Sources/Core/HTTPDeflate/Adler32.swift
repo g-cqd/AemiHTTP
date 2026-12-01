@@ -16,9 +16,13 @@ struct Adler32 {
 
     /// Folds `bytes` into the checksum.
     mutating func update(_ bytes: Span<UInt8>) {
-        guard !bytes.isEmpty else { return }
+        guard !bytes.isEmpty else {
+            return
+        }
         checksum = bytes.withUnsafeBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return checksum }
+            guard let base = buffer.baseAddress else {
+                return checksum
+            }
             return unsafe AemiKernels.adler32Update(checksum, base: base, count: buffer.count)
         }
     }
