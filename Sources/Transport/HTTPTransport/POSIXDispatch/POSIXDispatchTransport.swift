@@ -329,6 +329,9 @@ public final class POSIXDispatchTransport: ServerTransport {
     /// handler, the resume as a block enqueued behind it, so the pair can never invert.
     private func suspendAcceptForAdmission() {
         dispatchPrecondition(condition: .onQueue(acceptQueue))
+        guard let source = state.withLock(\.acceptSource) else {
+            return
+        }
         let shouldSuspend = isSuspendedForAdmission.withLock { suspended -> Bool in
             guard !suspended else {
                 return false
@@ -336,7 +339,7 @@ public final class POSIXDispatchTransport: ServerTransport {
             suspended = true
             return true
         }
-        guard shouldSuspend, let source = state.withLock(\.acceptSource) else {
+        guard shouldSuspend else {
             return
         }
         source.suspend()
@@ -345,6 +348,9 @@ public final class POSIXDispatchTransport: ServerTransport {
     /// Resumes accept readiness once the gate's live count falls back to its hysteresis watermark.
     private func resumeAcceptAfterAdmission() {
         dispatchPrecondition(condition: .onQueue(acceptQueue))
+        guard let source = state.withLock(\.acceptSource) else {
+            return
+        }
         let shouldResume = isSuspendedForAdmission.withLock { suspended -> Bool in
             guard suspended else {
                 return false
@@ -352,7 +358,7 @@ public final class POSIXDispatchTransport: ServerTransport {
             suspended = false
             return true
         }
-        guard shouldResume, let source = state.withLock(\.acceptSource) else {
+        guard shouldResume else {
             return
         }
         source.resume()
