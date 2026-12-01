@@ -113,7 +113,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        revision: "9a0a0d7bc500893aa5cfe44107891ffa22d08857"
+        revision: "3fe29ff30e77d8e0e98e6ff45b72f46a21673220"
     )
 }
 
@@ -150,7 +150,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/g-cqd/AemiJSON.git",
-            revision: "10b0d16d0ce3b5baa03b16ca96cd088127c028f5"
+            revision: "9e446f742b2c449e62fe2bb34121c42ab9b008a5"
         ),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.8.1"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.16.2"),
@@ -176,7 +176,11 @@ let package = Package(
             dependencies: ["HTTPCore", "HTTPTestSupport"],
             path: "Tests/Core/HTTPCoreTests"
         ),
-        .target(name: "HTTPDeflate", dependencies: ["HTTPCore"], path: "Sources/Core/HTTPDeflate"),
+        .target(
+            name: "HTTPDeflate",
+            dependencies: ["HTTPCore", .product(name: "AemiKernels", package: "Aemi")],
+            path: "Sources/Core/HTTPDeflate"
+        ),
         .testTarget(
             name: "HTTPDeflateTests",
             dependencies: ["HTTPDeflate", "HTTPCore", "HTTPTestSupport"],
