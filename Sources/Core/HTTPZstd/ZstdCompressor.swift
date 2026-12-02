@@ -13,7 +13,7 @@ internal import CHTTPZstd
 ///
 /// Used by one owner at a time — ``ZstdContextPool`` hands it out and
 /// takes it back — which is why it can be `@unchecked Sendable`: it is moved between tasks, never shared.
-// SAFETY: Owned exclusively by one borrower at a time via ZstdContextPool; moved between tasks, never mutated concurrently.
+// SAFETY: Exclusively owned by one ZstdContextPool borrower at a time; moved, never shared.
 final class ZstdCompressor: @unchecked Sendable {
     let level: Int
     /// The libzstd context; `context.reset()` abandons a frame in progress.
