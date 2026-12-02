@@ -7,6 +7,7 @@
 //  Finished flight and the application traffic keys, for ``TLSClientConnection``.
 //
 
+internal import AemiKernels
 internal import Crypto
 
 extension TLSClientConnection {
@@ -160,14 +161,7 @@ extension TLSClientConnection {
     }
 
     private static func constantTimeEqual(_ lhs: [UInt8], _ rhs: [UInt8]) -> Bool {
-        guard lhs.count == rhs.count else {
-            return false
-        }
-        var difference: UInt8 = 0
-        for index in lhs.indices {
-            difference |= lhs[index] ^ rhs[index]
-        }
-        return difference == 0
+        AemiKernels.constantTimeEqual(lhs, rhs)
     }
 
     mutating func maintainKeyUpdates() throws(TLSHandshakeError) {
