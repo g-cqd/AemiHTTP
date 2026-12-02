@@ -13,6 +13,7 @@ internal import CHTTPZstd
 ///
 /// Used by one owner at a time — ``ZstdContextPool`` hands its owner out and takes it back — which is why it can be
 /// `@unchecked Sendable`: it is moved between tasks, never shared.
+// SAFETY: Owned exclusively by one ZstdCompressor/ZstdDecompressor checked out from ZstdContextPool; never accessed concurrently.
 final class ZstdContext: @unchecked Sendable {
     /// Which libzstd context this is.
     enum Kind {

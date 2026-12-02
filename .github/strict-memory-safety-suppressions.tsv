@@ -12,6 +12,9 @@
 # that proves nothing. New ones argue in the format.
 #
 # Regenerate:  scripts/strict-memory-safety.py --update
+Sources/Core/HTTPZstd/ZstdCompressor.swift	@unchecked Sendable	1
+Sources/Core/HTTPZstd/ZstdContext.swift	@unchecked Sendable	1
+Sources/Core/HTTPZstd/ZstdDecompressor.swift	@unchecked Sendable	1
 Sources/HTTPAuth/JWT.swift	@unchecked Sendable	1
 Sources/Server/HTTPServer/ForwardingByteBudget.swift	@unchecked Sendable	1
 Sources/Server/HTTPServer/ForwardingByteBudget.swift	nonisolated(unsafe)	1

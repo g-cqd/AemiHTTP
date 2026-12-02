@@ -23,3 +23,4 @@
 HTTPAuth	0	1
 HTTPServer	0	3
 HTTPTransport	0	9
+HTTPZstd	0	3

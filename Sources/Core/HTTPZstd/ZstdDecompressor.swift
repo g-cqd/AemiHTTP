@@ -12,6 +12,7 @@ internal import CHTTPZstd
 /// One libzstd decompression context.
 ///
 /// Used by one owner at a time (see ``ZstdCompressor``).
+// SAFETY: Owned exclusively by one borrower at a time via ZstdContextPool; moved between tasks, never mutated concurrently.
 final class ZstdDecompressor: @unchecked Sendable {
     let windowLogMax: Int
     /// The libzstd context; `context.reset()` forgets a frame in progress.
