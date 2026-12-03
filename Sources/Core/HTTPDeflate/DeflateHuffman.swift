@@ -28,6 +28,13 @@ struct DeflateHuffman {
     private var lengthCounts = [Int](repeating: 0, count: 16)
     /// The §3.2.2 `next_code` register for canonical assignment.
     private var nextCode = [Int](repeating: 0, count: 16)
+    /// Owned scratch for Katajainen–Moffat–Turpin (1995) / Larmore–Hirschberg (JACM 1990) exact
+    /// Package-Merge length-limited Huffman coding (zero per-block heap allocation).
+    private static let maxPMItems = 2 * maxSymbols
+    private var pmPrevWeights = [Int](repeating: 0, count: maxPMItems)
+    private var pmCurWeights = [Int](repeating: 0, count: maxPMItems)
+    private var pmSingleCounts = [UInt16](repeating: 0, count: 16 * (maxPMItems + 1))
+    private var pmLeafLengths = [UInt8](repeating: 0, count: maxSymbols)
 
     /// Fills `lengths` with limit-bounded optimal code lengths for `frequencies` (0 = unused).
     mutating func buildLengths(
@@ -49,7 +56,7 @@ struct DeflateHuffman {
         mergeTree(count: active, frequencies: frequencies)
         let overflow = countDepths(count: active, limit: limit)
         if overflow > 0 {
-            repairOverflow(overflow: overflow, limit: limit)
+            packageMergeOptimal(active: active, frequencies: frequencies, limit: limit)
         }
         assignLengths(limit: limit, into: &lengths)
     }
@@ -175,17 +182,70 @@ struct DeflateHuffman {
         return overflow
     }
 
-    /// zlib's overflow repair: move leaves between length buckets until the Kraft equality holds
-    /// again with no length past `limit`.
-    private mutating func repairOverflow(overflow: Int, limit: Int) {
-        var remaining = overflow
-        while remaining > 0 {
-            var bits = limit - 1
-            while lengthCounts[bits] == 0 { bits -= 1 }
-            lengthCounts[bits] -= 1
-            lengthCounts[bits + 1] += 2
-            lengthCounts[limit] -= 1
-            remaining -= 2
+    /// Exact Package-Merge length-limited Huffman coding (Larmore & Hirschberg, JACM 1990;
+    /// Katajainen, Moffat & Turpin, 1995): computes provably minimum-bit-cost prefix code lengths
+    /// `<= limit` satisfying exact Kraft equality, using only preallocated instance scratch.
+    private mutating func packageMergeOptimal(active: Int, frequencies: [Int], limit: Int) {
+        let stride = Self.maxPMItems + 1
+        let targetItems = 2 * active - 2
+
+        // Level 0: sorted singletons only.
+        var prevCount = active
+        for i in 0 ..< active {
+            pmPrevWeights[i] = frequencies[Int(order[i])]
+            pmSingleCounts[i + 1] = UInt16(i + 1)
+        }
+        pmSingleCounts[0] = 0
+
+        // Levels 1 ..< limit: merge sorted singletons with paired packages from `level - 1`.
+        for level in 1 ..< limit {
+            let pkgCount = prevCount >> 1
+            let rowBase = level * stride
+            pmSingleCounts[rowBase] = 0
+            var sIdx = 0
+            var pIdx = 0
+            var out = 0
+            let maxOut = Swift.min(active + pkgCount, targetItems)
+            while out < maxOut {
+                let takeSingle: Bool
+                if sIdx < active && pIdx < pkgCount {
+                    let sWeight = frequencies[Int(order[sIdx])]
+                    let pWeight = pmPrevWeights[2 * pIdx] + pmPrevWeights[2 * pIdx + 1]
+                    takeSingle = sWeight <= pWeight
+                }
+                else {
+                    takeSingle = sIdx < active
+                }
+                if takeSingle {
+                    pmCurWeights[out] = frequencies[Int(order[sIdx])]
+                    sIdx += 1
+                }
+                else {
+                    pmCurWeights[out] = pmPrevWeights[2 * pIdx] + pmPrevWeights[2 * pIdx + 1]
+                    pIdx += 1
+                }
+                out += 1
+                pmSingleCounts[rowBase + out] = UInt16(sIdx)
+            }
+            for i in 0 ..< out { pmPrevWeights[i] = pmCurWeights[i] }
+            prevCount = out
+        }
+
+        // Trace back the `2 * active - 2` lowest-weight coins to recover exact optimal bit lengths.
+        for i in 0 ..< active { pmLeafLengths[i] = 0 }
+        var need = targetItems
+        var level = limit - 1
+        while level >= 0 && need > 0 {
+            let singles = Int(pmSingleCounts[level * stride + need])
+            for i in 0 ..< singles { pmLeafLengths[i] &+= 1 }
+            let packages = need - singles
+            need = packages * 2
+            level -= 1
+        }
+
+        for bits in 0 ..< 16 { lengthCounts[bits] = 0 }
+        for i in 0 ..< active {
+            lengthCounts[Int(pmLeafLengths[i])] += 1
         }
     }
 
