@@ -143,7 +143,8 @@ let package = Package(
         .library(name: "HTTPProxy", targets: ["HTTPProxy"]),
         .library(name: "HTTPObservability", targets: ["HTTPObservability"]),
         .library(name: "HTTPAuth", targets: ["HTTPAuth"]),
-        .executable(name: "httpd-example", targets: ["httpd-example"])
+        .executable(name: "httpd-example", targets: ["httpd-example"]),
+        .executable(name: "aemi-httpd", targets: ["aemi-httpd"])
     ],
     traits: [
         .trait(name: "Brotli", description: "The RFC 7932 br coding over libbrotli (non-Apple).")
@@ -413,6 +414,19 @@ let package = Package(
             name: "httpd-example",
             dependencies: ["HTTPCore", "HTTPServer", "HTTPTransport", "WebSocket"],
             path: "Sources/Examples/httpd-example"
+        ),
+        .executableTarget(
+            name: "aemi-httpd",
+            dependencies: [
+                "HTTPCore",
+                "HTTPServer",
+                "HTTPClient",
+                "HTTPProxy",
+                "HTTPTransport",
+                "WebSocket",
+                .product(name: "AemiIO", package: "Aemi")
+            ],
+            path: "Sources/CLI/aemi-httpd"
         ),
         .target(
             name: "HTTPObservability",

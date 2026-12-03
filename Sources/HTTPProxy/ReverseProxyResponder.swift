@@ -30,37 +30,33 @@ public struct ReverseProxyResponder: HTTPResponder {
         case preserveIncoming
     }
 
-    private let upstreams: [ProxyUpstream]
+    private let pool: UpstreamPoolState
+    private let balancing: LoadBalancerPolicy
     private let client: HTTPClient
     private let hostPolicy: HostPolicy
     private let stripPathPrefix: String?
     private let proxyPseudonym: String
-
-    private final class IndexBox: Sendable {
-        let mutex = Mutex<Int>(0)
-
-        deinit {
-            // No teardown beyond ARC.
-        }
-    }
-
     private let trustedProxies: IPPrefixSet
-    private let nextUpstreamIndex = IndexBox()
 
-    /// Creates a reverse proxy targeting `upstreams` (round-robin).
-    ///
-    /// Pass an `HTTPClient` configured with `automaticDecompression = false` (the default created
-    /// here disables it automatically when `client` is omitted) so compressed upstream responses
-    /// stream through with their original `Content-Encoding` and `ETag` intact.
+    /// Creates a reverse proxy targeting `upstreams` with configurable load balancing and passive
+    /// health-check outlier ejection.
     public init(
         upstreams: [ProxyUpstream],
         client: HTTPClient? = nil,
+        balancing: LoadBalancerPolicy = .powerOfTwoChoices,
         hostPolicy: HostPolicy = .rewriteToUpstream,
         stripPathPrefix: String? = nil,
         proxyPseudonym: String = "aemi-proxy",
-        trustedProxies: IPPrefixSet = .none
+        trustedProxies: IPPrefixSet = .none,
+        outlierFailureThreshold: Int = 3,
+        outlierEjectionDuration: Duration = .seconds(15)
     ) {
-        self.upstreams = upstreams
+        self.pool = UpstreamPoolState(
+            upstreams: upstreams,
+            failureThreshold: outlierFailureThreshold,
+            ejectionDuration: outlierEjectionDuration
+        )
+        self.balancing = balancing
         if let client {
             self.client = client
         }
@@ -88,6 +84,7 @@ public struct ReverseProxyResponder: HTTPResponder {
         self.init(
             upstreams: [upstream],
             client: client,
+            balancing: .roundRobin,
             hostPolicy: hostPolicy,
             stripPathPrefix: stripPathPrefix,
             proxyPseudonym: proxyPseudonym,
@@ -95,18 +92,23 @@ public struct ReverseProxyResponder: HTTPResponder {
         )
     }
 
-    /// Forwards `request` and `body` to the next upstream and returns its response.
+    /// Atomically swaps the upstream pool at runtime without restarting listeners (reactive updates).
+    public func updateUpstreams(_ upstreams: [ProxyUpstream]) {
+        pool.replace(with: upstreams)
+    }
+
+    /// Forwards `request` and `body` to the next healthy upstream and returns its response.
     public func respond(
         to request: HTTPRequest,
         body: RequestBody,
         context: RequestContext
     ) async -> ServerResponse {
-        guard let upstream = pickUpstream() else {
-            return ServerResponse(HTTPResponse(status: .badGateway))
-        }
         // RFC 9110 §7.6.3 loop detection: if our own pseudonym already appears in Via, abort.
         if hasForwardingLoop(request.headerFields) {
-            return ServerResponse(HTTPResponse(status: .loopDetected))
+            return proxyError(.loopDetected, reason: "proxy_loop_detected")
+        }
+        guard let upstream = pool.acquire(policy: balancing) else {
+            return proxyError(.badGateway, reason: "destination_unavailable")
         }
 
         let outbound = buildOutboundRequest(from: request, upstream: upstream, context: context)
@@ -114,26 +116,23 @@ public struct ReverseProxyResponder: HTTPResponder {
 
         do {
             let (head, chunks) = try await forwardExchange(outbound, body: outboundBody)
+            let isServerError = head.status.code >= 502 && head.status.code <= 504
+            pool.release(upstream, failed: isServerError)
             return buildServerResponse(head: head, chunks: chunks)
         }
         catch {
-            return ServerResponse(HTTPResponse(status: .badGateway))
+            pool.release(upstream, failed: true)
+            return proxyError(.badGateway, reason: "connection_refused")
         }
     }
 
-    private func pickUpstream() -> ProxyUpstream? {
-        guard !upstreams.isEmpty else {
-            return nil
+    /// Builds an error response stamped with RFC 9209 `Proxy-Status`.
+    private func proxyError(_ status: HTTPStatus, reason: String) -> ServerResponse {
+        var fields = HTTPFields()
+        if let proxyStatus = HTTPFieldName("proxy-status") {
+            _ = fields.setValue("\(proxyPseudonym); error=\(reason)", for: proxyStatus)
         }
-        if upstreams.count == 1 {
-            return upstreams[0]
-        }
-        let idx = nextUpstreamIndex.mutex.withLock { current -> Int in
-            let picked = current % upstreams.count
-            current = current &+ 1
-            return picked
-        }
-        return upstreams[idx]
+        return ServerResponse(HTTPResponse(status: status, headerFields: fields))
     }
 
     private func hasForwardingLoop(_ fields: HTTPFields) -> Bool {

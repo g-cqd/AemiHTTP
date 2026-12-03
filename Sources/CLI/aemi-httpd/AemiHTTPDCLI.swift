@@ -1,0 +1,174 @@
+//
+//  AemiHTTPDCLI.swift
+//  aemi-httpd
+//
+//  Standalone CLI for kicking off an AemiHTTP static/live-reload server or reactive reverse proxy
+//  directly from the terminal:
+//
+//    aemi-httpd serve [dir] [--host 127.0.0.1] [--port 8080] [--spa] [--autoindex]
+//                           [--live-reload] [--cors] [--compress] [--rate-limit N]
+//                           [--security-headers] [--access-log]
+//
+//    aemi-httpd proxy --to http://host:port[,http://host2:port2] [--strip-prefix /api]
+//                     [--host 127.0.0.1] [--port 8080] [--preserve-host] [--balance p2c|rr]
+//                     [--cors] [--rate-limit N] [--security-headers] [--access-log]
+//
+
+internal import AemiIO
+internal import Foundation
+internal import HTTPClient
+internal import HTTPCore
+internal import HTTPProxy
+internal import HTTPServer
+internal import HTTPTransport
+
+@main
+enum AemiHTTPDCLI {
+    static func main() async {
+        do {
+            let options = try CLIOptions.parse(Array(CommandLine.arguments.dropFirst()))
+            switch options.command {
+                case .help:
+                    print(CLIOptions.usage)
+                case .serve(let serve):
+                    try await runServe(serve, common: options.common)
+                case .proxy(let proxy):
+                    try await runProxy(proxy, common: options.common)
+            }
+        }
+        catch {
+            fputs("aemi-httpd: \(error)\n\n\(CLIOptions.usage)\n", stderr)
+            exit(2)
+        }
+    }
+
+    private static func runServe(
+        _ config: CLIOptions.ServeConfig, common: CLIOptions.CommonConfig
+    ) async throws {
+        var middleware = buildCommonMiddleware(common)
+        let liveReload = config.liveReload ? LiveReloadMiddleware() : nil
+        if let liveReload {
+            middleware.append(liveReload)
+        }
+        let files = FileResponder(
+            root: config.directory,
+            precompressed: true,
+            autoindex: config.autoindex,
+            fallback: config.spa ? "index.html" : nil
+        )
+        let responder: any HTTPResponder
+        if let liveReload {
+            let router = Router {
+                liveReload.webSocketRoute()
+                Route.get("/*path") { req, body, ctx in
+                    await files.respond(to: req, body: body, context: ctx)
+                }
+                Route.get("/") { req, body, ctx in
+                    await files.respond(to: req, body: body, context: ctx)
+                }
+            }
+            responder = MiddlewareChain(middleware, terminatingAt: router)
+        }
+        else {
+            responder = MiddlewareChain(middleware, terminatingAt: files)
+        }
+
+        let watchTask = startLiveReloadWatcher(directory: config.directory, liveReload: liveReload)
+        defer { watchTask?.cancel() }
+
+        let transport = try makeTransport(common)
+        let server = HTTPServer(transport: transport, responder: responder)
+        print(
+            "aemi-httpd serve: http://\(common.host):\(common.port) -> \(config.directory)"
+                + (config.liveReload ? " (live-reload enabled)" : "")
+        )
+        try await server.run()
+    }
+
+    private static func runProxy(
+        _ config: CLIOptions.ProxyConfig, common: CLIOptions.CommonConfig
+    ) async throws {
+        let middleware = buildCommonMiddleware(common)
+        let proxy = ReverseProxyResponder(
+            upstreams: config.upstreams,
+            balancing: config.balancing,
+            hostPolicy: config.preserveHost ? .preserveIncoming : .rewriteToUpstream,
+            stripPathPrefix: config.stripPrefix
+        )
+        let responder = MiddlewareChain(middleware, terminatingAt: proxy)
+        let transport = try makeTransport(common)
+        let server = HTTPServer(transport: transport, responder: responder)
+        let targets = config.upstreams.map { "\($0.scheme)://\($0.authority)" }
+            .joined(
+                separator: ", "
+            )
+        print("aemi-httpd proxy: http://\(common.host):\(common.port) -> [\(targets)]")
+        try await server.run()
+    }
+
+    private static func buildCommonMiddleware(
+        _ common: CLIOptions.CommonConfig
+    ) -> [any HTTPMiddleware] {
+        var list: [any HTTPMiddleware] = [
+            DateHeaderMiddleware(), ServerHeaderMiddleware("aemi-httpd")
+        ]
+        if common.accessLog {
+            list.append(AccessLogMiddleware { line in print(line) })
+        }
+        if common.securityHeaders {
+            list.append(SecurityHeadersMiddleware())
+        }
+        if common.cors {
+            list.append(CORSMiddleware())
+        }
+        if let rpm = common.rateLimitPerSecond {
+            let limiter = RateLimitMiddleware(
+                limit: rpm,
+                per: .seconds(1),
+                emitRateLimitHeaders: true
+            )
+            list.append(limiter)
+        }
+        if common.compress {
+            list.append(CompressionMiddleware())
+        }
+        return list
+    }
+
+    private static func makeTransport(
+        _ common: CLIOptions.CommonConfig
+    ) throws -> any ServerTransport {
+        #if canImport(Darwin)
+            let backbone = TransportBackbone.posixKqueue
+        #else
+            let backbone = TransportBackbone.posixEpoll
+        #endif
+        return try TransportFactory.make(
+            TransportConfiguration(host: common.host, port: common.port, backbone: backbone)
+        )
+    }
+
+    private static func startLiveReloadWatcher(
+        directory: String, liveReload: LiveReloadMiddleware?
+    ) -> Task<Void, Never>? {
+        guard let liveReload else {
+            return nil
+        }
+        #if os(macOS)
+            return Task {
+                let watcher = FileWatcher(latency: 0.08)
+                await watcher.watchDirectory(directory)
+                for await event in watcher.events {
+                    if case .fileChanged(let path) = event {
+                        liveReload.notifyReload(changedPath: path)
+                    }
+                    else if case .directoryChanged(let path) = event {
+                        liveReload.notifyReload(changedPath: path)
+                    }
+                }
+            }
+        #else
+            return nil
+        #endif
+    }
+}
