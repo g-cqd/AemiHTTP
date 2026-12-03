@@ -110,7 +110,9 @@ public struct CacheMiddleware: HTTPMiddleware {
     ) -> ServerResponse {
         switch hit {
             case .fresh(let response, let age):
-                return aged(response, age)
+                var tagged = aged(response, age)
+                _ = tagged.head.headerFields.append("aemi; hit", for: .cacheStatus)
+                return tagged
             case .staleWhileRevalidate(let response, let age):
                 revalidate(key: key, request: request, body: body, context: context, next: next)
                 return aged(response, age)

@@ -75,7 +75,7 @@ public enum TCPClientConnector {
         guard let loops, !loops.isEmpty else {
             throw TransportError.ioFailed("no client event loop available")
         }
-        let candidates = try await resolve(host: host, port: port)
+        let candidates = Self.interleaveFamilies(try await resolve(host: host, port: port))
         var lastError = "no address for \(host)"
         for candidate in candidates {
             try Task.checkCancellation()
@@ -241,6 +241,81 @@ public enum TCPClientConnector {
             }
         }
         return nil
+    }
+
+    /// RFC 8305 §4 Happy Eyeballs candidate interleaving: alternates IPv6 and IPv4 addresses so a
+    /// blackholed address family is followed immediately by the alternate family rather than
+    /// stalling through every address of the broken family first.
+    static func interleaveFamilies(_ candidates: [Candidate]) -> [Candidate] {
+        var v6: [Candidate] = []
+        var v4: [Candidate] = []
+        var other: [Candidate] = []
+        for candidate in candidates {
+            if candidate.family == AF_INET6 {
+                v6.append(candidate)
+            }
+            else if candidate.family == AF_INET {
+                v4.append(candidate)
+            }
+            else {
+                other.append(candidate)
+            }
+        }
+        guard !v6.isEmpty, !v4.isEmpty else {
+            return candidates
+        }
+        var ordered: [Candidate] = []
+        ordered.reserveCapacity(candidates.count)
+        let pairs = max(v6.count, v4.count)
+        for i in 0 ..< pairs {
+            if i < v6.count { ordered.append(v6[i]) }
+            if i < v4.count { ordered.append(v4[i]) }
+        }
+        ordered.append(contentsOf: other)
+        return ordered
+    }
+
+    /// Connects to a local UNIX-domain stream socket (`AF_UNIX`, POSIX.1-2017) for talking to
+    /// local reverse-proxy upstreams, systemd/Docker sockets, or IPC HTTP daemons.
+    public static func connectUnix(path: String) async throws -> any TransportConnection {
+        guard let loops, !loops.isEmpty else {
+            throw TransportError.ioFailed("no client event loop available")
+        }
+        let pathBytes = Array(path.utf8)
+        var addr = sockaddr_un()
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path) - 1
+        guard !pathBytes.isEmpty, pathBytes.count <= maxLen else {
+            throw TransportError.bindFailed("unix socket path length invalid")
+        }
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            for i in 0 ..< pathBytes.count {
+                unsafe buf[i] = pathBytes[i]
+            }
+        }
+        let rawAddress = withUnsafeBytes(of: &addr) { unsafe Array($0) }
+        #if canImport(Darwin)
+            let streamType = SOCK_STREAM
+        #else
+            let streamType = Int32(SOCK_STREAM.rawValue)
+        #endif
+        let candidate = Candidate(
+            family: AF_UNIX,
+            socketType: streamType,
+            proto: 0,
+            address: rawAddress,
+            ip: nil
+        )
+        let loopIndex = nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue
+        let loop = loops[abs(loopIndex) % loops.count]
+        let fd = try await open(candidate, on: loop)
+        let id = TransportConnectionID(nextID.wrappingAdd(1, ordering: .relaxed).oldValue)
+        let peer = TransportAddress(host: path, port: 0)
+        #if canImport(Darwin)
+            return POSIXKqueueConnection(id: id, descriptor: fd, peer: peer, eventLoop: loop)
+        #else
+            return POSIXEpollConnection(id: id, descriptor: fd, peer: peer, eventLoop: loop)
+        #endif
     }
 
     /// `connect(2)`, named so the call does not resolve to ``connect(host:port:)``.
