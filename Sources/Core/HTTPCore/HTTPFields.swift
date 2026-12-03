@@ -15,6 +15,15 @@ public struct HTTPFields: Sendable, Equatable {
     @usableFromInline
     var storage: [HTTPField]
 
+    /// 64-bit presence Bloom mask keyed by each present field's `canonicalName` tag.
+    ///
+    /// A zero bit proves the field is absent in a single bitwise AND — eliminating ~20 linear
+    /// header scans per request across SecurityHeaders, Compression, CORS, Range, Cache, and
+    /// ConditionalRequest middlewares. Equal `storage` always yields equal `presenceMask`, so
+    /// synthesized `Equatable` stays exact.
+    @usableFromInline
+    var presenceMask: UInt64 = 0
+
     /// Creates an empty field collection.
     public init() {
         storage = []
@@ -23,6 +32,24 @@ public struct HTTPFields: Sendable, Equatable {
     /// Creates a field collection from an ordered list of fields.
     public init(_ fields: [HTTPField]) {
         storage = fields
+        var mask: UInt64 = 0
+        for field in fields {
+            mask |= Self.maskBit(for: field.name)
+        }
+        presenceMask = mask
+    }
+
+    @inlinable
+    static func maskBit(for name: HTTPFieldName) -> UInt64 {
+        name.presenceBit
+    }
+
+    private mutating func rebuildMask() {
+        var mask: UInt64 = 0
+        for field in storage {
+            mask |= Self.maskBit(for: field.name)
+        }
+        presenceMask = mask
     }
 
     /// Reserves storage for at least `minimumCapacity` field lines.
@@ -41,6 +68,9 @@ public struct HTTPFields: Sendable, Equatable {
     /// joining them in order, separated by `", "`. **Exception:** `Set-Cookie` must not be combined
     /// this way (RFC 9110 §5.3, RFC 6265 §5.2) — read it with ``values(for:)`` instead.
     public subscript(name: HTTPFieldName) -> String? {
+        guard presenceMask & Self.maskBit(for: name) != 0 else {
+            return nil
+        }
         var combined: String?
         for field in storage where field.name == name {
             if combined == nil {
@@ -57,7 +87,10 @@ public struct HTTPFields: Sendable, Equatable {
 
     /// Every value for `name`, in order, as separate strings (never combined).
     public func values(for name: HTTPFieldName) -> [String] {
-        storage.compactMap { $0.name == name ? $0.value : nil }
+        guard presenceMask & Self.maskBit(for: name) != 0 else {
+            return []
+        }
+        return storage.compactMap { $0.name == name ? $0.value : nil }
     }
 
     /// The number of field lines named `name`.
@@ -65,6 +98,9 @@ public struct HTTPFields: Sendable, Equatable {
     /// Counts in place — unlike `values(for:).count` it allocates no intermediate array, which
     /// matters on the hot path (e.g. enforcing exactly one `Host`).
     public func count(for name: HTTPFieldName) -> Int {
+        guard presenceMask & Self.maskBit(for: name) != 0 else {
+            return 0
+        }
         var count = 0
         for field in storage where field.name == name { count += 1 }
         return count
@@ -72,12 +108,16 @@ public struct HTTPFields: Sendable, Equatable {
 
     /// Whether any field line named `name` is present.
     public func contains(_ name: HTTPFieldName) -> Bool {
-        storage.contains { $0.name == name }
+        guard presenceMask & Self.maskBit(for: name) != 0 else {
+            return false
+        }
+        return storage.contains { $0.name == name }
     }
 
     /// Appends a field line, preserving order and any existing lines of the same name.
     public mutating func append(_ field: HTTPField) {
         storage.append(field)
+        presenceMask |= Self.maskBit(for: field.name)
     }
 
     /// Appends a field line built from `value` and `name`.
@@ -89,6 +129,7 @@ public struct HTTPFields: Sendable, Equatable {
             return false
         }
         storage.append(field)
+        presenceMask |= Self.maskBit(for: name)
         return true
     }
 
@@ -101,19 +142,26 @@ public struct HTTPFields: Sendable, Equatable {
         guard let field = HTTPField(name: name, value: value) else {
             return false
         }
-        if let firstIndex = storage.firstIndex(where: { $0.name == name }) {
+        let bit = Self.maskBit(for: name)
+        if presenceMask & bit != 0, let firstIndex = storage.firstIndex(where: { $0.name == name })
+        {
             storage.removeAll { $0.name == name }
             storage.insert(field, at: firstIndex)
         }
         else {
             storage.append(field)
+            presenceMask |= bit
         }
         return true
     }
 
     /// Removes every field line named `name`.
     public mutating func removeAll(named name: HTTPFieldName) {
+        guard presenceMask & Self.maskBit(for: name) != 0 else {
+            return
+        }
         storage.removeAll { $0.name == name }
+        rebuildMask()
     }
 
     /// An empty field collection — a readable alias for `HTTPFields()`.

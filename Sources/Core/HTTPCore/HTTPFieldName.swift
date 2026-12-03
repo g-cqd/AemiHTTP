@@ -30,6 +30,10 @@ public struct HTTPFieldName: Sendable, Hashable {
     /// key used for case-insensitive comparison.
     public let canonicalName: String
 
+    /// Precomputed single-bit presence Bloom tag for O(1) `HTTPFields.contains(_:)` / lookup.
+    @usableFromInline
+    let presenceBit: UInt64
+
     /// The field name in its original spelling (e.g. `"Content-Type"`).
     ///
     /// Materializes a `String` for the registered-constant (`StaticString`) case; prefer
@@ -65,12 +69,15 @@ public struct HTTPFieldName: Sendable, Hashable {
         }
         self.storage = .parsed(name)
         // h2/h3 field names arrive lower-case, so reuse the input when possible to avoid allocating.
+        let canonical: String
         if name.utf8.contains(where: { (0x41 ... 0x5A).contains($0) }) {
-            self.canonicalName = Self.asciiLowercased(name.utf8)
+            canonical = Self.asciiLowercased(name.utf8)
         }
         else {
-            self.canonicalName = name
+            canonical = name
         }
+        self.canonicalName = canonical
+        self.presenceBit = Self.computePresenceBit(canonical.utf8)
     }
 
     /// Creates a field name by validating raw bytes (e.g. a parser's borrowed buffer), returning
@@ -92,12 +99,15 @@ public struct HTTPFieldName: Sendable, Hashable {
         }
         let raw = unsafe String(decoding: bytes, as: Unicode.UTF8.self)
         self.storage = .parsed(raw)
+        let canonical: String
         if unsafe bytes.contains(where: { (0x41 ... 0x5A).contains($0) }) {
-            self.canonicalName = unsafe Self.asciiLowercased(bytes)
+            canonical = unsafe Self.asciiLowercased(bytes)
         }
         else {
-            self.canonicalName = raw
+            canonical = raw
         }
+        self.canonicalName = canonical
+        self.presenceBit = Self.computePresenceBit(canonical.utf8)
     }
 
     /// Creates a field name from any byte collection, returning `nil` if it is not a valid `token`.
@@ -127,19 +137,34 @@ public struct HTTPFieldName: Sendable, Hashable {
         }
         let raw = String(decoding: bytes, as: Unicode.UTF8.self)
         self.storage = .parsed(raw)
+        let canonical: String
         if bytes.contains(where: { (0x41 ... 0x5A).contains($0) }) {
-            self.canonicalName = Self.asciiLowercased(bytes)
+            canonical = Self.asciiLowercased(bytes)
         }
         else {
-            self.canonicalName = raw
+            canonical = raw
         }
+        self.canonicalName = canonical
+        self.presenceBit = Self.computePresenceBit(canonical.utf8)
     }
 
     /// Creates a name from a compile-time token already known to be valid (the registered
     /// constants), storing the original spelling as a `StaticString` with no heap allocation.
     init(unchecked name: StaticString) {
         self.storage = .literal(name)
-        self.canonicalName = name.withUTF8Buffer { unsafe Self.asciiLowercased($0) }
+        let canonical = name.withUTF8Buffer { unsafe Self.asciiLowercased($0) }
+        self.canonicalName = canonical
+        self.presenceBit = Self.computePresenceBit(canonical.utf8)
+    }
+
+    @usableFromInline
+    static func computePresenceBit(_ utf8: String.UTF8View) -> UInt64 {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 0x0000_0100_0000_01b3
+        }
+        return UInt64(1) &<< (hash & 63)
     }
 
     /// ASCII-lower-cases a validated token's bytes (A–Z → a–z) into a `String`.

@@ -96,10 +96,15 @@ public struct JWTMiddleware: HTTPMiddleware {
         context: RequestContext,
         next: any HTTPResponder
     ) async -> ServerResponse {
-        guard let token = Self.bearerToken(request), let claims = verifiedClaims(token) else {
+        // Cap bearer token size before base64url decoding to bound CPU/memory against huge JWT DoS.
+        guard let token = Self.bearerToken(request),
+            token.utf8.count <= 16_384,
+            let claims = verifiedClaims(token)
+        else {
             return challenge()
         }
         var request = request
+        var context = context
         guard let subject = claims.subject else {
             // A verified token that names no principal (RFC 7519 §4.1.2) cannot authorize anything a
             // handler would key on identity, so by default it is refused rather than waved through as
@@ -111,9 +116,11 @@ public struct JWTMiddleware: HTTPMiddleware {
             // at ingress (audit CR-F13); this is the second half of the same invariant, for a chain
             // assembled by hand around a responder rather than run by the server.
             request.headerFields.removeAll(named: .xAuthSubject)
+            context[AuthenticatedSubjectKey.self] = nil
             return await next.respond(to: request, body: body, context: context)
         }
         _ = request.headerFields.setValue(subject, for: .xAuthSubject)
+        context[AuthenticatedSubjectKey.self] = subject
         return await next.respond(to: request, body: body, context: context)
     }
 

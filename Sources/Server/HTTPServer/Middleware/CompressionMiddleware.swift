@@ -135,7 +135,9 @@ public struct CompressionMiddleware: HTTPMiddleware {
         // Zero-allocation fast path: scan each `Accept-Encoding` field's UTF-8 bytes directly and
         // track weights for our small fixed encoder array (typically 3: br, zstd, gzip) without
         // allocating a `[String: Double]` dictionary or calling Foundation `CharacterSet`.
-        var explicit = [Double?](repeating: nil, count: encoders.count)
+        // Stack-allocated fixed 8-slot weights buffer (zero heap allocation, macOS 15.6+ & Linux).
+        var explicit = FixedWeights()
+        let encoderCount = min(encoders.count, 8)
         var wildcard: Double?
         for field in request.headerFields where field.name == .acceptEncoding {
             let utf8 = field.value.utf8
@@ -157,7 +159,7 @@ public struct CompressionMiddleware: HTTPMiddleware {
                         wildcard = weight
                     }
                     else {
-                        for index in 0 ..< encoders.count
+                        for index in 0 ..< encoderCount
                         where Self.asciiEquals(coding, encoders[index].token) {
                             explicit[index] = weight
                         }
@@ -168,7 +170,7 @@ public struct CompressionMiddleware: HTTPMiddleware {
         }
         var chosen: (any ContentEncoder)?
         var best = 0.0
-        for index in 0 ..< encoders.count {
+        for index in 0 ..< encoderCount {
             let weight = explicit[index] ?? wildcard ?? 0.0
             if weight > best {
                 chosen = encoders[index]
@@ -176,6 +178,64 @@ public struct CompressionMiddleware: HTTPMiddleware {
             }
         }
         return chosen
+    }
+
+    private struct FixedWeights {
+        var s0: Double?
+        var s1: Double?
+        var s2: Double?
+        var s3: Double?
+        var s4: Double?
+        var s5: Double?
+        var s6: Double?
+        var s7: Double?
+
+        subscript(_ index: Int) -> Double? {
+            get {
+                switch index {
+                    case 0:
+                        s0
+                    case 1:
+                        s1
+                    case 2:
+                        s2
+                    case 3:
+                        s3
+                    case 4:
+                        s4
+                    case 5:
+                        s5
+                    case 6:
+                        s6
+                    case 7:
+                        s7
+                    default:
+                        nil
+                }
+            }
+            set {
+                switch index {
+                    case 0:
+                        s0 = newValue
+                    case 1:
+                        s1 = newValue
+                    case 2:
+                        s2 = newValue
+                    case 3:
+                        s3 = newValue
+                    case 4:
+                        s4 = newValue
+                    case 5:
+                        s5 = newValue
+                    case 6:
+                        s6 = newValue
+                    case 7:
+                        s7 = newValue
+                    default:
+                        break
+                }
+            }
+        }
     }
 
     private static func trimOWS(_ slice: Substring.UTF8View) -> Substring.UTF8View {

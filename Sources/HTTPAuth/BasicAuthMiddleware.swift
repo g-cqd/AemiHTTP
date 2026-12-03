@@ -112,7 +112,9 @@ public struct BasicAuthMiddleware: HTTPMiddleware {
             return challenge()
         }
         var request = request
+        var context = context
         _ = request.headerFields.setValue(credential.username, for: .xAuthSubject)
+        context[AuthenticatedSubjectKey.self] = credential.username
         return await next.respond(to: request, body: body, context: context)
     }
 

@@ -130,7 +130,9 @@ public struct SessionMiddleware: HTTPMiddleware {
         let verified = await live(verifiedSession(request))
         let id = verified ?? generate()
         var request = request
+        var context = context
         _ = request.headerFields.setValue(id, for: .xSessionID)  // strip any spoof; assert verified
+        context[VerifiedSessionIDKey.self] = id
         if verified == nil {
             // Register the freshly minted session as live before the handler runs.
             await store?.register(id)
