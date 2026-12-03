@@ -208,7 +208,7 @@ struct DeflateHuffman {
             let maxOut = Swift.min(active + pkgCount, targetItems)
             while out < maxOut {
                 let takeSingle: Bool
-                if sIdx < active && pIdx < pkgCount {
+                if sIdx < active, pIdx < pkgCount {
                     let sWeight = frequencies[Int(order[sIdx])]
                     let pWeight = pmPrevWeights[2 * pIdx] + pmPrevWeights[2 * pIdx + 1]
                     takeSingle = sWeight <= pWeight
@@ -235,7 +235,7 @@ struct DeflateHuffman {
         for i in 0 ..< active { pmLeafLengths[i] = 0 }
         var need = targetItems
         var level = limit - 1
-        while level >= 0 && need > 0 {
+        while level >= 0, need > 0 {
             let singles = Int(pmSingleCounts[level * stride + need])
             for i in 0 ..< singles { pmLeafLengths[i] &+= 1 }
             let packages = need - singles
