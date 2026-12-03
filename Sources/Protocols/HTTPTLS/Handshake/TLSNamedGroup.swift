@@ -31,6 +31,14 @@ public struct TLSNamedGroup: RawRepresentable, Sendable, Equatable, Hashable {
     public static let x448 = Self(rawValue: 0x001E)
     /// `ffdhe2048(0x0100)` (RFC 7919, §4.2.7) — recognized, not implemented.
     public static let ffdhe2048 = Self(rawValue: 0x0100)
+    /// `X25519MLKEM768(0x11EC)` (NIST FIPS 203 + `draft-ietf-tls-ecdhe-mlkem`) — hybrid post-quantum
+    /// key exchange combining ML-KEM-768 (1184B ek / 1088B ct) with X25519 (32B).
+    public static let x25519MLKEM768 = Self(rawValue: 0x11EC)
+
+    /// Whether this named group is a hybrid post-quantum KEM group (NIST FIPS 203).
+    public var isPostQuantumHybrid: Bool {
+        self == .x25519MLKEM768
+    }
 
     /// Whether this server can run the group's key exchange (X25519 + P-256, swift-crypto).
     public var isImplemented: Bool {
