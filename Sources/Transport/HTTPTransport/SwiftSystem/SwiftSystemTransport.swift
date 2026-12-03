@@ -86,7 +86,11 @@ public final class SwiftSystemTransport: ServerTransport {
     public func start(
         admission: ConnectionAdmission?
     ) async throws -> AsyncStream<any TransportConnection> {
-        let loopCount = max(1, configuration.eventLoopCount ?? Self.defaultLoopCount())
+        let loopCount = max(
+            1,
+            configuration.eventLoopCount
+                ?? Self.defaultLoopCount(for: configuration.performanceProfile)
+        )
         let listener = try POSIXSocket.makeListenSocket(
             host: configuration.host,
             port: configuration.port,
@@ -192,7 +196,11 @@ public final class SwiftSystemTransport: ServerTransport {
     /// ``POSIXKqueueTransport``.
     ///
     /// Override via ``TransportConfiguration/eventLoopCount``.
-    private static func defaultLoopCount() -> Int {
+    private static func defaultLoopCount(for profile: TransportPerformanceProfile) -> Int {
+        if profile == .maximumThroughput {
+            let online = sysconf(Int32(_SC_NPROCESSORS_ONLN))
+            return online > 0 ? Int(online) : 1
+        }
         var perfCores: Int32 = 0
         var size = MemoryLayout<Int32>.stride
         if unsafe sysctlbyname("hw.perflevel0.physicalcpu", &perfCores, &size, nil, 0) == 0,

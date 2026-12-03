@@ -33,7 +33,7 @@ public enum RequestLineParser {
         // Enforce the length budget BEFORE materializing any component (RFC 9112 §3; → 414).
         guard reader.position - start <= maxLength else { throw .requestLineTooLong }
 
-        guard let method = HTTPMethod(rawValue: reader.string(in: methodRange)) else {
+        guard let method = HTTPMethod(validating: reader.slice(in: methodRange)) else {
             throw .invalidMethod
         }
         // Validate the borrowed target bytes BEFORE materializing them: a non-empty target free of

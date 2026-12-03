@@ -70,12 +70,14 @@ struct HTTP1StreamingBodyRetentionTests {
         responseBuffer: inout [UInt8]
     ) async -> Bool {
         let wheel = DeadlineWheel()
+        var pendingOutput: [UInt8] = []
         return await server.serveOne(
             connection,
             deadline: IdleDeadline(in: wheel, escalation: .stopWatching),
             buffer: &buffer,
             start: &start,
-            responseBuffer: &responseBuffer
+            responseBuffer: &responseBuffer,
+            pendingOutput: &pendingOutput
         )
     }
 

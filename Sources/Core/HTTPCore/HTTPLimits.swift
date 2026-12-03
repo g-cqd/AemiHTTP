@@ -420,6 +420,16 @@ public struct HTTPLimits: Sendable, Equatable {
     /// non-throttling connection ceilings with a bounded 128-stream per-connection cap.
     public static let `default` = Self()
 
+    /// High-throughput server preset for dedicated machines: raises connection ceilings
+    /// (65,536 global / 16,384 per-client), keep-alive buffer retention (256 KiB), and H2/H3
+    /// concurrency while keeping every protocol-safety bound intact.
+    public static let maximumThroughput = Self(
+        maxConcurrentStreams: 1_024,
+        keepAliveBufferCapacity: 256 * 1_024,
+        maxConnectionsPerClient: 16_384,
+        maxConnections: 65_536
+    )
+
     /// A high-throughput / trusted-environment preset that raises the connection ceilings and restores
     /// the pre-CR-F15 size ceilings.
     ///

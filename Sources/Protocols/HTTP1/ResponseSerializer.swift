@@ -69,7 +69,18 @@ public enum ResponseSerializer {
         into output: inout [UInt8]
     ) -> Bool {
         output.removeAll(keepingCapacity: true)
-        output.reserveCapacity(64)
+        return appendHead(response, bodyLength: bodyLength, omitBody: omitBody, to: &output)
+    }
+
+    /// Appends a serialized HTTP/1.1 response head onto `output` without clearing existing bytes
+    /// (used for pipelined response coalescing — flushing a whole pipeline batch in one `write(2)`).
+    public static func appendHead(
+        _ response: HTTPResponse,
+        bodyLength: Int,
+        omitBody: Bool = false,
+        to output: inout [UInt8]
+    ) -> Bool {
+        output.reserveCapacity(output.count + 64)
 
         // Status-line: HTTP-version SP status-code SP [ reason-phrase ] CRLF (RFC 9112 §3.1).
         output.append(contentsOf: statusLinePrefix)

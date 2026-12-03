@@ -303,18 +303,29 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
                 // across requests OR across short-lived connections.
                 var responseBuffer = self.connectionBufferPool.take()
                 defer { self.connectionBufferPool.recycle(responseBuffer) }
-                // A cursor marking where the next request begins in `buffer`; advancing it past a
-                // consumed request is O(1), so a pipelined remainder is never memmoved to the front per
-                // request (audit L3 — the keep-alive ring buffer). serveOne compacts the prefix lazily.
+                // Coalescing write buffer for HTTP/1.1 pipelining: when another pipelined request is
+                // already sitting in `buffer`, small buffered responses accumulate here and flush in
+                // one `write(2)` syscall when the pipeline drains or crosses 64 KiB (zero latency
+                // penalty on non-pipelined traffic because `start == buffer.count` flushes immediately).
+                var pendingOutput = self.connectionBufferPool.take()
+                defer { self.connectionBufferPool.recycle(pendingOutput) }
                 var bufferStart = 0
                 while await self.serveOne(
                     connection,
                     deadline: deadline,
                     buffer: &buffer,
                     start: &bufferStart,
-                    responseBuffer: &responseBuffer
+                    responseBuffer: &responseBuffer,
+                    pendingOutput: &pendingOutput
                 ) {
                     // Loop until serveOne returns false (close); the work is the call itself.
+                }
+                if !pendingOutput.isEmpty {
+                    _ = await self.flushPendingOutput(
+                        &pendingOutput,
+                        on: connection,
+                        deadline: deadline
+                    )
                 }
             }
         }

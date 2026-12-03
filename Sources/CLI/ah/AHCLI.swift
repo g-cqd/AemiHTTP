@@ -1,17 +1,15 @@
 //
-//  AemiHTTPDCLI.swift
-//  aemi-httpd
+//  AHCLI.swift
+//  ah
 //
-//  Standalone CLI for kicking off an AemiHTTP static/live-reload server or reactive reverse proxy
-//  directly from the terminal:
+//  Standalone CLI (`ah` for AemiHTTP) for kicking off a static/live-reload server or reactive
+//  reverse proxy directly from the terminal:
 //
-//    aemi-httpd serve [dir] [--host 127.0.0.1] [--port 8080] [--spa] [--autoindex]
-//                           [--live-reload] [--cors] [--compress] [--rate-limit N]
-//                           [--security-headers] [--access-log]
+//    ah serve [dir] [--host 127.0.0.1] [--port 8080] [--spa] [--autoindex] [--live-reload]
+//                   [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]
 //
-//    aemi-httpd proxy --to http://host:port[,http://host2:port2] [--strip-prefix /api]
-//                     [--host 127.0.0.1] [--port 8080] [--preserve-host] [--balance p2c|rr]
-//                     [--cors] [--rate-limit N] [--security-headers] [--access-log]
+//    ah proxy --to http://host:port[,http://host2:port2] [--strip-prefix /api] [--balance p2c|rr]
+//             [--host 127.0.0.1] [--port 8080] [--preserve-host] [--workers N] [--max-throughput]
 //
 
 internal import AemiIO
@@ -23,7 +21,7 @@ internal import HTTPServer
 internal import HTTPTransport
 
 @main
-enum AemiHTTPDCLI {
+enum AHCLI {
     static func main() async {
         do {
             let options = try CLIOptions.parse(Array(CommandLine.arguments.dropFirst()))
@@ -38,7 +36,7 @@ enum AemiHTTPDCLI {
         }
         catch {
             // Print error to stderr via FileHandle.standardError (safe, zero C-pointer `unsafe`).
-            let message = "aemi-httpd: \(error)\n\n\(CLIOptions.usage)\n"
+            let message = "ah: \(error)\n\n\(CLIOptions.usage)\n"
             FileHandle.standardError.write(Data(message.utf8))
             exit(2)
         }
@@ -79,9 +77,10 @@ enum AemiHTTPDCLI {
         defer { watchTask?.cancel() }
 
         let transport = try makeTransport(common)
-        let server = HTTPServer(transport: transport, responder: responder)
+        let limits: HTTPLimits = common.maxThroughput ? .maximumThroughput : .default
+        let server = HTTPServer(transport: transport, responder: responder, limits: limits)
         print(
-            "aemi-httpd serve: http://\(common.host):\(common.port) -> \(config.directory)"
+            "ah serve: http://\(common.host):\(common.port) -> \(config.directory)"
                 + (config.liveReload ? " (live-reload enabled)" : "")
         )
         try await server.run()
@@ -99,12 +98,13 @@ enum AemiHTTPDCLI {
         )
         let responder = MiddlewareChain(middleware, terminatingAt: proxy)
         let transport = try makeTransport(common)
-        let server = HTTPServer(transport: transport, responder: responder)
+        let limits: HTTPLimits = common.maxThroughput ? .maximumThroughput : .default
+        let server = HTTPServer(transport: transport, responder: responder, limits: limits)
         let targets = config.upstreams.map { "\($0.scheme)://\($0.authority)" }
             .joined(
                 separator: ", "
             )
-        print("aemi-httpd proxy: http://\(common.host):\(common.port) -> [\(targets)]")
+        print("ah proxy: http://\(common.host):\(common.port) -> [\(targets)]")
         try await server.run()
     }
 
@@ -112,7 +112,7 @@ enum AemiHTTPDCLI {
         _ common: CLIOptions.CommonConfig
     ) -> [any HTTPMiddleware] {
         var list: [any HTTPMiddleware] = [
-            DateHeaderMiddleware(), ServerHeaderMiddleware("aemi-httpd")
+            DateHeaderMiddleware(), ServerHeaderMiddleware("ah")
         ]
         if common.accessLog {
             list.append(AccessLogMiddleware { line in print(line) })
@@ -146,7 +146,13 @@ enum AemiHTTPDCLI {
             let backbone = TransportBackbone.posixEpoll
         #endif
         return try TransportFactory.make(
-            TransportConfiguration(host: common.host, port: common.port, backbone: backbone)
+            TransportConfiguration(
+                host: common.host,
+                port: common.port,
+                backbone: backbone,
+                eventLoopCount: common.workers,
+                performanceProfile: common.maxThroughput ? .maximumThroughput : .balanced
+            )
         )
     }
 

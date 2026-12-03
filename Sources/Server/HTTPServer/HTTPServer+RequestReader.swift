@@ -27,7 +27,8 @@ extension HTTPServer where C.Duration == Duration {
         deadline: IdleDeadline,
         buffer: inout [UInt8],
         start: inout Int,
-        responseBuffer: inout [UInt8]
+        responseBuffer: inout [UInt8],
+        pendingOutput: inout [UInt8]
     ) async -> Bool {
         reclaim(&buffer, start: &start)
         // ONE read of the hot-swappable table for this whole exchange (G4a / audit CR-F12): route
@@ -42,10 +43,14 @@ extension HTTPServer where C.Duration == Duration {
                 deadline: deadline,
                 into: &buffer,
                 start: start,
+                pendingOutput: &pendingOutput,
                 following: &plan
             )
         }
         catch let error as HTTP1ParseError {
+            if !pendingOutput.isEmpty {
+                _ = await flushPendingOutput(&pendingOutput, on: connection, deadline: deadline)
+            }
             await sendErrorResponse(for: error, to: connection)
             return false  // fail closed
         }
@@ -53,6 +58,10 @@ extension HTTPServer where C.Duration == Duration {
             return false  // transport-level read failure
         }
         if case .streamingRequest(let pending) = outcome {
+            guard await flushPendingOutput(&pendingOutput, on: connection, deadline: deadline)
+            else {
+                return false
+            }
             // A streaming route (Phase 1.4): dispatch with an incremental body stream and read the body
             // off the wire into it; ``serveStreaming`` owns the cursor + response for this exchange.
             return await serveStreaming(
@@ -97,6 +106,10 @@ extension HTTPServer where C.Duration == Duration {
             let handler = matched.route.webSocketHandler,
             handler.shouldUpgrade(request)
         {
+            guard await flushPendingOutput(&pendingOutput, on: connection, deadline: deadline)
+            else {
+                return false
+            }
             await serveWebSocket(
                 connection,
                 deadline: deadline,
@@ -127,6 +140,10 @@ extension HTTPServer where C.Duration == Duration {
         // body is serialized in one shot. A response to HEAD repeats the header section but sends no
         // body (RFC 9112 §6.3).
         if let stream = response.stream {
+            guard await flushPendingOutput(&pendingOutput, on: connection, deadline: deadline)
+            else {
+                return false
+            }
             let sent = await sendStreamedResponse(
                 head,
                 stream: stream,
@@ -141,39 +158,21 @@ extension HTTPServer where C.Duration == Duration {
                 version: framed.parsed.version, request: request, response: head
             )
         }
-        // Serialize the head into the reused buffer; send it scatter-gather with the untouched body
-        // buffer (one `writev`, no coalesce copy on the POSIX backbones — audit #4/L4). A HEAD or a
-        // body-forbidden status (1xx/204/304) sends the head alone.
-        let sendsBody = ResponseSerializer.serializeHead(
+        let keepAlive =
+            !draining
+            && !Self.shouldClose(
+                version: framed.parsed.version, request: request, response: head
+            )
+        return await writeBufferedResponse(
             head,
-            bodyLength: response.body.count,
+            body: response.body,
             omitBody: request.method == .head,
-            into: &responseBuffer
-        )
-        // Bound the response send by the idle deadline (FIX #1): a slow-reading peer that fills the
-        // socket send buffer would otherwise pin the serve task + connection slot forever (a Slowloris
-        // slow-read). The buffered body is size-bounded (maxBody), so one idle-timeout window is the
-        // right bound; a stalled send is reaped (the watchdog cancels this child task, unblocking the
-        // send via the transport's per-call cancellation).
-        deadline.arm(deadlineKey(after: limits.idleTimeout))
-        do {
-            if sendsBody {
-                try await connection.send(responseBuffer, response.body)
-            }
-            else {
-                try await connection.send(responseBuffer)
-            }
-        }
-        catch {
-            deadline.disarm()
-            return false
-        }
-        deadline.disarm()
-        if draining {
-            return false  // finished this exchange while draining — close the connection
-        }
-        return !Self.shouldClose(
-            version: framed.parsed.version, request: request, response: head
+            keepAlive: keepAlive,
+            hasMoreBuffered: keepAlive && start < buffer.count,
+            on: connection,
+            deadline: deadline,
+            responseBuffer: &responseBuffer,
+            pendingOutput: &pendingOutput
         )
     }
 
@@ -260,6 +259,7 @@ extension HTTPServer where C.Duration == Duration {
         deadline: IdleDeadline,
         into buffer: inout [UInt8],
         start: Int,
+        pendingOutput: inout [UInt8],
         following plan: inout DispatchPlan
     ) async throws -> ReadOutcome {
         var headerDeadline: Duration?
@@ -298,6 +298,10 @@ extension HTTPServer where C.Duration == Duration {
                     }
                 case .failed(let error):
                     throw error
+            }
+            guard await flushPendingOutput(&pendingOutput, on: connection, deadline: deadline)
+            else {
+                return .cleanClose
             }
             let waitBudget = receiveTimeout(buffer, headersParsed: pending != nil, &headerDeadline)
             // Coalesce multi-second keep-alive / idle waits by up to 50 ms so the watchdog wakes

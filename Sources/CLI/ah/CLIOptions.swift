@@ -1,8 +1,8 @@
 //
 //  CLIOptions.swift
-//  aemi-httpd
+//  ah
 //
-//  Zero-dependency argument parser for `aemi-httpd` (`serve` and `proxy` subcommands).
+//  Zero-dependency argument parser for `ah` (`serve` and `proxy` subcommands).
 //
 
 internal import HTTPProxy
@@ -27,6 +27,8 @@ struct CLIOptions: Sendable {
         var securityHeaders = true
         var accessLog = true
         var rateLimitPerSecond: Int?
+        var workers: Int?
+        var maxThroughput = false
     }
 
     struct ServeConfig: Sendable {
@@ -54,12 +56,13 @@ struct CLIOptions: Sendable {
 
     static let usage = [
         "Usage:",
-        "  aemi-httpd serve [dir] [--host 127.0.0.1] [--port 8080] [--spa] [--autoindex]",
-        "                         [--live-reload] [--cors] [--compress] [--rate-limit N]",
-        "                         [--no-security-headers] [--quiet]",
-        "  aemi-httpd proxy --to http://host:port[,http://host2:port2] [--strip-prefix /api]",
-        "                   [--host 127.0.0.1] [--port 8080] [--preserve-host] [--balance p2c|rr]",
-        "                   [--cors] [--compress] [--rate-limit N] [--no-security-headers] [--quiet]"
+        "  ah serve [dir] [--host 127.0.0.1] [--port 8080] [--spa] [--autoindex] [--live-reload]",
+        "                 [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
+        "                 [--no-security-headers] [--quiet]",
+        "  ah proxy --to http://host:port[,http://host2:port2] [--strip-prefix /api]",
+        "           [--host 127.0.0.1] [--port 8080] [--preserve-host] [--balance p2c|rr]",
+        "           [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
+        "           [--no-security-headers] [--quiet]"
     ]
     .joined(separator: "\n")
 
@@ -156,40 +159,58 @@ struct CLIOptions: Sendable {
     private static func parseCommonFlag(
         _ args: [String], index: Int, into common: inout CommonConfig
     ) throws -> Int? {
+        if parseCommonToggle(args[index], into: &common) {
+            return 1
+        }
+        return try parseCommonValueFlag(args, index: index, into: &common)
+    }
+
+    private static func parseCommonToggle(_ flag: String, into common: inout CommonConfig) -> Bool {
+        switch flag {
+            case "--cors":
+                common.cors = true
+            case "--compress":
+                common.compress = true
+            case "--no-security-headers":
+                common.securityHeaders = false
+            case "--quiet":
+                common.accessLog = false
+            case "--max-throughput":
+                common.maxThroughput = true
+            default:
+                return false
+        }
+        return true
+    }
+
+    private static func parseCommonValueFlag(
+        _ args: [String], index: Int, into common: inout CommonConfig
+    ) throws -> Int? {
         switch args[index] {
             case "--host":
                 guard index + 1 < args.count else {
                     throw ParseError.message("--host requires a value")
                 }
                 common.host = args[index + 1]
-                return 2
             case "--port":
                 guard index + 1 < args.count, let port = UInt16(args[index + 1]) else {
                     throw ParseError.message("--port requires a valid TCP port")
                 }
                 common.port = port
-                return 2
-            case "--cors":
-                common.cors = true
-                return 1
-            case "--compress":
-                common.compress = true
-                return 1
-            case "--no-security-headers":
-                common.securityHeaders = false
-                return 1
-            case "--quiet":
-                common.accessLog = false
-                return 1
             case "--rate-limit":
                 guard index + 1 < args.count, let limit = Int(args[index + 1]), limit > 0 else {
                     throw ParseError.message("--rate-limit requires a positive integer")
                 }
                 common.rateLimitPerSecond = limit
-                return 2
+            case "--workers":
+                guard index + 1 < args.count, let count = Int(args[index + 1]), count > 0 else {
+                    throw ParseError.message("--workers requires a positive integer")
+                }
+                common.workers = count
             default:
                 return nil
         }
+        return 2
     }
 
     private static func parseUpstream(_ raw: String) throws -> ProxyUpstream {

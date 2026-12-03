@@ -144,7 +144,7 @@ let package = Package(
         .library(name: "HTTPObservability", targets: ["HTTPObservability"]),
         .library(name: "HTTPAuth", targets: ["HTTPAuth"]),
         .executable(name: "httpd-example", targets: ["httpd-example"]),
-        .executable(name: "aemi-httpd", targets: ["aemi-httpd"])
+        .executable(name: "ah", targets: ["ah"])
     ],
     traits: [
         .trait(name: "Brotli", description: "The RFC 7932 br coding over libbrotli (non-Apple).")
@@ -416,7 +416,7 @@ let package = Package(
             path: "Sources/Examples/httpd-example"
         ),
         .executableTarget(
-            name: "aemi-httpd",
+            name: "ah",
             dependencies: [
                 "HTTPCore",
                 "HTTPServer",
@@ -426,7 +426,7 @@ let package = Package(
                 "WebSocket",
                 .product(name: "AemiIO", package: "Aemi")
             ],
-            path: "Sources/CLI/aemi-httpd"
+            path: "Sources/CLI/ah"
         ),
         .target(
             name: "HTTPObservability",

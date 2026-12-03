@@ -94,6 +94,10 @@ public struct HTTPFieldName: Sendable, Hashable {
     /// spelling is materialized once; the canonical form reuses it when the bytes are already
     /// lower-case (the h2/h3 hot path), else folds in a single allocation.
     public init?(validating bytes: UnsafeRawBufferPointer) {
+        if let interned = unsafe Self.matchCommonHeaderName(bytes) {
+            self = interned
+            return
+        }
         guard unsafe FieldValidation.isToken(bytes) else {
             return nil
         }
@@ -147,6 +151,89 @@ public struct HTTPFieldName: Sendable, Hashable {
         self.canonicalName = canonical
         self.presenceBit = Self.computePresenceBit(canonical.utf8)
     }
+
+    /// Zero-allocation static-literal fast path for the most frequent HTTP/1.1 wire header names.
+    ///
+    /// Only matches exact spellings so `rawName` stays byte-for-byte faithful to the wire; any
+    /// unusual casing falls through to the general validator.
+    private static let commonHeaderNames: [(StaticString, Self)] = [
+        ("Host", titleHost),
+        ("host", .host),
+        ("Accept-Encoding", titleAcceptEncoding),
+        ("accept-encoding", .acceptEncoding),
+        ("Connection", titleConnection),
+        ("User-Agent", titleUserAgent),
+        ("Content-Length", titleContentLength),
+        ("content-length", .contentLength),
+        ("Content-Type", titleContentType),
+        ("content-type", .contentType),
+        ("Accept", titleAccept),
+        ("Cookie", titleCookie),
+        ("Origin", titleOrigin),
+        ("Authorization", titleAuthorization),
+        ("Cache-Control", titleCacheControl),
+        ("If-None-Match", titleIfNoneMatch),
+        ("Accept-Language", titleAcceptLanguage),
+        ("Transfer-Encoding", titleTransferEncoding),
+        ("Referer", titleReferer),
+        ("Keep-Alive", titleKeepAlive),
+        ("Date", titleDate)
+    ]
+
+    /// Indexed `while` loop (not `for-in`) so debug allocation oracles pay zero iterator
+    /// allocations per field line (and fast-rejects on length before comparing bytes).
+    private static func matchCommonHeaderName(_ bytes: UnsafeRawBufferPointer) -> Self? {
+        let len = bytes.count
+        guard len >= 4, len <= 17 else {
+            return nil
+        }
+        var index = 0
+        let total = commonHeaderNames.count
+        while index < total {
+            let entry = commonHeaderNames[index]
+            if entry.0.utf8CodeUnitCount == len, unsafe equalsLiteral(bytes, entry.0) {
+                return entry.1
+            }
+            index &+= 1
+        }
+        return nil
+    }
+
+    private static func equalsLiteral(
+        _ bytes: UnsafeRawBufferPointer, _ literal: StaticString
+    ) -> Bool {
+        guard bytes.count == literal.utf8CodeUnitCount, let base = bytes.baseAddress else {
+            return false
+        }
+        let target = unsafe literal.utf8Start
+        var i = 0
+        let count = bytes.count
+        while i < count {
+            if unsafe base.load(fromByteOffset: i, as: UInt8.self) != (unsafe target[i]) {
+                return false
+            }
+            i &+= 1
+        }
+        return true
+    }
+
+    private static let titleHost = Self(unchecked: "Host")
+    private static let titleDate = Self(unchecked: "Date")
+    private static let titleAccept = Self(unchecked: "Accept")
+    private static let titleCookie = Self(unchecked: "Cookie")
+    private static let titleOrigin = Self(unchecked: "Origin")
+    private static let titleReferer = Self(unchecked: "Referer")
+    private static let titleConnection = Self(unchecked: "Connection")
+    private static let titleUserAgent = Self(unchecked: "User-Agent")
+    private static let titleKeepAlive = Self(unchecked: "Keep-Alive")
+    private static let titleContentType = Self(unchecked: "Content-Type")
+    private static let titleAuthorization = Self(unchecked: "Authorization")
+    private static let titleCacheControl = Self(unchecked: "Cache-Control")
+    private static let titleIfNoneMatch = Self(unchecked: "If-None-Match")
+    private static let titleContentLength = Self(unchecked: "Content-Length")
+    private static let titleAcceptEncoding = Self(unchecked: "Accept-Encoding")
+    private static let titleAcceptLanguage = Self(unchecked: "Accept-Language")
+    private static let titleTransferEncoding = Self(unchecked: "Transfer-Encoding")
 
     /// Creates a name from a compile-time token already known to be valid (the registered
     /// constants), storing the original spelling as a `StaticString` with no heap allocation.

@@ -23,6 +23,65 @@ public struct HTTPMethod: Sendable, Hashable, RawRepresentable {
         self.rawValue = rawValue
     }
 
+    /// Parses a method directly from wire bytes without allocating a `String` for the standard
+    /// RFC 9110 / RFC 5789 methods (`GET`, `POST`, `HEAD`, `PUT`, `DELETE`, `OPTIONS`,
+    /// `PATCH`, `CONNECT`, `TRACE`).
+    public init?(validating bytes: RawSpan) {
+        if let known = bytes.withUnsafeBytes({ unsafe Self.matchStandard($0) }) {
+            self = known
+            return
+        }
+        let raw = bytes.withUnsafeBytes { unsafe String(decoding: $0, as: Unicode.UTF8.self) }
+        self.init(rawValue: raw)
+    }
+
+    private static let standardMethods: [(StaticString, Self)] = [
+        ("GET", .get),
+        ("POST", .post),
+        ("HEAD", .head),
+        ("PUT", .put),
+        ("DELETE", .delete),
+        ("OPTIONS", .options),
+        ("PATCH", .patch),
+        ("CONNECT", .connect),
+        ("TRACE", .trace)
+    ]
+
+    private static func matchStandard(_ bytes: UnsafeRawBufferPointer) -> Self? {
+        let len = bytes.count
+        guard len >= 3, len <= 7 else {
+            return nil
+        }
+        var index = 0
+        let total = standardMethods.count
+        while index < total {
+            let entry = standardMethods[index]
+            if entry.0.utf8CodeUnitCount == len, unsafe equalsLiteral(bytes, entry.0) {
+                return entry.1
+            }
+            index &+= 1
+        }
+        return nil
+    }
+
+    private static func equalsLiteral(
+        _ bytes: UnsafeRawBufferPointer, _ literal: StaticString
+    ) -> Bool {
+        guard bytes.count == literal.utf8CodeUnitCount, let base = bytes.baseAddress else {
+            return false
+        }
+        let target = unsafe literal.utf8Start
+        var i = 0
+        let count = bytes.count
+        while i < count {
+            if unsafe base.load(fromByteOffset: i, as: UInt8.self) != (unsafe target[i]) {
+                return false
+            }
+            i &+= 1
+        }
+        return true
+    }
+
     /// Creates a method from a token already known to be valid (used for the registered constants).
     @usableFromInline
     init(unchecked rawValue: String) {

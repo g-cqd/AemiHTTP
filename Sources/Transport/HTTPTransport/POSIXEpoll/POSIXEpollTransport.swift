@@ -93,7 +93,11 @@
         public func start(
             admission: ConnectionAdmission?
         ) async throws -> AsyncStream<any TransportConnection> {
-            let loopCount = max(1, configuration.eventLoopCount ?? Self.defaultLoopCount())
+            let loopCount = max(
+                1,
+                configuration.eventLoopCount
+                    ?? Self.defaultLoopCount(for: configuration.performanceProfile)
+            )
             let listener: (descriptor: Int32, port: UInt16)
             if configuration.backbone == .unixDomainSocket {
                 guard let path = configuration.unixSocketPath else {
@@ -217,9 +221,12 @@
         /// nginx-style default.
         ///
         /// Override via ``TransportConfiguration/eventLoopCount``.
-        private static func defaultLoopCount() -> Int {
+        private static func defaultLoopCount(for profile: TransportPerformanceProfile) -> Int {
             let online = sysconf(Int32(_SC_NPROCESSORS_ONLN))
-            return online > 0 ? min(Int(online), 16) : 1
+            guard online > 0 else {
+                return 1
+            }
+            return profile == .maximumThroughput ? Int(online) : min(Int(online), 16)
         }
 
         /// Arms one-shot read interest on the listening socket (re-armed after each accept batch).

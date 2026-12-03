@@ -57,12 +57,18 @@ enum HTTPDExample {
         // verification and any non-host-network docker run need it). Loopback stays the default so
         // a bare local run never exposes a listener.
         let host = ProcessInfo.processInfo.environment["HTTPD_HOST"] ?? "127.0.0.1"
+        let env = ProcessInfo.processInfo.environment
+        let eventLoops = env["HTTPD_EVENT_LOOPS"].flatMap(Int.init)
+        let perfProfile: TransportPerformanceProfile =
+            env["HTTPD_MAX_THROUGHPUT"] == "1" ? .maximumThroughput : .balanced
         let configuration = TransportConfiguration(
             host: host,
             port: port,
             backbone: backbone,
             tls: tls,
-            reusePort: Prefork.isWorker
+            reusePort: Prefork.isWorker,
+            eventLoopCount: eventLoops,
+            performanceProfile: perfProfile
         )
         // A middleware chain (outermost first) wraps the responder — reorder/replace/add freely.
         // HTTPD_QUIET drops the per-request access-log `print` (it dominates under load) — the fair

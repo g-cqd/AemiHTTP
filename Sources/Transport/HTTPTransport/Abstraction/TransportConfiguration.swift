@@ -54,6 +54,9 @@ public struct TransportConfiguration: Sendable {
     /// listener and ``ServerTransport/boundPort`` stays `0`.
     public var unixSocketPath: String?
 
+    /// Hardware sizing preset applied when ``eventLoopCount`` is `nil`.
+    public var performanceProfile: TransportPerformanceProfile
+
     /// Creates a transport configuration.
     public init(
         host: String = "127.0.0.1",
@@ -61,17 +64,19 @@ public struct TransportConfiguration: Sendable {
         backbone: TransportBackbone,
         tls: TransportTLS? = nil,
         reusePort: Bool = false,
-        backlog: Int32 = 1_024,
+        backlog: Int32? = nil,
         eventLoopCount: Int? = nil,
-        unixSocketPath: String? = nil
+        unixSocketPath: String? = nil,
+        performanceProfile: TransportPerformanceProfile = .balanced
     ) {
         self.host = host
         self.port = port
         self.backbone = backbone
         self.tls = tls
         self.reusePort = reusePort
-        self.backlog = backlog
+        self.backlog = backlog ?? (performanceProfile == .maximumThroughput ? 4_096 : 1_024)
         self.eventLoopCount = eventLoopCount
         self.unixSocketPath = unixSocketPath
+        self.performanceProfile = performanceProfile
     }
 }
