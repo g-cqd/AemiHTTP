@@ -220,29 +220,31 @@ public final class POSIXKqueueConnection: TransportConnection {
         guard !isClosed.load(ordering: .acquiring) else {
             throw TransportError.closed
         }
-        do {
-            return try scratch.withLock { (buffer: inout ReceiveScratch) throws -> Int in
-                // `raw.count`, never `maxLength`: the window is what this peer has shown it needs, and
-                // a short read is indistinguishable to the caller from a peer that sent less (ADD-P2).
-                // SE-0458 (ADR 0009): the call is unsafe by the closure's pointer parameter. The
-                // buffer is sized by ``ReceiveScratch`` immediately before the call and is valid for
-                // exactly `raw.count` octets; it does not escape this closure.
-                try unsafe buffer.read(ceiling: maxLength) { raw -> Int in
-                    while true {
-                        let count = unsafe read(descriptor, raw.baseAddress, raw.count)
-                        if count >= 0 {
-                            return count
-                        }
-                        if errno == EINTR { continue }
-                        if errno == EAGAIN || errno == EWOULDBLOCK { throw WouldBlockOnRead() }
-                        throw TransportError.ioFailed("read errno \(errno)")
+        // A would-block is the EXPECTED outcome of the read made before parking (the next request has
+        // usually not arrived when the previous response is written), so it is a sentinel, not a
+        // thrown error: throwing allocated an error box and paid a `catch is` dynamic cast on every
+        // keep-alive request. ``ReceiveScratch`` already treats a non-positive count as no read at all.
+        let count = try scratch.withLock { (buffer: inout ReceiveScratch) throws -> Int in
+            // `raw.count`, never `maxLength`: the window is what this peer has shown it needs, and
+            // a short read is indistinguishable to the caller from a peer that sent less (ADD-P2).
+            // SE-0458 (ADR 0009): the call is unsafe by the closure's pointer parameter. The
+            // buffer is sized by ``ReceiveScratch`` immediately before the call and is valid for
+            // exactly `raw.count` octets; it does not escape this closure.
+            try unsafe buffer.read(ceiling: maxLength) { raw -> Int in
+                while true {
+                    let count = unsafe read(descriptor, raw.baseAddress, raw.count)
+                    if count >= 0 {
+                        return count
                     }
+                    if errno == EINTR { continue }
+                    if errno == EAGAIN || errno == EWOULDBLOCK {
+                        return Self.wouldBlock
+                    }
+                    throw TransportError.ioFailed("read errno \(errno)")
                 }
             }
         }
-        catch is WouldBlockOnRead {
-            return nil
-        }
+        return count == Self.wouldBlock ? nil : count
     }
 
     /// Parks until the socket is readable and resumes with the next read's outcome, under a
@@ -422,8 +424,11 @@ public final class POSIXKqueueConnection: TransportConnection {
         eventLoop.closeDescriptor(descriptor)
     }
 
-    /// A non-blocking `read` reported it would block — re-arm readability rather than fail (audit T-F3).
-    private struct WouldBlockOnRead: Error {}
+    /// The count the read in `readScratchNow` reports when the socket would block.
+    ///
+    /// Never a byte count — `read(2)` keeps those `>= 0` — so it means: re-arm readability rather
+    /// than fail (audit T-F3).
+    private static let wouldBlock = -1
 
     /// One event-driven `sendfile(2)` pump step: send as much of the remaining span as the socket
     /// buffer takes, re-arming on writability for the rest (Darwin semantics: `-1`/`EAGAIN` with the
