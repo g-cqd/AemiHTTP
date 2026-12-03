@@ -52,7 +52,7 @@ struct DeflatePackageMergeAndDSTTests {
         }
 
         for trial in 0 ..< 120 {
-            let payloadLen = Int(nextU64() % 4096) + 1
+            let payloadLen = Int(nextU64() % 4_096) + 1
             var payload = [UInt8](repeating: 0, count: payloadLen)
             let alphabet = Int(nextU64() % 16) + 2
             for i in 0 ..< payloadLen {

@@ -160,11 +160,21 @@ struct DeadlineRearmTests {
             rearmAll()
         }
 
-        let first = mallocDelta { rearmAll() }
-        let second = mallocDelta { rearmAll() }
-        #expect(first == second, "re-arm cost grows with the number of re-arms already performed")
+        // What else happens on the thread now and then (a lazily made cache, a contended lock's slow path) only ever
+        // adds to a count, so a round's cost is the least of a few: early rounds, many re-arms, later rounds.
+        func rounds() -> [Int] { (0 ..< 5).compactMap { _ in mallocDelta { rearmAll() } } }
+        let early = rounds()
+        for _ in 0 ..< 16 {
+            rearmAll()
+        }
+        let late = rounds()
+        #expect(
+            early.min() == late.min(),
+            "re-arm cost grows with the number of re-arms already performed")
         #if !DEBUG
-            #expect(first == 0, "re-arm allocated \(first ?? -1) time(s) on the hot path")
+            #expect(
+                (early + late).allSatisfy { $0 == 0 },
+                "re-arm allocated on the hot path: \(early + late)")
         #endif
     }
 

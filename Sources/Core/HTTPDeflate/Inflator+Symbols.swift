@@ -17,6 +17,21 @@ extension Inflator {
         var written: Int
         var endedBlock = false
         var error: InflateError?
+
+        /// Drops the `count` bits a decoded code took.
+        @inline(__always)
+        mutating func drop(_ count: Int) {
+            bitBuffer &>>= UInt64(count)
+            bitCount &-= count
+        }
+
+        /// The next `count` bits (a length's or a distance's extra bits, RFC 1951 §3.2.5), consumed.
+        @inline(__always)
+        mutating func take(_ count: Int) -> Int {
+            let value = Int(bitBuffer & ((UInt64(1) &<< UInt64(count)) &- 1))
+            drop(count)
+            return value
+        }
     }
 
     /// Decodes one canonical code without consuming bits: root lookup, then the sub-table hop for
@@ -202,8 +217,7 @@ extension Inflator {
             let lit = unsafe fastLookup(
                 s.bitBuffer, tblBase: tblBase, base: 0, rootBits: litRoot, rootMask: litMask
             )
-            s.bitBuffer &>>= UInt64(lit.len)
-            s.bitCount &-= lit.len
+            s.drop(lit.len)
 
             if lit.op == 0 {
                 let byte = UInt8(truncatingIfNeeded: lit.val)
@@ -214,10 +228,7 @@ extension Inflator {
                 continue
             }
             if lit.op & 16 != 0 {
-                let extra = lit.op & 15
-                let matchLen = lit.val &+ Int(s.bitBuffer & ((UInt64(1) &<< UInt64(extra)) &- 1))
-                s.bitBuffer &>>= UInt64(extra)
-                s.bitCount &-= extra
+                let matchLen = lit.val &+ s.take(lit.op & 15)
 
                 let dst = unsafe fastLookup(
                     s.bitBuffer,
@@ -230,12 +241,8 @@ extension Inflator {
                     s.error = .invalidSymbol
                     return
                 }
-                s.bitBuffer &>>= UInt64(dst.len)
-                s.bitCount &-= dst.len
-                let dExtra = dst.op & 15
-                let dist = dst.val &+ Int(s.bitBuffer & ((UInt64(1) &<< UInt64(dExtra)) &- 1))
-                s.bitBuffer &>>= UInt64(dExtra)
-                s.bitCount &-= dExtra
+                s.drop(dst.len)
+                let dist = dst.val &+ s.take(dst.op & 15)
                 guard dist <= s.written else {
                     s.error = .distanceTooFar
                     return
