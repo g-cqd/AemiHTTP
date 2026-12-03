@@ -162,7 +162,11 @@
                 context.release()
                 throw error
             }
-            let loopCount = max(1, configuration.eventLoopCount ?? Self.defaultLoopCount())
+            let loopCount = max(
+                1,
+                configuration.eventLoopCount
+                    ?? Self.defaultLoopCount(for: configuration.performanceProfile)
+            )
             var loops: [TLSEventLoop] = []
             loops.reserveCapacity(loopCount)
             do {
@@ -280,7 +284,11 @@
         // MARK: - Internals
 
         /// Auto-sizes the loop count to the performance-core count (see ``POSIXKqueueTransport``).
-        private static func defaultLoopCount() -> Int {
+        private static func defaultLoopCount(for profile: TransportPerformanceProfile) -> Int {
+            if profile == .maximumThroughput {
+                let online = sysconf(Int32(_SC_NPROCESSORS_ONLN))
+                return online > 0 ? Int(online) : 1
+            }
             #if canImport(Darwin)
                 var perfCores: Int32 = 0
                 var size = MemoryLayout<Int32>.stride

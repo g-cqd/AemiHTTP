@@ -9,11 +9,11 @@
 
 /// Hardware sizing preset for event-loop threads and listen queues.
 public enum TransportPerformanceProfile: Sendable, Equatable {
-    /// Balanced default: sizes event loops to Apple Silicon performance cores (or up to 8–16 cores
-    /// on homogeneous CPUs) so efficiency cores stay free for background work and battery life.
-    case balanced
-    /// Maximum-throughput sizing: spawns one event loop per **every** online logical CPU (including
-    /// efficiency cores on Apple Silicon and all hyperthreads on x86/Linux) and raises the default
-    /// listen backlog to 4,096.
+    /// Uncapped default: spawns one event loop per **every** online logical CPU (including
+    /// efficiency cores on Apple Silicon and all hyperthreads on x86/Linux) and sets a 4,096 listen
+    /// backlog — matching Go, Tokio, nginx, Caddy, and SwiftNIO.
     case maximumThroughput
+    /// Power-conscious preset: limits event loops to Apple Silicon performance cores (or up to 8–16
+    /// cores on homogeneous CPUs) and a 1,024 backlog to preserve background headroom / battery life.
+    case balanced
 }

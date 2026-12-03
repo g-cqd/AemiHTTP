@@ -81,4 +81,34 @@ enum BenchmarkProfile: String, Sendable, CaseIterable {
         )
         return middlewares
     }
+
+    /// Composes the profile's stack around `router`.
+    ///
+    /// Uses statically-typed ``LayeredResponder`` composition on the quiet `full` path so the
+    /// optimizer specializes the entire 9-layer middleware stack with zero existential boxing.
+    func makeResponder(
+        router: Router, metrics: ExampleMetrics, quiet: Bool
+    ) -> any HTTPResponder {
+        if self == .floor {
+            if quiet {
+                return router
+            }
+            return router.layered(with: AccessLogMiddleware { print("httpd-example: \($0)") })
+        }
+        guard quiet, let decompression = DecompressionMiddleware() else {
+            let chain = middlewares(metrics: metrics, quiet: quiet)
+            return MiddlewareChain(chain, terminatingAt: router)
+        }
+        return
+            router
+            .layered(with: RangeMiddleware())
+            .layered(with: ConditionalRequestMiddleware())
+            .layered(with: CORSMiddleware())
+            .layered(with: SecurityHeadersMiddleware())
+            .layered(with: DateHeaderMiddleware())
+            .layered(with: ServerHeaderMiddleware("httpd-example"))
+            .layered(with: CompressionMiddleware())
+            .layered(with: decompression)
+            .layered(with: MetricsMiddleware(metrics))
+    }
 }

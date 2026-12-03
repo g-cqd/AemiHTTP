@@ -67,7 +67,7 @@ public struct TransportConfiguration: Sendable {
         backlog: Int32? = nil,
         eventLoopCount: Int? = nil,
         unixSocketPath: String? = nil,
-        performanceProfile: TransportPerformanceProfile = .balanced
+        performanceProfile: TransportPerformanceProfile = .maximumThroughput
     ) {
         self.host = host
         self.port = port

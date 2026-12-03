@@ -60,7 +60,7 @@ enum HTTPDExample {
         let env = ProcessInfo.processInfo.environment
         let eventLoops = env["HTTPD_EVENT_LOOPS"].flatMap(Int.init)
         let perfProfile: TransportPerformanceProfile =
-            env["HTTPD_MAX_THROUGHPUT"] == "1" ? .maximumThroughput : .balanced
+            env["HTTPD_BALANCED"] == "1" ? .balanced : .maximumThroughput
         let configuration = TransportConfiguration(
             host: host,
             port: port,
@@ -79,8 +79,8 @@ enum HTTPDExample {
         // the comparative benchmark, where every peer runs a framework-floor handler. The default is,
         // and stays, the full shipped stack; see ``BenchmarkProfile`` for why both are measured.
         let profile = BenchmarkProfile.current
-        let middlewares = profile.middlewares(metrics: metrics, quiet: quiet)
-        let responder = MiddlewareChain(middlewares, terminatingAt: makeRouter(metrics: metrics))
+        let router = makeRouter(metrics: metrics)
+        let responder = profile.makeResponder(router: router, metrics: metrics, quiet: quiet)
         // HTTP/3 (RFC 9114): with a TLS identity, run a QUIC transport alongside the TCP one (h3 needs
         // QUIC/TLS); the server advertises it via Alt-Svc (RFC 7838) on the h1/h2 responses so a
         // browser upgrades to h3 on the next request.
@@ -261,7 +261,9 @@ enum HTTPDExample {
         let environment = ProcessInfo.processInfo.environment
         // One `with` transaction rather than a run of field assignments: every override lands, then
         // every range and cross-field invariant is re-established once (audit CR-F15).
-        return HTTPLimits.default.with { limits in
+        let baseLimits: HTTPLimits =
+            environment["HTTPD_BALANCED"] == "1" ? .default : .maximumThroughput
+        return baseLimits.with { limits in
             if let raw = environment["HTTPD_MAX_CONN"], let value = Int(raw) {
                 limits.maxConnectionsPerClient = value
                 limits.maxConnections = value

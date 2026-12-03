@@ -28,7 +28,7 @@ struct CLIOptions: Sendable {
         var accessLog = true
         var rateLimitPerSecond: Int?
         var workers: Int?
-        var maxThroughput = false
+        var maxThroughput = true
     }
 
     struct ServeConfig: Sendable {
@@ -177,6 +177,8 @@ struct CLIOptions: Sendable {
                 common.accessLog = false
             case "--max-throughput":
                 common.maxThroughput = true
+            case "--balanced":
+                common.maxThroughput = false
             default:
                 return false
         }
