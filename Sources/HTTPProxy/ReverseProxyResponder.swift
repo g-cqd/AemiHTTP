@@ -227,15 +227,10 @@ public struct ReverseProxyResponder: HTTPResponder {
                 let declaredLength = request.headerFields[.contentLength].flatMap(Int.init)
                 let asyncStream = AsyncThrowingStream<[UInt8], any Error> { continuation in
                     let task = Task {
-                        do {
-                            for try await chunk in requestStream {
-                                continuation.yield(chunk)
-                            }
-                            continuation.finish()
+                        for await chunk in requestStream {
+                            continuation.yield(chunk)
                         }
-                        catch {
-                            continuation.finish(throwing: error)
-                        }
+                        continuation.finish()
                     }
                     continuation.onTermination = { _ in task.cancel() }
                 }

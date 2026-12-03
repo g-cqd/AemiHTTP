@@ -140,8 +140,8 @@ enum TLSKeyExchange {
     ) -> SymmetricKey {
         var combined: [UInt8] = []
         combined.reserveCapacity(64)
-        first.withUnsafeBytes { combined.append(contentsOf: $0) }
-        second.withUnsafeBytes { combined.append(contentsOf: $0) }
+        unsafe first.withUnsafeBytes { unsafe combined.append(contentsOf: $0) }
+        unsafe second.withUnsafeBytes { unsafe combined.append(contentsOf: $0) }
         defer { AemiKernels.secureZero(&combined) }
         return SymmetricKey(data: combined)
     }

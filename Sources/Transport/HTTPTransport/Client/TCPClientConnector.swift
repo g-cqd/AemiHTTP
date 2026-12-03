@@ -229,11 +229,11 @@ public enum TCPClientConnector {
         if family == AF_INET6, length >= MemoryLayout<sockaddr_in6>.size {
             let sin6 = unsafe UnsafeRawPointer(address).loadUnaligned(as: sockaddr_in6.self)
             var raw = sin6.sin6_addr
-            return unsafe withUnsafeBytes(of: &raw) { buf in
+            return withUnsafeBytes(of: &raw) { buf in
                 var high: UInt64 = 0
                 var low: UInt64 = 0
-                for i in 0 ..< 8 { high = (high << 8) | UInt64(buf[i]) }
-                for i in 8 ..< 16 { low = (low << 8) | UInt64(buf[i]) }
+                for i in 0 ..< 8 { high = (high << 8) | UInt64(unsafe buf[i]) }
+                for i in 8 ..< 16 { low = (low << 8) | UInt64(unsafe buf[i]) }
                 if high == 0, low >> 32 == 0xffff {
                     return .v4(UInt32(truncatingIfNeeded: low))
                 }
