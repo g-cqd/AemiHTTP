@@ -220,7 +220,10 @@ extension Inflator {
                 s.bitCount &-= extra
 
                 let dst = unsafe fastLookup(
-                    s.bitBuffer, tblBase: tblBase, base: distBase, rootBits: distRoot,
+                    s.bitBuffer,
+                    tblBase: tblBase,
+                    base: distBase,
+                    rootBits: distRoot,
                     rootMask: distMask
                 )
                 guard dst.op & 64 == 0, dst.op & 16 != 0 else {
@@ -238,7 +241,10 @@ extension Inflator {
                     return
                 }
                 unsafe fastCopy(
-                    length: matchLen, distance: dist, winBase: winBase, winIdx: &s.winIdx,
+                    length: matchLen,
+                    distance: dist,
+                    winBase: winBase,
+                    winIdx: &s.winIdx,
                     output: &output
                 )
                 s.written &+= matchLen
