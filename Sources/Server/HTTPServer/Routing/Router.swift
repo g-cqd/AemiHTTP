@@ -208,6 +208,41 @@ public struct Router: HTTPRouter {
     /// Splits a request-target path into segments, dropping the query/fragment and empty components so a
     /// trailing slash does not matter (RFC 3986 §3.3 / §3.4).
     static func pathComponents(of path: String) -> [Substring] {
-        path.prefix { $0 != "?" && $0 != "#" }.split(separator: "/")
+        // Runs on every request head, so the ASCII case — every RFC 9112 request-target — scans UTF-8
+        // bytes instead of segmenting `Character`s. Each cut is at an ASCII `/`, `?` or `#`, which is a
+        // scalar boundary, and with no non-ASCII byte in the string every scalar is its own
+        // `Character`: the result is exactly the `Character` split's. The first non-ASCII byte (an
+        // HTTP/2 or HTTP/3 `:path` is not limited to ASCII) falls back to that split, combining marks
+        // and all.
+        let utf8 = path.utf8
+        var components: [Substring] = []
+        var start = utf8.startIndex
+        var index = start
+        while index < utf8.endIndex {
+            let byte = utf8[index]
+            if byte >= 0x80 {
+                return path.prefix { $0 != "?" && $0 != "#" }.split(separator: "/")
+            }
+            if byte == UInt8(ascii: "?") || byte == UInt8(ascii: "#") {
+                // A combining mark after it would fold it into a different `Character`, which the
+                // `Character` scan would NOT stop at — only stop when the next byte is ASCII too.
+                let next = utf8.index(after: index)
+                if next < utf8.endIndex, utf8[next] >= 0x80 {
+                    return path.prefix { $0 != "?" && $0 != "#" }.split(separator: "/")
+                }
+                break
+            }
+            if byte == UInt8(ascii: "/") {
+                if start < index {
+                    components.append(path[start ..< index])
+                }
+                start = utf8.index(after: index)
+            }
+            index = utf8.index(after: index)
+        }
+        if start < index {
+            components.append(path[start ..< index])
+        }
+        return components
     }
 }
