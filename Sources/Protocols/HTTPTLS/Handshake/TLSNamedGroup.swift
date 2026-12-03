@@ -31,30 +31,80 @@ public struct TLSNamedGroup: RawRepresentable, Sendable, Equatable, Hashable {
     public static let x448 = Self(rawValue: 0x001E)
     /// `ffdhe2048(0x0100)` (RFC 7919, §4.2.7) — recognized, not implemented.
     public static let ffdhe2048 = Self(rawValue: 0x0100)
+    /// `SecP256r1MLKEM768(0x11EB)` (NIST FIPS 203 + `draft-ietf-tls-ecdhe-mlkem`) — hybrid
+    /// post-quantum key exchange combining P-256 (65B) followed by ML-KEM-768 (1184B ek / 1088B ct).
+    public static let secp256r1MLKEM768 = Self(rawValue: 0x11EB)
     /// `X25519MLKEM768(0x11EC)` (NIST FIPS 203 + `draft-ietf-tls-ecdhe-mlkem`) — hybrid post-quantum
-    /// key exchange combining ML-KEM-768 (1184B ek / 1088B ct) with X25519 (32B).
+    /// key exchange combining ML-KEM-768 (1184B ek / 1088B ct) followed by X25519 (32B).
     public static let x25519MLKEM768 = Self(rawValue: 0x11EC)
 
     /// Whether this named group is a hybrid post-quantum KEM group (NIST FIPS 203).
     public var isPostQuantumHybrid: Bool {
-        self == .x25519MLKEM768
+        self == .x25519MLKEM768 || self == .secp256r1MLKEM768
     }
 
-    /// Whether this server can run the group's key exchange (X25519 + P-256, swift-crypto).
+    /// Whether ML-KEM-768 is available in the active crypto runtime (macOS 26+ CryptoKit or Linux
+    /// swift-crypto / BoringSSL).
+    public static var isMLKEMAvailable: Bool {
+        #if canImport(CryptoKit)
+            if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+                return true
+            }
+            return false
+        #else
+            return true
+        #endif
+    }
+
+    /// Whether this build and OS can run the group's key exchange.
     public var isImplemented: Bool {
-        self == .x25519 || self == .secp256r1
+        switch self {
+            case .x25519, .secp256r1:
+                true
+            case .x25519MLKEM768, .secp256r1MLKEM768:
+                Self.isMLKEMAvailable
+            default:
+                false
+        }
     }
 
-    /// The §4.2.8.2 length of a `KeyShareEntry.key_exchange` for this group, or nil when the
-    /// group is not implemented (X25519: 32 raw octets; P-256: 65 uncompressed X9.62 octets).
-    public var keyExchangeLength: Int? {
+    /// The client `KeyShareEntry.key_exchange` length for this group (for hybrid KEMs, the
+    /// encapsulation key + ECDHE share).
+    public var clientKeyShareLength: Int? {
         switch self {
             case .x25519:
                 32
             case .secp256r1:
                 65
+            case .x25519MLKEM768:
+                1_184 + 32
+            case .secp256r1MLKEM768:
+                65 + 1_184
             default:
                 nil
         }
+    }
+
+    /// The server `KeyShareEntry.key_exchange` length for this group (for hybrid KEMs, the
+    /// ciphertext + ECDHE share).
+    public var serverKeyShareLength: Int? {
+        switch self {
+            case .x25519:
+                32
+            case .secp256r1:
+                65
+            case .x25519MLKEM768:
+                1_088 + 32
+            case .secp256r1MLKEM768:
+                65 + 1_088
+            default:
+                nil
+        }
+    }
+
+    /// The §4.2.8.2 length of a symmetric `KeyShareEntry.key_exchange` (alias of
+    /// ``clientKeyShareLength`` for ECDHE groups).
+    public var keyExchangeLength: Int? {
+        clientKeyShareLength
     }
 }

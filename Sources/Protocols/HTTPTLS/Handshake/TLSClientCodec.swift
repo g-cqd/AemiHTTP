@@ -18,8 +18,7 @@ enum TLSClientCodec {
         let sessionID: [UInt8]
         let configuration: TLSClientConfiguration
         let serverName: String?
-        let keyShareGroup: TLSNamedGroup
-        let keyShareExchange: [UInt8]
+        let keyShares: [(group: TLSNamedGroup, exchange: [UInt8])]
         let cookie: [UInt8]?
     }
 
@@ -94,8 +93,10 @@ enum TLSClientCodec {
         }
         ext.extensionField(.keyShare) { shares in
             shares.vector16 { list in
-                list.u16(hello.keyShareGroup.rawValue)
-                list.vector16 { $0.raw(hello.keyShareExchange) }
+                for share in hello.keyShares {
+                    list.u16(share.group.rawValue)
+                    list.vector16 { $0.raw(share.exchange) }
+                }
             }
         }
     }

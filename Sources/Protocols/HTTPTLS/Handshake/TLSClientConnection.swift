@@ -29,8 +29,9 @@ public struct TLSClientConnection: Sendable {
 
     var clientRandom: [UInt8] = []
     var sessionID: [UInt8] = []
-    var activeGroup: TLSNamedGroup = .x25519
-    var activePrivateKey: [UInt8] = []
+    var offeredKeys: [TLSNamedGroup: [UInt8]] = [:]
+    var offeredGroups: [TLSNamedGroup] = []
+    var selectedGroup: TLSNamedGroup = .x25519
     var selectedSuite: TLSCipherSuite?
     var selectedAlpn: String?
     var peerRecordSizeLimit: Int?
@@ -82,8 +83,21 @@ public struct TLSClientConnection: Sendable {
         sessionID =
             configuration.middleboxCompatibilityMode
             ? configuration.entropy.serverRandom() : []
-        activeGroup = initialGroup
-        activePrivateKey = configuration.entropy.ephemeralPrivateKey(for: initialGroup)
+        // Offer the primary group plus a classical fallback share when the primary is a hybrid
+        // post-quantum group (matches Chrome/Safari/Firefox/Go: 1-RTT against both PQC and
+        // classical-only TLS 1.3 servers with zero HRR penalty).
+        offeredGroups = [initialGroup]
+        if initialGroup.isPostQuantumHybrid,
+            let classical = configuration.groups.first(where: {
+                !$0.isPostQuantumHybrid && $0.isImplemented
+            })
+        {
+            offeredGroups.append(classical)
+        }
+        offeredKeys.removeAll(keepingCapacity: true)
+        for group in offeredGroups {
+            offeredKeys[group] = configuration.entropy.ephemeralPrivateKey(for: group)
+        }
         let hello = try clientHello(cookie: nil)
         clientHello1Raw = hello
         try emit(handshake: hello)

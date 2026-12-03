@@ -11,6 +11,7 @@
 //  client's Finished (+ClientFlight).
 //
 
+internal import AemiKernels
 internal import Crypto
 
 extension TLSServerConnection {
@@ -95,9 +96,10 @@ extension TLSServerConnection {
         // (RFC 6066 §3; the portable backbone's `servername` callback point). Resolving
         // per handshake is also what makes ``TLSIdentityStore`` reload work.
         let identity = identitySelector.identity(forServerName: clientServerName)
-        let privateKey = configuration.entropy.ephemeralPrivateKey(for: group)
-        let shared = try TLSKeyExchange.sharedSecret(
-            group: group, privateKey: privateKey, peerShare: clientShare.keyExchange
+        var privateKey = configuration.entropy.ephemeralPrivateKey(for: group)
+        defer { AemiKernels.secureZero(&privateKey) }
+        let (serverShare, shared) = try TLSKeyExchange.serverRespond(
+            group: group, privateKey: privateKey, clientShare: clientShare.keyExchange
         )
         var running = transcript ?? TLSTranscriptHash(suite.hash)
         running.append(message.raw)  // §4.4.1: the ClientHello enters the transcript
@@ -105,7 +107,7 @@ extension TLSServerConnection {
             hello,
             suite: suite,
             group: group,
-            privateKey: privateKey,
+            serverShare: serverShare,
             sharedSecret: shared,
             ladder: &ladder,
             running: &running
@@ -193,8 +195,8 @@ extension TLSServerConnection {
         _ hello: TLSClientHello,
         suite: TLSCipherSuite,
         group: TLSNamedGroup,
-        privateKey: [UInt8],
-        sharedSecret: SharedSecret,
+        serverShare: [UInt8],
+        sharedSecret: SymmetricKey,
         ladder: inout TLSKeySchedule,
         running: inout TLSTranscriptHash
     ) throws(TLSHandshakeError) -> SymmetricKey {
@@ -208,13 +210,13 @@ extension TLSServerConnection {
             suite: suite,
             selectedIdentity: selectedPskIdentity,
             keyShareGroup: group,
-            keyExchange: try TLSKeyExchange.publicShare(group: group, privateKey: privateKey)
+            keyExchange: serverShare
         )
         running.append(serverHello)
         try emit(handshake: serverHello)  // plaintext epoch — §5.1
         emitCompatibilityCCSIfNeeded()  // D.4, before any write keys exist
         do {
-            try ladder.deriveHandshakeSecret(sharedSecret: sharedSecret)
+            try ladder.deriveHandshakeSecret(ecdhe: sharedSecret)
         }
         catch {
             throw .internalError("handshake secret stage")

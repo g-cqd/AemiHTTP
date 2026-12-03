@@ -7,6 +7,7 @@
 //  ``TLSClientConnection``.
 //
 
+internal import AemiKernels
 internal import Crypto
 
 extension TLSClientConnection {
@@ -83,17 +84,20 @@ extension TLSClientConnection {
             try processHelloRetryRequest(hello, message: message)
             return
         }
-        guard let group = hello.keyShareGroup, group == activeGroup,
+        guard let group = hello.keyShareGroup,
+            let privateKey = offeredKeys[group],
             let serverShare = hello.keyShareExchange
         else {
             throw .illegalParameter("ServerHello key_share mismatch")
         }
         transcript?.append(message.raw)
-        let shared = try TLSKeyExchange.sharedSecret(
+        let shared = try TLSKeyExchange.clientSharedSecret(
             group: group,
-            privateKey: activePrivateKey,
-            peerShare: serverShare
+            privateKey: privateKey,
+            serverShare: serverShare
         )
+        selectedGroup = group
+        wipeOfferedKeys()
         try installHandshakeKeys(suite: hello.cipherSuite, sharedSecret: shared)
         state = .expectingEncryptedExtensions
     }
@@ -127,32 +131,49 @@ extension TLSClientConnection {
         }
         usedHelloRetry = true
         guard let retryGroup = hello.keyShareGroup, configuration.groups.contains(retryGroup),
-            retryGroup != activeGroup
+            !offeredGroups.contains(retryGroup)
         else {
             throw .illegalParameter("invalid HRR key_share group")
         }
         transcript?.collapseForHelloRetry()
         transcript?.append(message.raw)
         try sendCompatibilityCCSIfNeeded()
-        activeGroup = retryGroup
-        activePrivateKey = configuration.entropy.ephemeralPrivateKey(for: retryGroup)
+        wipeOfferedKeys()
+        offeredGroups = [retryGroup]
+        offeredKeys[retryGroup] = configuration.entropy.ephemeralPrivateKey(for: retryGroup)
         let retried = try clientHello(cookie: hello.cookie)
         transcript?.append(retried)
         try emit(handshake: retried)
         state = .expectingRetriedServerHello
     }
 
-    /// Builds a ClientHello for the active group's key share (§4.1.2).
+    /// Wipes every ephemeral private key held in `offeredKeys` via `AemiKernels.secureZero`.
+    private mutating func wipeOfferedKeys() {
+        for group in offeredKeys.keys {
+            if var key = offeredKeys.removeValue(forKey: group) {
+                AemiKernels.secureZero(&key)
+            }
+        }
+    }
+
+    /// Builds a ClientHello carrying the offered group key shares (§4.1.2).
     func clientHello(cookie: [UInt8]?) throws(TLSHandshakeError) -> [UInt8] {
-        let share = try TLSKeyExchange.publicShare(group: activeGroup, privateKey: activePrivateKey)
+        var shares: [(group: TLSNamedGroup, exchange: [UInt8])] = []
+        shares.reserveCapacity(offeredGroups.count)
+        for group in offeredGroups {
+            guard let key = offeredKeys[group] else {
+                throw .internalError("missing ephemeral key for \(group.rawValue)")
+            }
+            let exchange = try TLSKeyExchange.clientPublicShare(group: group, privateKey: key)
+            shares.append((group: group, exchange: exchange))
+        }
         return TLSClientCodec.clientHello(
             TLSClientCodec.HelloParameters(
                 random: clientRandom,
                 sessionID: sessionID,
                 configuration: configuration,
                 serverName: Self.sniHostname(configuration.serverName),
-                keyShareGroup: activeGroup,
-                keyShareExchange: share,
+                keyShares: shares,
                 cookie: cookie
             )
         )
@@ -175,13 +196,13 @@ extension TLSClientConnection {
     /// §7.1: derives and installs the handshake traffic keys.
     private mutating func installHandshakeKeys(
         suite: TLSCipherSuite,
-        sharedSecret: SharedSecret
+        sharedSecret: SymmetricKey
     ) throws(TLSHandshakeError) {
         var ladder = TLSKeySchedule(hash: suite.hash)
         let transcriptHash = transcript?.currentHash ?? []
         do {
             try ladder.deriveEarlySecret()
-            try ladder.deriveHandshakeSecret(sharedSecret: sharedSecret)
+            try ladder.deriveHandshakeSecret(ecdhe: sharedSecret)
             clientHandshakeSecret = try ladder.clientHandshakeTrafficSecret(
                 transcriptHash: transcriptHash
             )

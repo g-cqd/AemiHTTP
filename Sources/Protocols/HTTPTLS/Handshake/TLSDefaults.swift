@@ -12,6 +12,12 @@ enum TLSDefaults {
     static let cipherSuites: [TLSCipherSuite] = [
         .aes128GcmSha256, .aes256GcmSha384, .chaCha20Poly1305Sha256
     ]
-    /// The implemented §4.2.7 groups, X25519 first.
-    static let groups: [TLSNamedGroup] = [.x25519, .secp256r1]
+    /// The implemented §4.2.7 groups — hybrid post-quantum `X25519MLKEM768` first when available
+    /// on the runtime (macOS 26+ / Linux swift-crypto), falling back cleanly to X25519 and P-256.
+    static var groups: [TLSNamedGroup] {
+        if TLSNamedGroup.isMLKEMAvailable {
+            return [.x25519MLKEM768, .x25519, .secp256r1, .secp256r1MLKEM768]
+        }
+        return [.x25519, .secp256r1]
+    }
 }

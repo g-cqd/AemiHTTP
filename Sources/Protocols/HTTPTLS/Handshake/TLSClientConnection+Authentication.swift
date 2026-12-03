@@ -116,7 +116,7 @@ extension TLSClientConnection {
         schedule = ladder
         let parameters = TLSNegotiatedParameters(
             cipherSuite: suite,
-            group: activeGroup,
+            group: selectedGroup,
             alpnProtocol: selectedAlpn,
             serverName: configuration.serverName,
             resumed: false,

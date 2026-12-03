@@ -33,13 +33,37 @@ public struct TLSSystemEntropy: TLSServerEntropy {
     }
 
     /// A fresh swift-crypto private key for the group, as raw octets.
+    ///
+    /// For hybrid ML-KEM-768 groups, returns the 64-octet FIPS 203 seed `d||z` followed by the
+    /// 32-octet classical ECDHE private key (96 octets total).
     public func ephemeralPrivateKey(for group: TLSNamedGroup) -> [UInt8] {
         switch group {
             case .secp256r1:
-                [UInt8](P256.KeyAgreement.PrivateKey().rawRepresentation)
+                return [UInt8](P256.KeyAgreement.PrivateKey().rawRepresentation)
+            case .x25519MLKEM768:
+                let seed = mlkem768Seed()
+                return seed + [UInt8](Curve25519.KeyAgreement.PrivateKey().rawRepresentation)
+            case .secp256r1MLKEM768:
+                let seed = mlkem768Seed()
+                return seed + [UInt8](P256.KeyAgreement.PrivateKey().rawRepresentation)
             default:
-                [UInt8](Curve25519.KeyAgreement.PrivateKey().rawRepresentation)
+                return [UInt8](Curve25519.KeyAgreement.PrivateKey().rawRepresentation)
         }
+    }
+
+    private func mlkem768Seed() -> [UInt8] {
+        #if canImport(CryptoKit)
+            if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *),
+                let key = try? MLKEM768.PrivateKey()
+            {
+                return [UInt8](key.seedRepresentation)
+            }
+        #else
+            if let key = try? MLKEM768.PrivateKey() {
+                return [UInt8](key.seedRepresentation)
+            }
+        #endif
+        return serverRandom() + serverRandom()
     }
 
     /// A CSPRNG §4.6.1 `ticket_age_add` (full 32-bit range, unbiased).
