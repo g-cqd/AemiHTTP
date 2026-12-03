@@ -33,8 +33,14 @@ extension HTTPStatus {
     public static let movedPermanently = HTTPStatus(unchecked: 301)
     /// `302 Found` (RFC 9110 §15.4.3).
     public static let found = HTTPStatus(unchecked: 302)
+    /// `303 See Other` (RFC 9110 §15.4.4).
+    public static let seeOther = HTTPStatus(unchecked: 303)
     /// `304 Not Modified` (RFC 9110 §15.4.5).
     public static let notModified = HTTPStatus(unchecked: 304)
+    /// `307 Temporary Redirect` (RFC 9110 §15.4.8).
+    public static let temporaryRedirect = HTTPStatus(unchecked: 307)
+    /// `308 Permanent Redirect` (RFC 9110 §15.4.9).
+    public static let permanentRedirect = HTTPStatus(unchecked: 308)
 
     // MARK: 4xx Client Error
 
@@ -66,6 +72,8 @@ extension HTTPStatus {
     public static let unsupportedMediaType = HTTPStatus(unchecked: 415)
     /// `417 Expectation Failed` (RFC 9110 §15.5.18) — an `Expect` other than `100-continue`.
     public static let expectationFailed = HTTPStatus(unchecked: 417)
+    /// `421 Misdirected Request` (RFC 9110 §15.5.20).
+    public static let misdirectedRequest = HTTPStatus(unchecked: 421)
     /// `426 Upgrade Required` (RFC 9110 §15.5.22) — rejects a WebSocket handshake naming a version.
     public static let upgradeRequired = HTTPStatus(unchecked: 426)
     /// `429 Too Many Requests` (RFC 6585 §4).
@@ -88,4 +96,6 @@ extension HTTPStatus {
     public static let gatewayTimeout = HTTPStatus(unchecked: 504)
     /// `505 HTTP Version Not Supported` (RFC 9110 §15.6.6).
     public static let httpVersionNotSupported = HTTPStatus(unchecked: 505)
+    /// `508 Loop Detected` (RFC 5842 §7.2) — emitted when a reverse proxy detects a `Via` cycle.
+    public static let loopDetected = HTTPStatus(unchecked: 508)
 }

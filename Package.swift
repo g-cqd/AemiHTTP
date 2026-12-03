@@ -140,6 +140,7 @@ let package = Package(
         .library(name: "HTTPTransport", targets: ["HTTPTransport"]),
         .library(name: "HTTPServer", targets: ["HTTPServer"]),
         .library(name: "HTTPClient", targets: ["HTTPClient"]),
+        .library(name: "HTTPProxy", targets: ["HTTPProxy"]),
         .library(name: "HTTPObservability", targets: ["HTTPObservability"]),
         .library(name: "HTTPAuth", targets: ["HTTPAuth"]),
         .executable(name: "httpd-example", targets: ["httpd-example"])
@@ -437,6 +438,16 @@ let package = Package(
                 .product(name: "ServiceContextModule", package: "swift-service-context")
             ],
             path: "Tests/Server/HTTPObservabilityTests"
+        ),
+        .target(
+            name: "HTTPProxy",
+            dependencies: ["HTTPCore", "HTTPServer", "HTTPClient", "HTTPTransport"],
+            path: "Sources/HTTPProxy"
+        ),
+        .testTarget(
+            name: "HTTPProxyTests",
+            dependencies: ["HTTPProxy", "HTTPServer", "HTTPClient", "HTTPCore", "HTTPTransport"],
+            path: "Tests/Server/HTTPProxyTests"
         ),
         .target(
             name: "HTTPAuth",

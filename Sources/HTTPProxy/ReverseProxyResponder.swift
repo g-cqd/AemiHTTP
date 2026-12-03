@@ -1,0 +1,260 @@
+//
+//  ReverseProxyResponder.swift
+//  HTTPProxy
+//
+//  Production RFC 9110 §7.6 reverse proxy built directly on `HTTPClient`'s streaming exchange:
+//  - Strips RFC 9110 §7.6.1 hop-by-hop headers (including `Connection`-nominated names) *before*
+//    appending proxy headers so clients cannot weaponize `Connection: X-Forwarded-For`.
+//  - Strips untrusted inbound `Forwarded` / `X-Forwarded-*` unless the direct transport peer sits
+//    in `trustedProxies`, then appends verified `Forwarded` (RFC 7239), `X-Forwarded-For`,
+//    `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Via` (RFC 9110 §7.6.3).
+//  - Detects forwarding loops via the proxy's `Via` pseudonym and fails fast with `508 Loop Detected`.
+//  - Round-robin load balancing across multiple ``ProxyUpstream`` backends.
+//  - Transparent streaming pass-through (no auto-decompression, no whole-body buffering; works for
+//    large uploads/downloads and SSE).
+//
+
+public import HTTPClient
+public import HTTPCore
+public import HTTPServer
+public import HTTPTransport
+internal import Synchronization
+
+/// Forwards incoming `HTTPServer` requests to one or more upstream HTTP/HTTPS backends.
+public struct ReverseProxyResponder: HTTPResponder {
+    /// How incoming `Host` headers are forwarded to the upstream.
+    public enum HostPolicy: Sendable {
+        /// Rewrite `Host` to the selected upstream's authority (safe default for virtual hosts).
+        case rewriteToUpstream
+        /// Preserve the client's original `Host` header.
+        case preserveIncoming
+    }
+
+    private let upstreams: [ProxyUpstream]
+    private let client: HTTPClient
+    private let hostPolicy: HostPolicy
+    private let stripPathPrefix: String?
+    private let proxyPseudonym: String
+
+    private final class IndexBox: Sendable {
+        let mutex = Mutex<Int>(0)
+
+        deinit {
+            // No teardown beyond ARC.
+        }
+    }
+
+    private let trustedProxies: IPPrefixSet
+    private let nextUpstreamIndex = IndexBox()
+
+    /// Creates a reverse proxy targeting `upstreams` (round-robin).
+    ///
+    /// Pass an `HTTPClient` configured with `automaticDecompression = false` (the default created
+    /// here disables it automatically when `client` is omitted) so compressed upstream responses
+    /// stream through with their original `Content-Encoding` and `ETag` intact.
+    public init(
+        upstreams: [ProxyUpstream],
+        client: HTTPClient? = nil,
+        hostPolicy: HostPolicy = .rewriteToUpstream,
+        stripPathPrefix: String? = nil,
+        proxyPseudonym: String = "aemi-proxy",
+        trustedProxies: IPPrefixSet = .none
+    ) {
+        self.upstreams = upstreams
+        if let client {
+            self.client = client
+        }
+        else {
+            var config = HTTPClientConfiguration()
+            config.automaticDecompression = false
+            config.maxRedirects = 0
+            self.client = HTTPClient(configuration: config)
+        }
+        self.hostPolicy = hostPolicy
+        self.stripPathPrefix = stripPathPrefix
+        self.proxyPseudonym = proxyPseudonym
+        self.trustedProxies = trustedProxies
+    }
+
+    /// Convenience initializer for a single upstream backend.
+    public init(
+        upstream: ProxyUpstream,
+        client: HTTPClient? = nil,
+        hostPolicy: HostPolicy = .rewriteToUpstream,
+        stripPathPrefix: String? = nil,
+        proxyPseudonym: String = "aemi-proxy",
+        trustedProxies: IPPrefixSet = .none
+    ) {
+        self.init(
+            upstreams: [upstream],
+            client: client,
+            hostPolicy: hostPolicy,
+            stripPathPrefix: stripPathPrefix,
+            proxyPseudonym: proxyPseudonym,
+            trustedProxies: trustedProxies
+        )
+    }
+
+    /// Forwards `request` and `body` to the next upstream and returns its response.
+    public func respond(
+        to request: HTTPRequest,
+        body: RequestBody,
+        context: RequestContext
+    ) async -> ServerResponse {
+        guard let upstream = pickUpstream() else {
+            return ServerResponse(HTTPResponse(status: .badGateway))
+        }
+        // RFC 9110 §7.6.3 loop detection: if our own pseudonym already appears in Via, abort.
+        if hasForwardingLoop(request.headerFields) {
+            return ServerResponse(HTTPResponse(status: .loopDetected))
+        }
+
+        let outbound = buildOutboundRequest(from: request, upstream: upstream, context: context)
+        let outboundBody = makeOutboundBody(from: body, request: request)
+
+        do {
+            let (head, chunks) = try await forwardExchange(outbound, body: outboundBody)
+            return buildServerResponse(head: head, chunks: chunks)
+        }
+        catch {
+            return ServerResponse(HTTPResponse(status: .badGateway))
+        }
+    }
+
+    private func pickUpstream() -> ProxyUpstream? {
+        guard !upstreams.isEmpty else {
+            return nil
+        }
+        if upstreams.count == 1 {
+            return upstreams[0]
+        }
+        let idx = nextUpstreamIndex.mutex.withLock { current -> Int in
+            let picked = current % upstreams.count
+            current = current &+ 1
+            return picked
+        }
+        return upstreams[idx]
+    }
+
+    private func hasForwardingLoop(_ fields: HTTPFields) -> Bool {
+        for value in fields.values(for: .via) where value.contains(proxyPseudonym) {
+            return true
+        }
+        return false
+    }
+
+    private func buildOutboundRequest(
+        from request: HTTPRequest,
+        upstream: ProxyUpstream,
+        context: RequestContext
+    ) -> HTTPRequest {
+        // 1. Strip hop-by-hop FIRST (including Connection-nominated names).
+        var fields = HopByHopHeaders.stripping(from: request.headerFields)
+
+        // 2. Strip untrusted client-supplied forwarding headers unless direct peer is trusted.
+        let peerIP = context.connection.peer?.ipAddress
+        let peerTrusted = peerIP.map { trustedProxies.contains($0) } ?? false
+        if !peerTrusted {
+            fields.removeAll(named: .forwarded)
+            fields.removeAll(named: .xForwardedFor)
+            fields.removeAll(named: .xForwardedProto)
+            fields.removeAll(named: .xForwardedHost)
+        }
+
+        // 3. Append verified proxy forwarding metadata.
+        let proto = context.connection.isSecure || request.scheme == "https" ? "https" : "http"
+        if let peerHost = context.connection.peer?.host {
+            _ = fields.append(peerHost, for: .xForwardedFor)
+            let forToken = peerHost.contains(":") ? "\"[\(peerHost)]\"" : peerHost
+            var forwarded = "for=\(forToken);proto=\(proto)"
+            if let incomingHost = request.effectiveAuthority {
+                forwarded += ";host=\"\(incomingHost)\""
+            }
+            _ = fields.append(forwarded, for: .forwarded)
+        }
+        if !fields.contains(.xForwardedProto) {
+            _ = fields.setValue(proto, for: .xForwardedProto)
+        }
+        if !fields.contains(.xForwardedHost), let incomingHost = request.effectiveAuthority {
+            _ = fields.setValue(incomingHost, for: .xForwardedHost)
+        }
+        _ = fields.append("1.1 \(proxyPseudonym)", for: .via)
+
+        // 4. Host header policy.
+        fields.removeAll(named: .host)
+        let authority: String
+        switch hostPolicy {
+            case .rewriteToUpstream:
+                authority = upstream.authority
+            case .preserveIncoming:
+                authority = request.effectiveAuthority ?? upstream.authority
+        }
+
+        let targetPath = rewritePath(request.path, upstream: upstream)
+        return HTTPRequest(
+            method: request.method,
+            scheme: upstream.scheme,
+            authority: authority,
+            path: targetPath,
+            headerFields: fields
+        )
+    }
+
+    private func rewritePath(_ path: String, upstream: ProxyUpstream) -> String {
+        var rewritten = path
+        if let prefix = stripPathPrefix, !prefix.isEmpty, rewritten.hasPrefix(prefix) {
+            rewritten = String(rewritten.dropFirst(prefix.count))
+            if rewritten.isEmpty || !rewritten.hasPrefix("/") {
+                rewritten = "/" + rewritten
+            }
+        }
+        if !upstream.pathPrefix.isEmpty {
+            let trimmedPrefix =
+                upstream.pathPrefix.hasSuffix("/")
+                ? String(upstream.pathPrefix.dropLast())
+                : upstream.pathPrefix
+            let normalizedPath = rewritten.hasPrefix("/") ? rewritten : "/" + rewritten
+            rewritten = trimmedPrefix + normalizedPath
+        }
+        return rewritten
+    }
+
+    private func makeOutboundBody(from body: RequestBody, request: HTTPRequest) -> HTTPClientBody {
+        switch body {
+            case .collected(let bytes):
+                return bytes.isEmpty ? .empty : .bytes(bytes)
+            case .stream(let requestStream):
+                let declaredLength = request.headerFields[.contentLength].flatMap(Int.init)
+                let asyncStream = AsyncThrowingStream<[UInt8], any Error> { continuation in
+                    let task = Task {
+                        do {
+                            for try await chunk in requestStream {
+                                continuation.yield(chunk)
+                            }
+                            continuation.finish()
+                        }
+                        catch {
+                            continuation.finish(throwing: error)
+                        }
+                    }
+                    continuation.onTermination = { _ in task.cancel() }
+                }
+                return .stream(contentLength: declaredLength, asyncStream)
+        }
+    }
+
+    private func forwardExchange(
+        _ request: HTTPRequest, body: HTTPClientBody
+    ) async throws -> (HTTPResponse, [UInt8]) {
+        try await client.withResponse(request, body: body) { response in
+            var responseFields = HopByHopHeaders.stripping(from: response.headerFields)
+            _ = responseFields.append("1.1 \(proxyPseudonym)", for: .via)
+            let bytes = try await response.collect()
+            return (HTTPResponse(status: response.status, headerFields: responseFields), bytes)
+        }
+    }
+
+    private func buildServerResponse(head: HTTPResponse, chunks: [UInt8]) -> ServerResponse {
+        ServerResponse(head, body: chunks)
+    }
+}

@@ -59,8 +59,14 @@ public struct SessionMiddleware: HTTPMiddleware {
     /// stateless session exists to survive.
     public static let wallClockSeconds: @Sendable () -> Int = { Int(Date().timeIntervalSince1970) }
 
+    /// Internal response signal set by ``markRotated(_:)`` so a handler can rotate its session
+    /// ID on privilege escalation (CWE-384 session fixation defense); stripped before sending.
+    private static let rotateSignalHeader = HTTPFieldName.xAemiRotateSession
+
     private let keys: SessionSigningKeys
     private let cookieName: String
+    private let cookiePath: String
+    private let sameSite: SetCookie.SameSite
     private let maxAge: Int?
     private let isSecure: Bool
     private let now: @Sendable () -> Int
@@ -79,6 +85,8 @@ public struct SessionMiddleware: HTTPMiddleware {
     public init(
         keys: SessionSigningKeys,
         cookieName: String = "session",
+        cookiePath: String = "/",
+        sameSite: SetCookie.SameSite = .lax,
         maxAge: Int? = 86_400,
         isSecure: Bool = true,
         // `now` sits after `generate` deliberately: a bare trailing closure forward-scans to the first
@@ -90,11 +98,22 @@ public struct SessionMiddleware: HTTPMiddleware {
     ) {
         self.keys = keys
         self.cookieName = cookieName
+        // RFC 6265bis §4.1.3: __Host- cookies require Secure and Path=/; __Secure- requires Secure.
+        let requiresHostPrefix = cookieName.hasPrefix("__Host-")
+        let requiresSecurePrefix = requiresHostPrefix || cookieName.hasPrefix("__Secure-")
+        self.cookiePath = requiresHostPrefix ? "/" : cookiePath
+        self.sameSite = sameSite
         self.maxAge = maxAge
-        self.isSecure = isSecure
+        self.isSecure = requiresSecurePrefix ? true : isSecure
         self.now = now
         self.generate = generate
         self.store = store
+    }
+
+    /// Marks `response` so ``SessionMiddleware`` revokes the current session ID and issues a fresh
+    /// signed cookie (call on login / privilege escalation to prevent session fixation, CWE-384).
+    public static func markRotated(_ response: inout ServerResponse) {
+        _ = response.head.headerFields.setValue("1", for: rotateSignalHeader)
     }
 
     /// Verifies (or mints) the session, asserts the id on the request, and re-issues the cookie if new.
@@ -117,15 +136,33 @@ public struct SessionMiddleware: HTTPMiddleware {
             await store?.register(id)
         }
         var response = await next.respond(to: request, body: body, context: context)
+        let rotated = response.head.headerFields.contains(Self.rotateSignalHeader)
+        if rotated {
+            response.head.headerFields.removeAll(named: Self.rotateSignalHeader)
+            await store?.revoke(id)
+            let freshID = generate()
+            await store?.register(freshID)
+            let cookie = SetCookie(
+                name: cookieName,
+                value: sign(freshID),
+                path: cookiePath,
+                maxAge: maxAge,
+                isSecure: isSecure,
+                isHTTPOnly: true,
+                sameSite: sameSite
+            )
+            _ = response.head.headerFields.setCookie(cookie)
+            return response
+        }
         if verified == nil {
             let cookie = SetCookie(
                 name: cookieName,
                 value: sign(id),
-                path: "/",
+                path: cookiePath,
                 maxAge: maxAge,
                 isSecure: isSecure,
                 isHTTPOnly: true,
-                sameSite: .lax
+                sameSite: sameSite
             )
             _ = response.head.headerFields.setCookie(cookie)
         }

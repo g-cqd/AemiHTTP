@@ -226,6 +226,8 @@ extension HTTPFieldName {
     ///
     /// Server-asserted (see ``serverAsserted``): any client-supplied value is stripped at ingress.
     public static let xSessionID = HTTPFieldName(unchecked: "x-session-id")
+    /// Internal response signal requesting session rotation on privilege escalation (CWE-384).
+    public static let xAemiRotateSession = HTTPFieldName(unchecked: "x-aemi-rotate-session")
     /// `X-Auth-Subject` — the verified principal (a Basic username or a JWT `sub`) the auth middlewares
     /// assert for the handler.
     ///
