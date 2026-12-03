@@ -46,6 +46,10 @@ struct IdleDeadline: Sendable {
     /// time since the server's epoch, as ``HTTPServer/deadlineKey(after:)`` computes it.
     func arm(_ key: Duration) { wheel.arm(handle, until: key) }
 
+    /// Arms the deadline with timer-coalescing `leeway` (fires at or before `key`, sharing an
+    /// existing wakeup inside `[key - leeway, key]` to cut idle CPU wakeups on battery).
+    func arm(_ key: Duration, leeway: Duration) { wheel.arm(handle, until: key, leeway: leeway) }
+
     /// Disarms after the operation returns, so the (fast) processing between them is not timed.
     func disarm() { wheel.disarm(handle) }
 
