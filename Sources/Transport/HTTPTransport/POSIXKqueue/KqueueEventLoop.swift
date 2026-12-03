@@ -97,12 +97,27 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
         let handler: @Sendable () -> Void
     }
 
+    /// A deferred one-shot registration — the `Sendable` half of a `kevent` change (the struct itself
+    /// carries a `udata` pointer), materialized on the loop thread when it is submitted.
+    private struct PendingRegistration: Sendable {
+        let fd: Int32
+        let filter: Int16
+    }
+
     private struct Inbox {
         /// Continuations of tasks pinned to this loop, run on the loop thread (the no-hop hot path).
         var jobs: [UnownedJob] = []
         /// Out-of-band control work (close/cancel) that must run on the loop thread, serialized against
         /// the readiness handlers so a close never races an in-flight read/write on the same fd.
         var control: [@Sendable () -> Void] = []
+        /// Registrations made while the loop is running, submitted as the changelist of its next
+        /// `kevent` call instead of one `kevent(EV_ADD)` syscall each.
+        ///
+        /// The common registration is the pinned serve task parking its next read from inside this
+        /// loop's own drain — one per keep-alive request — and the loop calls `kevent` again before
+        /// it can block, so deferring costs no latency: the kernel evaluates an `EV_ADD` when it is
+        /// applied, so data that is already waiting is reported by that very call.
+        var registrations: [PendingRegistration] = []
         /// True while the loop thread is running handlers/jobs — i.e. NOT parked in `kevent`.
         ///
         /// An off-loop caller wakes the loop only when this is `false`; an on-loop caller (the pinned
@@ -304,20 +319,54 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
         // genuinely reused — see ``drainInbox(jobs:control:until:)``.
         var jobs: [UnownedJob] = []
         var control: [@Sendable () -> Void] = []
+        var registrations: [PendingRegistration] = []
+        var changes: [KEvent] = []
         while registry.withLock(\.isRunning) {
             // Wait for readiness, but return at once (timeout 0) when work is already queued so pinned
             // continuations are not delayed behind the idle poll. The idle timeout (50 ms) only bounds
             // shutdown latency on a quiet loop; a wakeup pre-empts it. Clearing `onLoop` and reading
             // `isEmpty` under one lock is the block-decision: it serializes with an off-loop enqueue so
             // work added the instant before we park still wakes us (no lost wakeup).
+            // Taking the deferred registrations in the same critical section is what keeps deferral
+            // safe: a registration that finds `onLoop` still true lands in `registrations` before
+            // this swap and is submitted below; one that comes after sees `onLoop == false` and registers
+            // itself directly (``register(fd:filter:)``).
             let idle = inbox.withLock { inbox -> Bool in
                 inbox.onLoop = false
+                swap(&inbox.registrations, &registrations)
                 return inbox.isEmpty
             }
-            var timeout = timespec(tv_sec: 0, tv_nsec: idle ? 50_000_000 : 0)
-            let count = events.withUnsafeMutableBufferPointer { buffer in
-                unsafe kevent(kq, nil, 0, buffer.baseAddress, Int32(buffer.count), &timeout)
+            for pending in registrations {
+                unsafe changes.append(
+                    KEvent(
+                        ident: UInt(pending.fd),
+                        filter: pending.filter,
+                        flags: UInt16(EV_ADD | EV_ONESHOT),
+                        fflags: 0,
+                        data: 0,
+                        udata: nil
+                    )
+                )
             }
+            registrations.removeAll(keepingCapacity: true)
+            var timeout = timespec(tv_sec: 0, tv_nsec: idle ? 50_000_000 : 0)
+            // A deferred change that fails (`EBADF`: its fd was closed after the waiter parked) comes
+            // back as an `EV_ERROR` event for that fd and filter. `dispatch` runs whatever waiters are
+            // parked there, exactly like a spurious wakeup: the close sweep has already resumed the
+            // closed connection's own waiter, and a reused fd's waiter retries and re-arms.
+            let count = changes.withUnsafeBufferPointer { changeList in
+                events.withUnsafeMutableBufferPointer { buffer in
+                    unsafe kevent(
+                        kq,
+                        changeList.baseAddress,
+                        Int32(changeList.count),
+                        buffer.baseAddress,
+                        Int32(buffer.count),
+                        &timeout
+                    )
+                }
+            }
+            changes.removeAll(keepingCapacity: true)
             // Back on the loop thread's processing region: on-loop callers (the pinned serve task)
             // now skip the wakeup, because this turn re-drains the inbox before parking again.
             inbox.withLock { $0.onLoop = true }
@@ -442,6 +491,11 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
     /// `false` (`EBADF` after a concurrent close is the practical case) means no readiness event will
     /// ever fire for this registration — the caller unwinds the waiter it parked (see
     /// ``waitReadable(_:_:)``).
+    ///
+    /// While the loop is running (`onLoop`), the change is instead deferred into its next `kevent`
+    /// call (``Inbox/registrations``) and reported accepted: the waiter is already parked, so the failure
+    /// this return value exists for is covered either way — a close resumes every waiter parked on
+    /// the fd, and a late `EV_ERROR` dispatches like a spurious wakeup.
     private func register(fd: Int32, filter: Int32) -> Bool {
         var event = unsafe KEvent(
             ident: UInt(fd),
@@ -451,6 +505,16 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
             data: 0,
             udata: nil
         )
+        let deferred = inbox.withLock { inbox -> Bool in
+            guard inbox.onLoop, !inbox.exited else {
+                return false
+            }
+            inbox.registrations.append(PendingRegistration(fd: fd, filter: Int16(filter)))
+            return true
+        }
+        if deferred {
+            return true
+        }
         let accepted = unsafe kevent(kq, &event, 1, nil, 0, nil) >= 0
         // If the registration came from off-loop while the loop is parked in `kevent`, wake it so the
         // new interest is honored this turn. From the loop thread itself (the pinned serve task parking
