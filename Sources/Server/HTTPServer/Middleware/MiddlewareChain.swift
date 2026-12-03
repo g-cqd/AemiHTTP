@@ -19,9 +19,17 @@ public import HTTPCore
 public struct MiddlewareChain: HTTPResponder, RouteResolver {
     private let composed: any HTTPResponder
 
+    /// The ``RouteResolver`` face of `composed`, resolved once at construction.
+    ///
+    /// Not per `match`: an existential downcast is a runtime conformance lookup, and `match` runs on
+    /// every request head.
+    private let resolver: (any RouteResolver)?
+
     /// Composes `middleware` (first outermost) around the `responder` that terminates the chain.
     public init(_ middleware: [any HTTPMiddleware], terminatingAt responder: any HTTPResponder) {
-        self.composed = responder.wrapped(by: middleware)
+        let composed = responder.wrapped(by: middleware)
+        self.composed = composed
+        self.resolver = composed as? (any RouteResolver)
     }
 
     /// Runs the request through the chain.
@@ -36,12 +44,11 @@ public struct MiddlewareChain: HTTPResponder, RouteResolver {
     /// Matches a route at the head by forwarding to the wrapped responder — a middleware chain around
     /// a ``Router`` stays resolvable, since middleware never changes which route matches.
     public func match(method: HTTPMethod, path: String, isUpgrade: Bool) -> RouteMatch? {
-        (composed as? (any RouteResolver))?
-            .match(method: method, path: path, isUpgrade: isUpgrade)
+        resolver?.match(method: method, path: path, isUpgrade: isUpgrade)
     }
 
     /// Whether the wrapped responder declares any WebSocket route (RFC 8441 / RFC 9220 advertisement).
     public var hasWebSocketRoutes: Bool {
-        (composed as? (any RouteResolver))?.hasWebSocketRoutes ?? false
+        resolver?.hasWebSocketRoutes ?? false
     }
 }

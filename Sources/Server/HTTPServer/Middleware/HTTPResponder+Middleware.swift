@@ -16,6 +16,17 @@ internal import HTTPCore
 private struct InterceptedResponder: HTTPResponder, RouteResolver {
     let middleware: any HTTPMiddleware
     let next: any HTTPResponder
+    /// The ``RouteResolver`` face of `next`, resolved once at wrap time.
+    ///
+    /// `match` runs on every request head, and a per-call downcast here cost one runtime conformance
+    /// lookup per middleware layer.
+    let nextResolver: (any RouteResolver)?
+
+    init(middleware: any HTTPMiddleware, next: any HTTPResponder) {
+        self.middleware = middleware
+        self.next = next
+        self.nextResolver = next as? (any RouteResolver)
+    }
 
     func respond(
         to request: HTTPRequest,
@@ -27,11 +38,11 @@ private struct InterceptedResponder: HTTPResponder, RouteResolver {
 
     // Forward route matching down the chain to the terminal responder (the ``Router``).
     func match(method: HTTPMethod, path: String, isUpgrade: Bool) -> RouteMatch? {
-        (next as? (any RouteResolver))?.match(method: method, path: path, isUpgrade: isUpgrade)
+        nextResolver?.match(method: method, path: path, isUpgrade: isUpgrade)
     }
 
     var hasWebSocketRoutes: Bool {
-        (next as? (any RouteResolver))?.hasWebSocketRoutes ?? false
+        nextResolver?.hasWebSocketRoutes ?? false
     }
 }
 
