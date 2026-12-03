@@ -31,18 +31,25 @@ public struct ResolvedRoute: Sendable {
     /// than buffered.
     public var streamsBody: Bool
 
+    /// The low-cardinality route pattern that matched (e.g. `"/items/:id"`), or `nil` if absent.
+    ///
+    /// Used by metrics and tracing to avoid path-cardinality explosions.
+    public var pattern: String?
+
     /// Creates resolved route metadata.
     public init(
         bodyLimit: Int? = nil,
         webSocketHandler: (any WebSocketHandler)? = nil,
         webSocketHub: WebSocketHub? = nil,
         webSocketTopic: String? = nil,
-        streamsBody: Bool = false
+        streamsBody: Bool = false,
+        pattern: String? = nil
     ) {
         self.bodyLimit = bodyLimit
         self.webSocketHandler = webSocketHandler
         self.webSocketHub = webSocketHub
         self.webSocketTopic = webSocketTopic
         self.streamsBody = streamsBody
+        self.pattern = pattern
     }
 }

@@ -40,8 +40,11 @@ public struct LoggingMiddleware<C: Clock>: HTTPMiddleware where C.Duration == Du
             "status": .string(String(response.head.status.code)),
             "duration_ms": .stringConvertible(Self.milliseconds(start.duration(to: clock.now)))
         ]
-        if let requestID = request.headerFields[.xRequestID] {
+        if let requestID = request.headerFields[.xRequestID] ?? context.id {
             metadata["request_id"] = .string(requestID)
+        }
+        if let route = context.routePattern {
+            metadata["route"] = .string(route)
         }
         logger.info(message, metadata: metadata)
         return response

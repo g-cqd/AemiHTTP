@@ -19,6 +19,7 @@
 
 internal import Compression
 internal import HTTPCore
+internal import HTTPZstd
 
 /// Decompresses a coded request body with a hard output bound — the inverse of ``Gzip``.
 enum Inflate {
@@ -43,6 +44,8 @@ enum Inflate {
                 return inflateDeflate(input, maxOutput: maxOutput)
             case "br":
                 return decode(input[...], algorithm: COMPRESSION_BROTLI, maxOutput: maxOutput)
+            case "zstd":
+                return try? Zstd.decompress(input, maxOutputSize: maxOutput)
             default:
                 return nil
         }

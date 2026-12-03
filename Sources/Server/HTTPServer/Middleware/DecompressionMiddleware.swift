@@ -33,9 +33,9 @@ public struct DecompressionMiddleware: HTTPMiddleware {
     /// Brotli decoder — Apple's Compression on Darwin, the opt-in libbrotli shim on Linux — so it is only
     /// claimed where one is present (else a `br` body passes through, rather than being wrongly rejected).
     #if canImport(Compression) || canImport(CBrotli)
-        private static let supported: Set<String> = ["gzip", "x-gzip", "deflate", "br"]
+        private static let supported: Set<String> = ["gzip", "x-gzip", "deflate", "br", "zstd"]
     #else
-        private static let supported: Set<String> = ["gzip", "x-gzip", "deflate"]
+        private static let supported: Set<String> = ["gzip", "x-gzip", "deflate", "zstd"]
     #endif
 
     private let maxDecompressedSize: Int

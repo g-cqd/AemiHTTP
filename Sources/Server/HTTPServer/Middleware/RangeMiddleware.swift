@@ -71,6 +71,11 @@ public struct RangeMiddleware: HTTPMiddleware {
                     "bytes \(start)-\(end)/\(total)", for: .contentRange
                 )
                 response.body = Array(response.body[start ... end])
+                // Restate Content-Length for the sliced body: leaving a responder's full-body
+                // Content-Length on a 206 corrupts HTTP/1.1 framing.
+                _ = response.head.headerFields.setValue(
+                    String(response.body.count), for: .contentLength
+                )
                 return response
         }
     }
@@ -102,6 +107,19 @@ public struct RangeMiddleware: HTTPMiddleware {
         guard !ranges.isEmpty else {
             return Self.unsatisfiable(total: total)  // every part was past the body
         }
+        // CVE-2011-3192 (overlapping range amplification): even within maxRanges, overlapping full
+        // ranges would amplify memory up to 8×. Fail open to the full 200 when combined bytes exceed
+        // the original representation length (Apache/nginx rule).
+        var combined = 0
+        for range in ranges {
+            let (nextTotal, overflow) = combined.addingReportingOverflow(
+                range.end - range.start + 1
+            )
+            if overflow || nextTotal > total {
+                return response
+            }
+            combined = nextTotal
+        }
         return Self.multipart(ranges, response: response, total: total)
     }
 
@@ -130,6 +148,7 @@ public struct RangeMiddleware: HTTPMiddleware {
         _ = response.head.headerFields.setValue(
             "multipart/byteranges; boundary=\(boundary)", for: .contentType
         )
+        _ = response.head.headerFields.setValue(String(body.count), for: .contentLength)
         response.body = body
         return response
     }

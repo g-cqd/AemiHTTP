@@ -31,6 +31,14 @@ extension HTTPFieldName {
     ///
     /// A de-facto field superseded by ``forwarded``, and carrying exactly the same trust caveat.
     public static let xForwardedFor = HTTPFieldName(unchecked: "x-forwarded-for")
+    /// `X-Forwarded-Proto` — the client-facing URI scheme a trusted reverse proxy observed.
+    public static let xForwardedProto = HTTPFieldName(unchecked: "x-forwarded-proto")
+    /// `X-Forwarded-Host` — the original `Host` header a trusted reverse proxy observed.
+    public static let xForwardedHost = HTTPFieldName(unchecked: "x-forwarded-host")
+    /// `Via` (RFC 9110 §7.6.3) — intermediate protocols and recipients between user agent and origin.
+    public static let via = HTTPFieldName(unchecked: "via")
+    /// `Max-Forwards` (RFC 9110 §7.6.2) — bounds proxy hops on `TRACE` and `OPTIONS`.
+    public static let maxForwards = HTTPFieldName(unchecked: "max-forwards")
 
     // MARK: Representation metadata
 
@@ -58,6 +66,10 @@ extension HTTPFieldName {
     public static let age = HTTPFieldName(unchecked: "age")
     /// `ETag` (RFC 9110 §8.8.3).
     public static let etag = HTTPFieldName(unchecked: "etag")
+    /// `Expires` (RFC 9111 §5.3) — date/time after which a cached response is considered stale.
+    public static let expires = HTTPFieldName(unchecked: "expires")
+    /// `Content-Location` (RFC 9110 §8.7) — direct location of the enclosed representation.
+    public static let contentLocation = HTTPFieldName(unchecked: "content-location")
 
     // MARK: Range requests (RFC 9110 §14)
 
@@ -141,6 +153,10 @@ extension HTTPFieldName {
     )
     /// `Access-Control-Max-Age` — how long a preflight result may be cached.
     public static let accessControlMaxAge = HTTPFieldName(unchecked: "access-control-max-age")
+    /// `Access-Control-Expose-Headers` — response headers exposed to cross-origin script code.
+    public static let accessControlExposeHeaders = HTTPFieldName(
+        unchecked: "access-control-expose-headers"
+    )
 
     // MARK: Conditional requests (RFC 9110 §13)
 
@@ -171,11 +187,35 @@ extension HTTPFieldName {
     public static let referrerPolicy = HTTPFieldName(unchecked: "referrer-policy")
     /// `Content-Security-Policy` (W3C CSP) — restricts the resources a page may load.
     public static let contentSecurityPolicy = HTTPFieldName(unchecked: "content-security-policy")
+    /// `Cross-Origin-Opener-Policy` (WHATWG HTML) — isolates the browsing context group.
+    public static let crossOriginOpenerPolicy = HTTPFieldName(
+        unchecked: "cross-origin-opener-policy"
+    )
+    /// `Cross-Origin-Embedder-Policy` (WHATWG HTML) — gates cross-origin subresource loading.
+    public static let crossOriginEmbedderPolicy = HTTPFieldName(
+        unchecked: "cross-origin-embedder-policy"
+    )
+    /// `Cross-Origin-Resource-Policy` (Fetch) — restricts which origins may embed this resource.
+    public static let crossOriginResourcePolicy = HTTPFieldName(
+        unchecked: "cross-origin-resource-policy"
+    )
+    /// `Permissions-Policy` (W3C) — delegates or denies browser feature access.
+    public static let permissionsPolicy = HTTPFieldName(unchecked: "permissions-policy")
+    /// `Sec-Fetch-Site` (W3C Fetch Metadata) — browser-asserted initiator/target origin relationship.
+    public static let secFetchSite = HTTPFieldName(unchecked: "sec-fetch-site")
+    /// `Sec-Fetch-Mode` (W3C Fetch Metadata) — browser-asserted request mode (navigate, cors, etc.).
+    public static let secFetchMode = HTTPFieldName(unchecked: "sec-fetch-mode")
+    /// `Sec-Fetch-Dest` (W3C Fetch Metadata) — browser-asserted destination (document, script, etc.).
+    public static let secFetchDest = HTTPFieldName(unchecked: "sec-fetch-dest")
 
     // MARK: Correlation, sessions & rate limiting
 
     /// `Retry-After` (RFC 9110 §10.2.3) — how long to wait before retrying (e.g. after a 429 / 503).
     public static let retryAfter = HTTPFieldName(unchecked: "retry-after")
+    /// `RateLimit` (IETF draft-ietf-httpapi-ratelimit-headers) — remaining quota & reset window.
+    public static let rateLimit = HTTPFieldName(unchecked: "ratelimit")
+    /// `RateLimit-Policy` (IETF draft-ietf-httpapi-ratelimit-headers) — active quota policy.
+    public static let rateLimitPolicy = HTTPFieldName(unchecked: "ratelimit-policy")
     /// `X-Request-ID` (de-facto convention) — a per-request correlation id for tracing and logging.
     ///
     /// Server-asserted (see ``serverAsserted``): the server *moves* a syntactically valid inbound value

@@ -19,21 +19,48 @@ public import HTTPServer
 
 /// Gates requests behind HTTP Basic credentials (RFC 7617), asserting the username on `.xAuthSubject`.
 public struct BasicAuthMiddleware: HTTPMiddleware {
-    private let realm: String
-    private let verify: @Sendable (_ username: String, _ password: String) -> Bool
+    private let challengeHeader: String
+    private let verify: @Sendable (_ username: String, _ password: String) async -> Bool
+
+    /// Creates the middleware verifying each credential asynchronously with `verify`
+    /// (for database lookups or offloaded password hashing such as Argon2).
+    public init(
+        realm: String = "Restricted",
+        verifyAsync: @escaping @Sendable (_ username: String, _ password: String) async -> Bool
+    ) {
+        self.challengeHeader = Self.makeChallengeHeader(realm: realm)
+        self.verify = verifyAsync
+    }
 
     /// Creates the middleware verifying each credential with `verify` (compare in constant time).
     public init(
         realm: String = "Restricted",
         verify: @escaping @Sendable (_ username: String, _ password: String) -> Bool
     ) {
-        self.realm = realm
-        self.verify = verify
+        self.challengeHeader = Self.makeChallengeHeader(realm: realm)
+        self.verify = { username, password in verify(username, password) }
     }
 
     /// Creates the middleware accepting one fixed credential, compared in constant time.
     public init(realm: String = "Restricted", username: String, password: String) {
         self.init(realm: realm, verify: Self.fixedCredentialVerifier(username, password))
+    }
+
+    /// Builds the RFC 7617 `WWW-Authenticate` value, escaping `\` and `"` and stripping control
+    /// bytes so a config-driven realm cannot inject headers or break quoted-string syntax.
+    private static func makeChallengeHeader(realm: String) -> String {
+        var escaped = ""
+        escaped.reserveCapacity(realm.count)
+        for byte in realm.utf8 {
+            if byte == 0x22 || byte == 0x5c {
+                escaped.append("\\")
+                escaped.append(Character(UnicodeScalar(byte)))
+            }
+            else if byte >= 0x20, byte != 0x7f {
+                escaped.append(Character(UnicodeScalar(byte)))
+            }
+        }
+        return "Basic realm=\"\(escaped)\", charset=\"UTF-8\""
     }
 
     /// A constant-time verifier for the one fixed credential `username`/`password`.
@@ -80,7 +107,7 @@ public struct BasicAuthMiddleware: HTTPMiddleware {
         next: any HTTPResponder
     ) async -> ServerResponse {
         guard let credential = Self.credential(request),
-            verify(credential.username, credential.password)
+            await verify(credential.username, credential.password)
         else {
             return challenge()
         }
@@ -92,7 +119,7 @@ public struct BasicAuthMiddleware: HTTPMiddleware {
     /// A `401` carrying the `Basic` challenge (RFC 7617 §2).
     private func challenge() -> ServerResponse {
         var head = HTTPResponse(status: .unauthorized)
-        _ = head.headerFields.setValue("Basic realm=\"\(realm)\"", for: .wwwAuthenticate)
+        _ = head.headerFields.setValue(challengeHeader, for: .wwwAuthenticate)
         return ServerResponse(head)
     }
 

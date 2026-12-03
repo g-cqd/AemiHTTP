@@ -188,7 +188,11 @@ public struct CompressionMiddleware: HTTPMiddleware {
     /// Size is deliberately not checked here — a streamed body may not know its own length, so each
     /// path applies ``minimumSize`` to whatever length it actually has.
     private func isEligible(_ response: ServerResponse) -> Bool {
-        guard !response.head.headerFields.contains(.contentEncoding) else {
+        // RFC 9110 §14.1.2: Content-Range describes byte offsets of the selected representation;
+        // re-encoding a 206 after slicing invalidates those offsets.
+        guard response.head.status != .partialContent,
+            !response.head.headerFields.contains(.contentEncoding)
+        else {
             return false
         }
         // `Cache-Control: no-transform` forbids re-encoding the payload (RFC 9110 §5.5); it is also the

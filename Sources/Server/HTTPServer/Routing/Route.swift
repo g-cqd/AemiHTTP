@@ -29,6 +29,8 @@ public struct Route: Sendable {
     /// The method this route matches.
     public let method: HTTPMethod
     let segments: [Segment]
+    /// Canonical pattern string (e.g. `"/items/:id"`) for low-cardinality metrics & tracing.
+    public let pattern: String
     let handler: Handler
     /// Middleware scoped to this route by an enclosing ``RouteGroup`` (outermost first); empty for a
     /// plain route, in which case the handler runs directly with no wrapping cost.
@@ -77,7 +79,7 @@ public struct Route: Sendable {
 
     /// Creates a route matching `method` and `pattern`, running `handler` on a match.
     ///
-    /// A `pattern` like `"/users/:id"` matches that path shape; a `:name` segment captures one path
+    /// A `pattern` like `"/items/:id"` matches that path shape; a `:name` segment captures one path
     /// component into ``RouteParameters``, and a trailing `*` (or `*name`) captures the remaining path.
     public init(_ method: HTTPMethod, _ pattern: String, handler: @escaping Handler) {
         self.init(method, Self.parse(pattern), handler: handler, middleware: [])
@@ -97,6 +99,7 @@ public struct Route: Sendable {
     ) {
         self.method = method
         self.segments = segments
+        self.pattern = Self.formatPattern(segments)
         self.handler = handler
         self.middleware = middleware
         self.bodyLimit = bodyLimit
@@ -109,6 +112,24 @@ public struct Route: Sendable {
         // route ⇒ nil.
         self.composed =
             middleware.isEmpty ? nil : GroupTerminal(handler: handler).wrapped(by: middleware)
+    }
+
+    /// Formats `segments` back into a canonical route pattern (e.g. `"/"`, `"/items/:id"`).
+    private static func formatPattern(_ segments: [Segment]) -> String {
+        guard !segments.isEmpty else {
+            return "/"
+        }
+        let rendered = segments.map { segment -> String in
+            switch segment {
+                case .literal(let name):
+                    return name
+                case .parameter(let name):
+                    return ":\(name)"
+                case .catchAll(let name):
+                    return "*\(name)"
+            }
+        }
+        return "/" + rendered.joined(separator: "/")
     }
 
     /// Parses a path pattern into segments, dropping empty components so a leading or trailing slash

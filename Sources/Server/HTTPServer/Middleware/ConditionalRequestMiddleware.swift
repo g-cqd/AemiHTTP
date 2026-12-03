@@ -33,8 +33,18 @@ public struct ConditionalRequestMiddleware: HTTPMiddleware {
         guard isCacheable(request, response) else {
             return response
         }
-        let etag = response.head.headerFields[.etag] ?? EntityTag.crc(for: response.body)
-        _ = response.head.headerFields.setValue(etag, for: .etag)
+        let etag: String?
+        if let existing = response.head.headerFields[.etag] {
+            etag = existing
+        }
+        else if response.stream == nil {
+            let minted = EntityTag.crc(for: response.body)
+            _ = response.head.headerFields.setValue(minted, for: .etag)
+            etag = minted
+        }
+        else {
+            etag = nil
+        }
         let lastModified = response.head.headerFields[.lastModified].flatMap(HTTPDate.parse)
 
         // (1) If-Match, else (2) If-Unmodified-Since — a failed state precondition is 412 (§13.2.2).
@@ -48,20 +58,33 @@ public struct ConditionalRequestMiddleware: HTTPMiddleware {
         return response
     }
 
-    /// Only a successful, bodied GET/HEAD response is validated (RFC 9110 §13 / §9.3.1–2).
+    /// Only a successful GET/HEAD response is validated (RFC 9110 §13 / §9.3.1–2).
+    ///
+    /// A streamed response cannot be hashed without buffering, so it participates only when the
+    /// responder supplied an explicit `ETag` or `Last-Modified`.
     private func isCacheable(_ request: HTTPRequest, _ response: ServerResponse) -> Bool {
-        (request.method == .get || request.method == .head)
-            && response.head.status == .ok && !response.body.isEmpty
+        guard request.method == .get || request.method == .head, response.head.status == .ok
+        else {
+            return false
+        }
+        if response.stream != nil {
+            return response.head.headerFields.contains(.etag)
+                || response.head.headerFields.contains(.lastModified)
+        }
+        return !response.body.isEmpty
     }
 
     /// Whether `If-Match` (strong) or, in its absence, `If-Unmodified-Since` fails (RFC 9110 §13.2.2).
     private func failsStatePrecondition(
         _ request: HTTPRequest,
-        etag: String,
+        etag: String?,
         lastModified: Int?
     ) -> Bool {
         let ifMatch = request.headerFields.values(for: .ifMatch)
         if !ifMatch.isEmpty {
+            guard let etag else {
+                return true
+            }
             return !EntityTag.strongMatches(ifMatch, etag)
         }
         let ifUnmodifiedSince = request.headerFields[.ifUnmodifiedSince].flatMap(HTTPDate.parse)
@@ -76,11 +99,14 @@ public struct ConditionalRequestMiddleware: HTTPMiddleware {
     /// representation is unchanged, so the response collapses to 304 (RFC 9110 §13.2.2).
     private func isNotModified(
         _ request: HTTPRequest,
-        etag: String,
+        etag: String?,
         lastModified: Int?
     ) -> Bool {
         let ifNoneMatch = request.headerFields.values(for: .ifNoneMatch)
         if !ifNoneMatch.isEmpty {
+            guard let etag else {
+                return false
+            }
             return EntityTag.weakMatches(ifNoneMatch, etag)
         }
         let ifModifiedSince = request.headerFields[.ifModifiedSince].flatMap(HTTPDate.parse)
@@ -91,15 +117,21 @@ public struct ConditionalRequestMiddleware: HTTPMiddleware {
         return lastModified <= ifModifiedSince
     }
 
-    /// A `304` carrying the validators but no content (RFC 9110 §15.4.5).
-    private func notModified(etag: String, from response: ServerResponse) -> ServerResponse {
+    /// A `304` carrying the validators, cache directives, and selection metadata required by
+    /// RFC 9110 §15.4.5 (`Vary`, `Expires`, `Date`, `Content-Location` alongside `ETag`,
+    /// `Cache-Control`, and `Last-Modified`).
+    private func notModified(etag: String?, from response: ServerResponse) -> ServerResponse {
         var head = HTTPResponse(status: .notModified)
-        _ = head.headerFields.setValue(etag, for: .etag)
-        if let cacheControl = response.head.headerFields[.cacheControl] {
-            _ = head.headerFields.setValue(cacheControl, for: .cacheControl)
+        if let etag {
+            _ = head.headerFields.setValue(etag, for: .etag)
         }
-        if let lastModified = response.head.headerFields[.lastModified] {
-            _ = head.headerFields.setValue(lastModified, for: .lastModified)
+        let preserved: [HTTPFieldName] = [
+            .cacheControl, .lastModified, .vary, .expires, .date, .contentLocation
+        ]
+        for name in preserved {
+            for value in response.head.headerFields.values(for: name) {
+                _ = head.headerFields.append(value, for: name)
+            }
         }
         return ServerResponse(head)
     }

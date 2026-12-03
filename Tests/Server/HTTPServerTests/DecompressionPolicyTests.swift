@@ -45,7 +45,7 @@ struct DecompressionPolicyTests {
 
     @Test(
         "a streamed body the middleware will not decode stays streamed, chunk by chunk",
-        arguments: [nil, "zstd", "gzip, identity-but-unknown"] as [String?]
+        arguments: [nil, "x-custom-coding", "gzip, identity-but-unknown"] as [String?]
     )
     func undecodableBodyStaysStreaming(encoding: String?) async throws {
         // `collect()` used to run *before* the `Content-Encoding` check, so merely installing this
@@ -108,19 +108,19 @@ struct DecompressionPolicyTests {
     func peelsOnlyTheCodingsItUnderstands() async throws {
         let original = Array(String(repeating: "partly coded. ", count: 40).utf8)
         let coded = try #require(Gzip.compress(original))
-        // `zstd, gzip`: the outermost gzip comes off, the inner zstd is not ours to undo — so the
-        // responder must be told the body is still zstd-coded.
-        let response = try await Self.respond("zstd, gzip", coded, ratio: 1_000)
+        // `x-custom, gzip`: the outermost gzip comes off, the inner coding is not ours to undo —
+        // so the responder must be told the body is still `x-custom`-coded.
+        let response = try await Self.respond("x-custom, gzip", coded, ratio: 1_000)
         #expect(response.body == original)
-        #expect(response.head.headerFields[.contentEncoding] == "zstd")
+        #expect(response.head.headerFields[.contentEncoding] == "x-custom")
     }
 
     @Test("an outermost coding we cannot decode leaves the body untouched")
     func outermostUnknownCodingPassesThrough() async throws {
         let body = Array("still coded".utf8)
-        let response = try await Self.respond("gzip, zstd", body)
+        let response = try await Self.respond("gzip, x-custom", body)
         #expect(response.body == body)
-        #expect(response.head.headerFields[.contentEncoding] == "gzip, zstd")
+        #expect(response.head.headerFields[.contentEncoding] == "gzip, x-custom")
     }
 
     @Test("a coding list deeper than the configured depth is refused (RFC 9110 §15.5.16)")

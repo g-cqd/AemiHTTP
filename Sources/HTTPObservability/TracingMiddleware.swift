@@ -13,6 +13,7 @@
 
 public import HTTPCore
 public import HTTPServer
+internal import HTTPTransport
 internal import Instrumentation
 internal import ServiceContextModule
 internal import Tracing
@@ -48,7 +49,16 @@ public struct TracingMiddleware: HTTPMiddleware {
         ) { span in
             span.attributes["http.request.method"] = request.method.rawValue
             span.attributes["url.path"] = Self.pathOnly(request.path)
-            if let requestID = request.headerFields[.xRequestID] {
+            if let route = context.routePattern {
+                span.attributes["http.route"] = route
+            }
+            if let scheme = request.scheme {
+                span.attributes["url.scheme"] = scheme
+            }
+            if let peer = context.connection.peer {
+                span.attributes["network.peer.address"] = peer.host
+            }
+            if let requestID = request.headerFields[.xRequestID] ?? context.id {
                 span.attributes["http.request.id"] = requestID
             }
             let response = await next.respond(to: request, body: body, context: context)

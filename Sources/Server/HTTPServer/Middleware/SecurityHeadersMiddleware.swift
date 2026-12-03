@@ -17,26 +17,45 @@ public import HTTPCore
 /// client-cert subject as `X-Client-Cert-Subject`) with the `HTTPAuth` middlewares, see *Mutual TLS +
 /// application authentication* in `docs/Security.md`.
 public struct SecurityHeadersMiddleware: HTTPMiddleware {
-    private let contentTypeOptions: Bool
-    private let frameOptions: String?
-    private let referrerPolicy: String?
+    private let staticHeaders: [(HTTPFieldName, String)]
     private let strictTransportSecurity: String?
-    private let contentSecurityPolicy: String?
+    private let enforceHTTPSForHSTS: Bool
 
-    /// Creates the middleware. `strictTransportSecurity` is off by default (it only applies over
-    /// HTTPS and must not be sent on cleartext); pass e.g. `"max-age=31536000; includeSubDomains"`.
+    /// Creates the middleware. `strictTransportSecurity` is off by default; when configured and
+    /// `enforceHTTPSForHSTS` is `true` (the default), it is stamped only on secure requests
+    /// (`context.connection.isSecure` or `request.scheme == "https"`) as RFC 6797 §7.2 requires.
     public init(
         contentTypeOptions: Bool = true,
         frameOptions: String? = "DENY",
         referrerPolicy: String? = "no-referrer",
         strictTransportSecurity: String? = nil,
-        contentSecurityPolicy: String? = nil
+        contentSecurityPolicy: String? = nil,
+        crossOriginOpenerPolicy: String? = nil,
+        crossOriginEmbedderPolicy: String? = nil,
+        crossOriginResourcePolicy: String? = nil,
+        permissionsPolicy: String? = nil,
+        enforceHTTPSForHSTS: Bool = true
     ) {
-        self.contentTypeOptions = contentTypeOptions
-        self.frameOptions = frameOptions
-        self.referrerPolicy = referrerPolicy
+        var list: [(HTTPFieldName, String)] = []
+        if contentTypeOptions { list.append((.xContentTypeOptions, "nosniff")) }
+        if let frameOptions { list.append((.xFrameOptions, frameOptions)) }
+        if let referrerPolicy { list.append((.referrerPolicy, referrerPolicy)) }
+        if let contentSecurityPolicy {
+            list.append((.contentSecurityPolicy, contentSecurityPolicy))
+        }
+        if let crossOriginOpenerPolicy {
+            list.append((.crossOriginOpenerPolicy, crossOriginOpenerPolicy))
+        }
+        if let crossOriginEmbedderPolicy {
+            list.append((.crossOriginEmbedderPolicy, crossOriginEmbedderPolicy))
+        }
+        if let crossOriginResourcePolicy {
+            list.append((.crossOriginResourcePolicy, crossOriginResourcePolicy))
+        }
+        if let permissionsPolicy { list.append((.permissionsPolicy, permissionsPolicy)) }
+        self.staticHeaders = list
         self.strictTransportSecurity = strictTransportSecurity
-        self.contentSecurityPolicy = contentSecurityPolicy
+        self.enforceHTTPSForHSTS = enforceHTTPSForHSTS
     }
 
     /// Delegates, then stamps each configured header that the responder did not already set.
@@ -47,11 +66,14 @@ public struct SecurityHeadersMiddleware: HTTPMiddleware {
         next: any HTTPResponder
     ) async -> ServerResponse {
         var response = await next.respond(to: request, body: body, context: context)
-        if contentTypeOptions { setIfAbsent("nosniff", .xContentTypeOptions, &response) }
-        setIfAbsent(frameOptions, .xFrameOptions, &response)
-        setIfAbsent(referrerPolicy, .referrerPolicy, &response)
-        setIfAbsent(strictTransportSecurity, .strictTransportSecurity, &response)
-        setIfAbsent(contentSecurityPolicy, .contentSecurityPolicy, &response)
+        for (name, value) in staticHeaders {
+            setIfAbsent(value, name, &response)
+        }
+        if let strictTransportSecurity,
+            !enforceHTTPSForHSTS || context.connection.isSecure || request.scheme == "https"
+        {
+            setIfAbsent(strictTransportSecurity, .strictTransportSecurity, &response)
+        }
         return response
     }
 

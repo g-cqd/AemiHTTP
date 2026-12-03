@@ -88,7 +88,7 @@ public struct RequestContext: Sendable {
     /// and writes it back here for downstream handlers and the access log.
     public var id: String?
 
-    /// The path parameters the matched ``Route`` captured (e.g. `:id` in `/users/:id`).
+    /// The path parameters the matched ``Route`` captured (e.g. `:id` in `/items/:id`).
     ///
     /// Empty until a ``Router`` matches a route, then set to that route's captures for the handlers below
     /// it — replacing the former `Route.currentParameters` task-local.
@@ -113,6 +113,12 @@ public struct RequestContext: Sendable {
     /// for the same method and path) before using it, so a match minted by a different generation or a
     /// different router is a cache miss and falls back to a normal scan — never a mis-dispatch.
     var route: RouteMatch?
+
+    /// The matched route's low-cardinality pattern (e.g. `"/items/:id"`), if resolved at head time.
+    ///
+    /// Observability middlewares (metrics, tracing) prefer this over the raw request path so
+    /// per-user IDs cannot trigger a label-cardinality explosion (CWE-400).
+    public var routePattern: String? { route?.route.pattern }
 
     /// The lazily-allocated, copy-on-write storage bag (see ``subscript(_:)``).
     ///

@@ -149,7 +149,8 @@ public struct Router: HTTPRouter {
             webSocketHandler: route.webSocketHandler,
             webSocketHub: route.webSocketHub,
             webSocketTopic: route.webSocketTopic,
-            streamsBody: route.streamsBody
+            streamsBody: route.streamsBody,
+            pattern: route.pattern
         )
     }
 

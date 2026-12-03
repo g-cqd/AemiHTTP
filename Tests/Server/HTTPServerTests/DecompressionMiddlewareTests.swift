@@ -64,10 +64,10 @@ struct DecompressionMiddlewareTests {
 
     @Test("an unsupported Content-Encoding is left untouched for the responder")
     func unsupportedEncodingPassesThrough() async throws {
-        let body = Array("zstd-or-whatever".utf8)
-        let response = try await respond("zstd", body)
+        let body = Array("custom-or-whatever".utf8)
+        let response = try await respond("x-custom-coding", body)
         #expect(response.body == body)
-        #expect(response.head.headerFields[.contentEncoding] == "zstd")
+        #expect(response.head.headerFields[.contentEncoding] == "x-custom-coding")
     }
 
     @Test("a raw deflate body is decompressed to identity (RFC 1951)")
