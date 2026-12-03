@@ -210,4 +210,9 @@ actor HTTPClientConnection {
     nonisolated func abort() {
         transport.cancel()
     }
+
+    /// Marks the connection non-reusable (used when a streaming download exits early before EOF).
+    func markUnreusable() {
+        isReusable = false
+    }
 }

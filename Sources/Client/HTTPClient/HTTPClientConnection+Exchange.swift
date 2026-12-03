@@ -47,7 +47,7 @@ extension HTTPClientConnection {
         }
     }
 
-    private func readHead(
+    func readHead(
         method: HTTPMethod, limits: HTTPLimits
     ) async throws -> (ResponseHead, Int) {
         let ceiling = limits.maxRequestLineLength + limits.maxHeaderListSize + 4
@@ -149,7 +149,7 @@ extension HTTPClientConnection {
         }
     }
 
-    private static func decodeChunks(
+    static func decodeChunks(
         _ bytes: [UInt8],
         state: inout ChunkedBodyDecoder.State,
         into body: inout [UInt8],
@@ -177,7 +177,7 @@ extension HTTPClientConnection {
     }
 
     /// RFC 9112 §9.3: HTTP/1.1 persists unless `Connection: close`; HTTP/1.0 never does here.
-    private static func keepsAlive(_ head: ResponseHead) -> Bool {
+    static func keepsAlive(_ head: ResponseHead) -> Bool {
         guard head.version == .http11 else {
             return false
         }

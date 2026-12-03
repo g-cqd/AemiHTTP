@@ -24,6 +24,7 @@ actor HTTPConnectionPool {
 
     private let configuration: HTTPClientConfiguration
     private var origins: [HTTPOrigin: OriginState] = [:]
+    private var lastGlobalSweep = ContinuousClock.now
     private var anchors: TLSTrustAnchors?
     private var anchorsLoaded = false
     private var isShutDown = false
@@ -45,7 +46,7 @@ actor HTTPConnectionPool {
             // No suspension between reading and writing `origins[origin]`: the actor may interleave
             // other leases/releases at any await, so state is never carried across one.
             let now = ContinuousClock.now
-            var expired: [HTTPClientConnection] = []
+            var expired = sweepExpiredOrigins(excluding: origin, at: now)
             var reused: HTTPClientConnection?
             var state = origins[origin, default: OriginState()]
             while reused == nil, let entry = state.idle.popLast() {
@@ -130,6 +131,38 @@ actor HTTPConnectionPool {
             state.waiters.removeFirst().resume()
         }
         origins[origin] = state
+    }
+
+    /// Periodically reaps expired idle sockets across all other origins so origins visited once
+    /// do not leak open descriptors until shutdown.
+    private func sweepExpiredOrigins(
+        excluding current: HTTPOrigin, at now: ContinuousClock.Instant
+    ) -> [HTTPClientConnection] {
+        guard now - lastGlobalSweep >= configuration.idleTimeout else {
+            return []
+        }
+        lastGlobalSweep = now
+        var expired: [HTTPClientConnection] = []
+        for key in Array(origins.keys) where key != current {
+            guard var other = origins[key] else {
+                continue
+            }
+            let before = other.idle.count
+            other.idle.removeAll { entry in
+                if now - entry.since >= configuration.idleTimeout {
+                    expired.append(entry.connection)
+                    return true
+                }
+                return false
+            }
+            if other.idle.isEmpty, other.leased == 0, other.waiters.isEmpty {
+                origins.removeValue(forKey: key)
+            }
+            else if other.idle.count != before {
+                origins[key] = other
+            }
+        }
+        return expired
     }
 
     private func trustAnchors() -> TLSTrustAnchors? {

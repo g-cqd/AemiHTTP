@@ -45,6 +45,8 @@ public struct HTTPClientConfiguration: Sendable {
         }
     /// Trust anchors server certificates must chain to; `nil` loads the platform PEM bundle once.
     public var trustAnchors: TLSTrustAnchors?
+    /// Outbound middlewares executed outermost-first around every buffered `execute` call.
+    public var middleware: [any HTTPClientMiddleware] = []
 
     /// Creates the default configuration.
     public init() {

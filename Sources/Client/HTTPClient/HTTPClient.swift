@@ -54,10 +54,86 @@ public final class HTTPClient: Sendable {
     }
 
     /// Performs `request` (absolute-form: `scheme` + `authority` + origin-form `path`) with `body`,
-    /// following redirects for `GET` / `HEAD` and decoding the response's content codings.
+    /// following redirects and decoding the response's content codings.
     public func execute(
         _ request: HTTPRequest,
         body: [UInt8] = []
+    ) async throws(HTTPClientError) -> HTTPClientResponse {
+        if configuration.middleware.isEmpty {
+            return try await executeCore(request, body: body)
+        }
+        return try await runMiddleware(index: 0, request: request, body: body)
+    }
+
+    /// Streams an upload (`body`) and hands the incremental ``HTTPClientStreamingResponse`` to
+    /// `handler` while holding the pooled connection lease.
+    ///
+    /// Does not follow redirects or auto-decompress (ideal for large file transfers, SSE, and
+    /// transparent reverse-proxy pass-through). If `handler` returns early without draining the
+    /// body to EOF, the connection is closed rather than returned to the pool.
+    public func withResponse<T: Sendable>(
+        _ request: HTTPRequest,
+        body: HTTPClientBody = .empty,
+        _ handler: @Sendable (HTTPClientStreamingResponse) async throws -> T
+    ) async throws -> T {
+        let origin = try HTTPOrigin(scheme: request.scheme, authority: request.effectiveAuthority)
+        let (headBytes, expectContinue) = try serializeStreamingHead(
+            request, body: body, origin: origin
+        )
+        let (connection, _) = try await withDeadline(configuration.connectTimeout) {
+            try await self.pool.lease(origin)
+        }
+        let bodyLimits = limits
+        do {
+            let (head, initialReader) = try await connection.startStreamingExchange(
+                headBytes: headBytes,
+                body: body,
+                method: request.method,
+                expectContinue: expectContinue,
+                limits: bodyLimits
+            )
+            let stateBox = StreamingReaderBox(initialReader)
+            let response = HTTPClientStreamingResponse(
+                status: head.response.status,
+                headerFields: head.response.headerFields
+            ) {
+                try await stateBox.next(from: connection, limits: bodyLimits)
+            }
+            let result = try await handler(response)
+            let finished = await stateBox.isComplete
+            if !finished {
+                await connection.markUnreusable()
+                await connection.close()
+            }
+            await pool.release(connection)
+            return result
+        }
+        catch {
+            connection.abort()
+            await connection.close()
+            await pool.release(connection)
+            throw error
+        }
+    }
+
+    private func runMiddleware(
+        index: Int,
+        request: HTTPRequest,
+        body: [UInt8]
+    ) async throws(HTTPClientError) -> HTTPClientResponse {
+        guard index < configuration.middleware.count else {
+            return try await executeCore(request, body: body)
+        }
+        let middleware = configuration.middleware[index]
+        return try await middleware.intercept(request, body: body) {
+            nextReq, nextBody throws(HTTPClientError) in
+            try await self.runMiddleware(index: index &+ 1, request: nextReq, body: nextBody)
+        }
+    }
+
+    private func executeCore(
+        _ request: HTTPRequest,
+        body: [UInt8]
     ) async throws(HTTPClientError) -> HTTPClientResponse {
         do {
             return try await withDeadline(configuration.requestTimeout) {
@@ -82,19 +158,25 @@ public final class HTTPClient: Sendable {
 
     private func follow(_ initial: HTTPRequest, body: [UInt8]) async throws -> HTTPClientResponse {
         var request = initial
+        var currentBody = body
         var redirects = 0
         while true {
             let origin = try HTTPOrigin(
                 scheme: request.scheme,
                 authority: request.effectiveAuthority
             )
-            let raw = try await perform(request, body: body, origin: origin)
+            let raw = try await perform(request, body: currentBody, origin: origin)
             let status = raw.head.response.status
             let fields = raw.head.response.headerFields
-            let followable = request.method == .get || request.method == .head
-            if followable, [301, 302, 303, 307, 308].contains(status.code),
-                let location = fields[.location]
-            {
+            // RFC 9110 §15.4: 303 converts any non-HEAD method to GET with body stripped;
+            // 301/302/307/308 follow for GET/HEAD, and 307/308 preserve method+body for all methods.
+            let is303 = status.code == 303
+            let isMethodPreserving = status.code == 307 || status.code == 308
+            let isSafeMethod = request.method == .get || request.method == .head
+            let followable =
+                is303 || isMethodPreserving
+                || (isSafeMethod && (status.code == 301 || status.code == 302))
+            if followable, let location = fields[.location] {
                 guard redirects < configuration.maxRedirects else {
                     throw HTTPClientError.redirectRefused(
                         "more than \(configuration.maxRedirects) redirects"
@@ -116,10 +198,22 @@ public final class HTTPClient: Sendable {
                 if nextOrigin != origin {
                     nextFields.removeAll(named: .authorization)
                     nextFields.removeAll(named: .cookie)
+                    if let proxyAuth = HTTPFieldName("proxy-authorization") {
+                        nextFields.removeAll(named: proxyAuth)
+                    }
                 }
                 nextFields.removeAll(named: .host)
+                var nextMethod = request.method
+                if is303, request.method != .head {
+                    nextMethod = .get
+                    currentBody = []
+                    nextFields.removeAll(named: .contentLength)
+                    nextFields.removeAll(named: .contentType)
+                    nextFields.removeAll(named: .contentEncoding)
+                    nextFields.removeAll(named: .transferEncoding)
+                }
                 request = HTTPRequest(
-                    method: request.method,
+                    method: nextMethod,
                     scheme: next.scheme,
                     authority: next.authority,
                     path: next.path,
@@ -229,6 +323,51 @@ public final class HTTPClient: Sendable {
         catch {
             throw HTTPClientError.invalidRequest("\(error)")
         }
+    }
+
+    private func serializeStreamingHead(
+        _ request: HTTPRequest, body: HTTPClientBody, origin: HTTPOrigin
+    ) throws -> (bytes: [UInt8], expectContinue: Bool) {
+        var fields = request.headerFields
+        fields.removeAll(named: .host)
+        if !fields.contains(.userAgent) {
+            _ = fields.append(configuration.userAgent, for: .userAgent)
+        }
+        let expectContinue =
+            fields[.expect]?.lowercased() == "100-continue"
+        let declaredLength: Int
+        switch body {
+            case .empty:
+                declaredLength = 0
+            case .bytes(let data):
+                declaredLength = data.count
+            case .stream(let contentLength, _):
+                if let contentLength {
+                    fields.removeAll(named: .transferEncoding)
+                    _ = fields.setValue(String(contentLength), for: .contentLength)
+                    declaredLength = contentLength
+                }
+                else {
+                    fields.removeAll(named: .contentLength)
+                    _ = fields.setValue("chunked", for: .transferEncoding)
+                    declaredLength = 0
+                }
+        }
+        let wire = HTTPRequest(
+            method: request.method,
+            scheme: origin.scheme,
+            authority: origin.hostHeader,
+            path: request.path,
+            headerFields: fields
+        )
+        var head: [UInt8] = []
+        do {
+            try RequestSerializer.serializeHead(wire, bodyLength: declaredLength, into: &head)
+        }
+        catch {
+            throw HTTPClientError.invalidRequest("\(error)")
+        }
+        return (head, expectContinue)
     }
 }
 
