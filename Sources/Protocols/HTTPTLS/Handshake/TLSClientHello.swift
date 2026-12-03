@@ -85,7 +85,14 @@ struct TLSClientHello: Sendable, Equatable {
         let block = try reader.vector16("extensions")
         var cursor = TLSHandshakeReader(block)
         var seen = Set<TLSExtensionType>()
+        var extensionCount = 0
         while !cursor.isAtEnd {
+            extensionCount += 1
+            // RFC 8446 defines ~25 extensions; capping total extensions (including GREASE / unknown)
+            // bounds parsing work against hostile ClientHellos padded with thousands of junk entries.
+            guard extensionCount <= 128 else {
+                throw .malformed("too many extensions")
+            }
             if preSharedKey != nil {
                 throw .preSharedKeyNotLast  // §4.2.11: MUST be the last extension
             }

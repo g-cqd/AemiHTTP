@@ -81,7 +81,8 @@ actor HTTPConnectionPool {
         do {
             let connection = try await HTTPClientConnection.open(
                 origin: origin,
-                anchors: trustAnchors()
+                anchors: trustAnchors(),
+                addressFilter: configuration.connectAddressFilter
             )
             return (connection, true)
         }

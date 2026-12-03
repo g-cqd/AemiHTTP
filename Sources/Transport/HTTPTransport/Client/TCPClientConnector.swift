@@ -32,12 +32,13 @@ public enum TCPClientConnector {
         typealias Loop = EpollEventLoop
     #endif
 
-    /// One resolved candidate address (family + socket address bytes).
+    /// One resolved candidate address (family + socket address bytes + parsed numeric IP).
     struct Candidate: Sendable {
         let family: Int32
         let socketType: Int32
         let proto: Int32
         let address: [UInt8]
+        let ip: IPAddress?
     }
 
     private static let loops: [Loop]? = {
@@ -61,9 +62,16 @@ public enum TCPClientConnector {
 
     /// Connects to `host:port`, trying each resolved address in order until one succeeds.
     ///
+    /// When `addressFilter` is supplied, every resolved IP address is tested against it *after* DNS
+    /// resolution and *before* `connect(2)`, eliminating DNS-rebinding TOCTOU windows (CWE-918).
+    ///
     /// - Throws: ``TransportError/bindFailed(_:)`` when resolution fails, ``TransportError/ioFailed(_:)``
-    ///   when every candidate refuses, and `CancellationError` when the task is cancelled.
-    public static func connect(host: String, port: UInt16) async throws -> any TransportConnection {
+    ///   when every candidate is refused or fails, and `CancellationError` when cancelled.
+    public static func connect(
+        host: String,
+        port: UInt16,
+        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
+    ) async throws -> any TransportConnection {
         guard let loops, !loops.isEmpty else {
             throw TransportError.ioFailed("no client event loop available")
         }
@@ -71,6 +79,12 @@ public enum TCPClientConnector {
         var lastError = "no address for \(host)"
         for candidate in candidates {
             try Task.checkCancellation()
+            if let addressFilter {
+                guard let ip = candidate.ip, addressFilter(ip) else {
+                    lastError = "address refused by policy"
+                    continue
+                }
+            }
             let index = nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue
             let loop = loops[index % loops.count]
             do {
@@ -128,13 +142,16 @@ public enum TCPClientConnector {
         while let node = unsafe cursor {
             let length = Int(unsafe node.pointee.ai_addrlen)
             if let address = unsafe node.pointee.ai_addr, length > 0 {
+                let family = unsafe node.pointee.ai_family
                 let bytes = unsafe [UInt8](UnsafeRawBufferPointer(start: address, count: length))
+                let ip = unsafe Self.extractIPAddress(from: address, length: length, family: family)
                 candidates.append(
                     Candidate(
-                        family: unsafe node.pointee.ai_family,
+                        family: family,
                         socketType: unsafe node.pointee.ai_socktype,
                         proto: unsafe node.pointee.ai_protocol,
-                        address: bytes
+                        address: bytes,
+                        ip: ip
                     )
                 )
             }
@@ -196,6 +213,34 @@ public enum TCPClientConnector {
             }
             throw TransportError.ioFailed("connect() failed (SO_ERROR \(socketError))")
         }
+    }
+
+    /// Extracts an ``IPAddress`` from a resolved `sockaddr_in` / `sockaddr_in6` (folding IPv4-mapped
+    /// IPv6 onto `.v4`) so address-policy checks run on the exact bytes handed to `connect(2)`.
+    private static func extractIPAddress(
+        from address: UnsafePointer<sockaddr>,
+        length: Int,
+        family: Int32
+    ) -> IPAddress? {
+        if family == AF_INET, length >= MemoryLayout<sockaddr_in>.size {
+            let sin = unsafe UnsafeRawPointer(address).loadUnaligned(as: sockaddr_in.self)
+            return .v4(UInt32(bigEndian: sin.sin_addr.s_addr))
+        }
+        if family == AF_INET6, length >= MemoryLayout<sockaddr_in6>.size {
+            let sin6 = unsafe UnsafeRawPointer(address).loadUnaligned(as: sockaddr_in6.self)
+            var raw = sin6.sin6_addr
+            return unsafe withUnsafeBytes(of: &raw) { buf in
+                var high: UInt64 = 0
+                var low: UInt64 = 0
+                for i in 0 ..< 8 { high = (high << 8) | UInt64(buf[i]) }
+                for i in 8 ..< 16 { low = (low << 8) | UInt64(buf[i]) }
+                if high == 0, low >> 32 == 0xffff {
+                    return .v4(UInt32(truncatingIfNeeded: low))
+                }
+                return .v6(high: high, low: low)
+            }
+        }
+        return nil
     }
 
     /// `connect(2)`, named so the call does not resolve to ``connect(host:port:)``.

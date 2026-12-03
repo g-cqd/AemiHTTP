@@ -67,7 +67,11 @@ extension Inflator {
     mutating func decodeSymbols(
         _ input: Span<UInt8>, _ index: inout Int, into output: inout OutputSpan<UInt8>
     ) throws(InflateError) -> Step {
-        if case .symbols = state, input.count - index >= 16, output.freeCapacity >= 258 {
+        // The Variant-4 fast loop assumes `bitCount < 64` (at 64, `word &<< 64` wraps to
+        // `word &<< 0` and `(63 &- 64) &>> 3` is `-1`, decrementing `inPos` out of bounds!).
+        if case .symbols = state, bitCount < 64, input.count - index >= 16,
+            output.freeCapacity >= 258
+        {
             if let fastStep = try decodeSymbolsFastLoop(input, &index, into: &output) {
                 return fastStep
             }
@@ -133,7 +137,13 @@ extension Inflator {
             }
         }
 
-        bitBuffer = s.bitBuffer
+        // Variant 4 leaves lookahead bits populated above `s.bitCount`. The slow-path `refill()`
+        // and `alignToByte()` rely on bits `>= bitCount` being zero (they OR new bytes in at
+        // `bitCount`); mask the high bits off on exit so the subsequent block (e.g. a sync-flush
+        // stored block) is never corrupted.
+        bitBuffer =
+            s.bitCount < 64
+            ? (s.bitBuffer & ((UInt64(1) &<< UInt64(s.bitCount)) &- 1)) : s.bitBuffer
         bitCount = s.bitCount
         index = s.inPos
         windowIndex = s.winIdx

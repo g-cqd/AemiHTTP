@@ -7,6 +7,7 @@
 //
 
 public import HTTPTLS
+public import HTTPTransport
 
 /// The outbound policy of an ``HTTPClient``.
 public struct HTTPClientConfiguration: Sendable {
@@ -25,8 +26,16 @@ public struct HTTPClientConfiguration: Sendable {
     public var requestTimeout: Duration = .seconds(60)
     /// Upper bound on the response body, both on the wire and after content decoding.
     public var maxResponseBodyBytes: Int = 64 * 1_024 * 1_024
-    /// Advertise and decode `zstd` / `gzip` / `deflate` content codings (RFC 9110 §8.4).
+    /// Optional upper bound on decompressed/wire expansion ratio when `automaticDecompression` is on
+    /// (CWE-409). `nil` relies on `maxResponseBodyBytes` alone; set a positive integer (e.g. `100`)
+    /// when fetching untrusted URLs.
+    public var maxDecompressionRatio: Int?
+    /// Advertise and decode `zstd` / `gzip` / `deflate` (and `br` where available) content codings.
     public var automaticDecompression = true
+    /// Optional resolved-IP filter enforced inside `TCPClientConnector` right before `connect(2)`
+    /// (SSRF / DNS-rebinding defense — CWE-918). `nil` allows any resolved IP; set e.g.
+    /// `{ !IPPrefixSet.nonGloballyRoutable.contains($0) }` for untrusted URLs.
+    public var connectAddressFilter: (@Sendable (IPAddress) -> Bool)?
     /// Maximum redirects followed for `GET` / `HEAD` (`0` disables following).
     public var maxRedirects: Int = 5
     /// Approves each redirect target (`scheme`, `host`, `port`); default refuses HTTPS → HTTP downgrades.

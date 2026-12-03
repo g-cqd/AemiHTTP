@@ -134,15 +134,32 @@ public final class HTTPClient: Sendable {
     private func decoded(
         _ raw: HTTPClientConnection.RawResponse, method: HTTPMethod
     ) throws -> HTTPClientResponse {
-        let fields = raw.head.response.headerFields
+        var fields = raw.head.response.headerFields
         var body = raw.body
-        let encodings = fields.values(for: .contentEncoding)
-        if !encodings.isEmpty, !body.isEmpty, method != .head {
-            body = try ContentCodings.decode(
-                body,
-                encodings: encodings,
-                maxOutput: limits.maxBodySize
-            )
+        if configuration.automaticDecompression {
+            let encodings = fields.values(for: .contentEncoding)
+            if !encodings.isEmpty, !body.isEmpty, method != .head {
+                let ceiling: Int
+                if let maxRatio = configuration.maxDecompressionRatio, maxRatio > 0 {
+                    let ratioCap = body.count.multipliedReportingOverflow(by: maxRatio)
+                    ceiling = min(
+                        limits.maxBodySize,
+                        ratioCap.overflow ? Int.max : ratioCap.partialValue
+                    )
+                }
+                else {
+                    ceiling = limits.maxBodySize
+                }
+                body = try ContentCodings.decode(
+                    body,
+                    encodings: encodings,
+                    maxOutput: ceiling
+                )
+                // Remove Content-Encoding and restate Content-Length so callers and reverse
+                // proxies never see stale wire coding/length headers on an identity body.
+                fields.removeAll(named: .contentEncoding)
+                _ = fields.setValue(String(body.count), for: .contentLength)
+            }
         }
         return HTTPClientResponse(
             status: raw.head.response.status,

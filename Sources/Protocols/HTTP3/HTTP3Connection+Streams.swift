@@ -84,7 +84,9 @@ extension HTTP3Connection {
             case .push:
                 throw .connection(.h3StreamCreationError, "a server must not receive a push stream")
             case .request, .reserved:
-                break  // unknown / reserved types are tolerated; data discarded
+                // Unknown / GREASE unidirectional streams are tolerated (RFC 9114 §6.2), but opening
+                // them in a tight loop is a cheap control-plane flood vector — charge the rate cap.
+                try chargeControlFrame()
         }
         let kind = Self.kind(of: role)
         streams[streamID]?.kind = kind

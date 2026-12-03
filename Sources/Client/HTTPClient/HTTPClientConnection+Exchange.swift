@@ -27,8 +27,16 @@ extension HTTPClientConnection {
         while true {
             let (head, headLength) = try await readHead(method: method, limits: limits)
             consume(headLength)
-            if (100 ..< 200).contains(head.response.status.code) {
-                continue  // RFC 9110 §15.2: interim responses precede the final one
+            let code = head.response.status.code
+            if code == 101 {
+                // RFC 9110 §15.2.2: 101 Switching Protocols terminates HTTP/1.1 framing on this
+                // connection (no final response follows); never loop waiting for another head.
+                isReusable = false
+                completedExchanges += 1
+                return RawResponse(head: head, body: [])
+            }
+            if (100 ..< 200).contains(code) {
+                continue  // RFC 9110 §15.2: interim responses (100/102/103) precede the final one
             }
             let body = try await readBody(head.framing, limits: limits)
             if !Self.keepsAlive(head) {

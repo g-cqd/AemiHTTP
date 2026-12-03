@@ -39,11 +39,17 @@ actor HTTPClientConnection {
 
     /// Dials `origin` and, for `https`, completes the TLS 1.3 handshake (SNI + certificate + SAN check).
     static func open(
-        origin: HTTPOrigin, anchors: TLSTrustAnchors?
+        origin: HTTPOrigin,
+        anchors: TLSTrustAnchors?,
+        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
     ) async throws -> HTTPClientConnection {
         let transport: any TransportConnection
         do {
-            transport = try await TCPClientConnector.connect(host: origin.host, port: origin.port)
+            transport = try await TCPClientConnector.connect(
+                host: origin.host,
+                port: origin.port,
+                addressFilter: addressFilter
+            )
         }
         catch let error as CancellationError {
             throw error

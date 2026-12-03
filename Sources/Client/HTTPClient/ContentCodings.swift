@@ -11,10 +11,18 @@
 internal import HTTPDeflate
 internal import HTTPZstd
 
+#if canImport(Compression)
+    internal import Compression
+#endif
+
 /// Decodes RFC 9110 §8.4 content codings.
 enum ContentCodings {
     /// The `Accept-Encoding` value advertised when automatic decompression is on.
-    static let acceptEncoding = "zstd, gzip, deflate"
+    #if canImport(Compression)
+        static let acceptEncoding = "zstd, br, gzip, deflate"
+    #else
+        static let acceptEncoding = "zstd, gzip, deflate"
+    #endif
     /// The most stacked codings decoded (RFC 9110 allows a list; real servers send one).
     static let maxLayers = 2
 
@@ -73,6 +81,10 @@ enum ContentCodings {
                 return try inflate(input, formats: [.gzip], maxOutput: maxOutput)
             case "deflate":
                 return try inflate(input, formats: [.zlib, .raw], maxOutput: maxOutput)
+            #if canImport(Compression)
+                case "br":
+                    return try decodeBrotli(input, maxOutput: maxOutput)
+            #endif
             default:
                 throw .undecodableBody("unsupported content coding \(coding)")
         }
@@ -98,4 +110,72 @@ enum ContentCodings {
         }
         throw .undecodableBody("deflate stream malformed or larger than \(maxOutput) octets")
     }
+
+    #if canImport(Compression)
+        /// Bounded incremental Brotli decode via Apple Compression (CWE-409).
+        private static func decodeBrotli(
+            _ input: [UInt8], maxOutput: Int
+        ) throws(HTTPClientError) -> [UInt8] {
+            guard maxOutput > 0, !input.isEmpty else {
+                throw .undecodableBody("brotli stream empty or cap invalid")
+            }
+            var scratch = [UInt8](repeating: 0, count: min(maxOutput, 64 * 1_024))
+            let decoded = input.withUnsafeBufferPointer { src in
+                scratch.withUnsafeMutableBufferPointer { dst in
+                    unsafe pumpBrotli(src: src, dst: dst, maxOutput: maxOutput)
+                }
+            }
+            guard let decoded else {
+                throw .undecodableBody("brotli stream malformed or larger than \(maxOutput) octets")
+            }
+            return decoded
+        }
+
+        private static func pumpBrotli(
+            src: UnsafeBufferPointer<UInt8>,
+            dst: UnsafeMutableBufferPointer<UInt8>,
+            maxOutput: Int
+        ) -> [UInt8]? {
+            guard let sBase = src.baseAddress, let dBase = dst.baseAddress else {
+                return nil
+            }
+            var stream = unsafe compression_stream(
+                dst_ptr: dBase,
+                dst_size: dst.count,
+                src_ptr: sBase,
+                src_size: src.count,
+                state: nil
+            )
+            guard
+                unsafe compression_stream_init(
+                    &stream, COMPRESSION_STREAM_DECODE, COMPRESSION_BROTLI
+                ) == COMPRESSION_STATUS_OK
+            else {
+                return nil
+            }
+            defer { unsafe compression_stream_destroy(&stream) }
+            unsafe stream.src_ptr = sBase
+            unsafe stream.src_size = src.count
+            var out: [UInt8] = []
+            out.reserveCapacity(dst.count)
+            while true {
+                unsafe stream.dst_ptr = dBase
+                unsafe stream.dst_size = dst.count
+                let status = unsafe compression_stream_process(
+                    &stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue)
+                )
+                let produced = unsafe (dst.count - stream.dst_size)
+                guard status != COMPRESSION_STATUS_ERROR, out.count <= maxOutput - produced else {
+                    return nil
+                }
+                unsafe out.append(contentsOf: UnsafeBufferPointer(start: dBase, count: produced))
+                if status == COMPRESSION_STATUS_END {
+                    return out.isEmpty ? nil : out
+                }
+                guard produced > 0 else {
+                    return nil
+                }
+            }
+        }
+    #endif
 }

@@ -41,6 +41,29 @@ public struct IPPrefixSet: Hashable, Sendable, ExpressibleByArrayLiteral {
         IPPrefix(address: .v6(high: 0xfe80_0000_0000_0000, low: 0), bits: 10)
     ])
 
+    /// Link-local and unspecified blocks: `169.254.0.0/16` (cloud metadata IMDS, RFC 3927),
+    /// `0.0.0.0/8` (RFC 1122), `fe80::/10`, and `::/128`.
+    public static let linkLocalAndUnspecified = Self([
+        IPPrefix(address: .v4(0xa9fe_0000), bits: 16),
+        IPPrefix(address: .v4(0x0000_0000), bits: 8),
+        IPPrefix(address: .v6(high: 0xfe80_0000_0000_0000, low: 0), bits: 10),
+        IPPrefix(address: .v6(high: 0, low: 0), bits: 128)
+    ])
+
+    /// Every address block that is not globally routable (loopback, RFC 1918 / CGNAT / ULA,
+    /// link-local including `169.254.169.254` cloud metadata, unspecified, and multicast) — the
+    /// standard outbound SSRF deny-list (CWE-918).
+    public static let nonGloballyRoutable = Self(
+        loopback.prefixes
+            + privateUse.prefixes
+            + linkLocalAndUnspecified.prefixes
+            + [
+                IPPrefix(address: .v4(0xe000_0000), bits: 4),  // 224.0.0.0/4 multicast
+                IPPrefix(address: .v4(0xf000_0000), bits: 4),  // 240.0.0.0/4 reserved / broadcast
+                IPPrefix(address: .v6(high: 0xff00_0000_0000_0000, low: 0), bits: 8)  // ff00::/8
+            ]
+    )
+
     /// Creates a set from `prefixes`.
     public init(_ prefixes: [IPPrefix]) {
         self.prefixes = prefixes

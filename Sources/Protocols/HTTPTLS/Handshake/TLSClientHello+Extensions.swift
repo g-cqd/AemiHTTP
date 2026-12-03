@@ -138,6 +138,9 @@ extension TLSClientHello {
         var shares: [TLSKeyShareEntry] = []
         var groups = Set<UInt16>()
         while !list.isAtEnd {
+            guard shares.count < 32 else {
+                throw .malformed("too many key_share entries")
+            }
             let group = try list.u16("key_share group")
             let keyExchange = try list.vector16("key_exchange")
             guard !keyExchange.isEmpty else {

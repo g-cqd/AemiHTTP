@@ -37,6 +37,7 @@ public enum RequestMapper {
         var path: String?
         var connectProtocol: String?
         var headerFields = HTTPFields()
+        var hostValue: String?
         var sawRegularField = false
 
         // `fields` arrives already bounded: the HPACK/QPACK decoder enforces `maxFieldCount`,
@@ -70,6 +71,12 @@ public enum RequestMapper {
             }
             else {
                 sawRegularField = true
+                if field.name == "host" {
+                    guard hostValue == nil else {
+                        throw malformed("duplicate Host header")
+                    }
+                    hostValue = field.value
+                }
                 try appendRegular(field, to: &headerFields, malformed: malformed)
             }
         }
@@ -97,7 +104,7 @@ public enum RequestMapper {
                 throw malformed("missing or empty :scheme or :path")
             }
             try requireAuthority(
-                scheme: scheme, authority: authority, fields: headerFields, malformed: malformed
+                scheme: scheme, authority: authority, host: hostValue, malformed: malformed
             )
         }
         // `:protocol` is only valid on a CONNECT request (RFC 8441 §4 / RFC 9220).
@@ -126,7 +133,7 @@ public enum RequestMapper {
     private static func requireAuthority<E: Error>(
         scheme: String,
         authority: String?,
-        fields: HTTPFields,
+        host: String?,
         malformed: (String) -> E
     ) throws(E) {
         // Scheme names are case-insensitive (RFC 3986 §3.1); the wire form is lowercase, so the
@@ -138,10 +145,24 @@ public enum RequestMapper {
             guard !authority.isEmpty else {
                 throw malformed("an empty :authority")
             }
+            guard isValidAuthority(authority) else {
+                throw malformed("invalid :authority syntax")
+            }
+            // RFC 9113 §8.3.1 / RFC 9114 §4.3.1 / CVE-2021-33197: when both :authority and Host
+            // are sent, they MUST match (ASCII case-insensitive) — otherwise a proxy and origin
+            // disagree on the target host (authority-confusion smuggling).
+            if let host {
+                guard !host.isEmpty, asciiCaseInsensitiveEqual(authority, host) else {
+                    throw malformed(":authority and Host disagree")
+                }
+            }
             return
         }
-        guard let host = fields[.host], !host.isEmpty else {
+        guard let host, !host.isEmpty else {
             throw malformed("a \(scheme) request without :authority or Host")
+        }
+        guard isValidAuthority(host) else {
+            throw malformed("invalid Host syntax")
         }
     }
 
@@ -234,12 +255,119 @@ public enum RequestMapper {
         }
     }
 
-    /// Validates a trailer section (RFC 9113 §8.1 / RFC 9114 §4.3): it carries no pseudo-header fields
-    /// and only lowercase field names — both are malformed, scoped by the caller as a stream error.
+    /// Zero-allocation RFC 9110 §7.2 / RFC 3986 §3.2.2 authority check (`host [ ":" port ]`),
+    /// rejecting userinfo (`@`), path/query/fragment delimiters, whitespace, and invalid ports.
+    private static func isValidAuthority(_ value: String) -> Bool {
+        let utf8 = value.utf8
+        guard let first = utf8.first else {
+            return false
+        }
+        var cursor = utf8.startIndex
+        let end = utf8.endIndex
+        if first == UInt8(ascii: "[") {
+            cursor = utf8.index(after: cursor)
+            let start = cursor
+            while cursor < end, utf8[cursor] != UInt8(ascii: "]") {
+                let b = utf8[cursor]
+                guard
+                    (b >= 0x30 && b <= 0x39)
+                        || (b >= 0x41 && b <= 0x46)
+                        || (b >= 0x61 && b <= 0x66)
+                        || b == UInt8(ascii: ":")
+                        || b == UInt8(ascii: ".")
+                else {
+                    return false
+                }
+                cursor = utf8.index(after: cursor)
+            }
+            guard cursor > start, cursor < end, utf8[cursor] == UInt8(ascii: "]") else {
+                return false
+            }
+            cursor = utf8.index(after: cursor)
+            if cursor == end {
+                return true
+            }
+            guard utf8[cursor] == UInt8(ascii: ":") else {
+                return false
+            }
+            return isValidPort(utf8[utf8.index(after: cursor) ..< end])
+        }
+        let hostStart = cursor
+        while cursor < end, utf8[cursor] != UInt8(ascii: ":") {
+            let b = utf8[cursor]
+            guard isAuthorityHostByte(b) else {
+                return false
+            }
+            cursor = utf8.index(after: cursor)
+        }
+        guard cursor > hostStart else {
+            return false
+        }
+        if cursor == end {
+            return true
+        }
+        return isValidPort(utf8[utf8.index(after: cursor) ..< end])
+    }
+
+    private static func isAuthorityHostByte(_ b: UInt8) -> Bool {
+        if (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) {
+            return true
+        }
+        switch b {
+            case UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "~"),
+                UInt8(ascii: "%"), UInt8(ascii: "!"), UInt8(ascii: "$"), UInt8(ascii: "&"),
+                UInt8(ascii: "'"), UInt8(ascii: "("), UInt8(ascii: ")"), UInt8(ascii: "*"),
+                UInt8(ascii: "+"), UInt8(ascii: ","), UInt8(ascii: ";"), UInt8(ascii: "="):
+                return true
+            default:
+                return false
+        }
+    }
+
+    private static func isValidPort(_ slice: Substring.UTF8View) -> Bool {
+        guard !slice.isEmpty else {
+            return true  // RFC 3986 §3.2.3 permits an empty port after ':'
+        }
+        var digits = 0
+        var port = 0
+        for b in slice {
+            guard b >= 0x30, b <= 0x39, digits < 5 else {
+                return false
+            }
+            port = port * 10 + Int(b - 0x30)
+            digits += 1
+        }
+        return port <= 65_535
+    }
+
+    private static func asciiCaseInsensitiveEqual(_ lhs: String, _ rhs: String) -> Bool {
+        let a = lhs.utf8
+        let b = rhs.utf8
+        guard a.count == b.count else {
+            return false
+        }
+        var i = a.startIndex
+        var j = b.startIndex
+        while i < a.endIndex {
+            var x = a[i]
+            var y = b[j]
+            if x >= 0x41, x <= 0x5A { x &+= 0x20 }
+            if y >= 0x41, y <= 0x5A { y &+= 0x20 }
+            if x != y {
+                return false
+            }
+            i = a.index(after: i)
+            j = b.index(after: j)
+        }
+        return true
+    }
+
+    /// Validates a trailer section (RFC 9113 §8.1 / RFC 9114 §4.3): it carries no pseudo-header fields,
+    /// only valid lowercase field names, no connection-specific fields (§8.2.2), and valid field values.
     ///
     /// Trailers are decoded for validity but never folded into the request, so this is the one gate that
-    /// stops a peer smuggling a pseudo-header or an uppercase name past the engine in a trailing block.
-    /// Shared verbatim by the HTTP/2 and HTTP/3 engines (the §8.1.2.1/§8.2.1 and §4.3/§4.2 rules match).
+    /// stops a peer smuggling a pseudo-header, an uppercase/connection-specific name, or CR/LF values
+    /// past the engine in a trailing block.
     public static func validateTrailers<E: Error>(
         _ fields: [HeaderField],
         malformed: (String) -> E
@@ -255,6 +383,14 @@ public enum RequestMapper {
             }
             guard !field.name.utf8.contains(where: { $0 >= 0x41 && $0 <= 0x5A }) else {
                 throw malformed("uppercase field name in trailers")
+            }
+            guard !forbiddenFields.contains(field.name) else {
+                throw malformed("connection-specific field in trailers")
+            }
+            guard FieldValidation.isToken(field.name.utf8),
+                FieldValidation.isValidFieldValue(field.value.utf8)
+            else {
+                throw malformed("invalid trailer field syntax")
             }
         }
     }
