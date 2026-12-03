@@ -181,7 +181,7 @@ struct HTTPClientStreamingTests {
         let task = Task { try await server.run() }
         var port: UInt16 = 0
         for _ in 0 ..< 200 {
-            let bound = await transport.boundPort
+            let bound = transport.boundPort
             if bound != 0 {
                 port = bound
                 break
