@@ -7,11 +7,13 @@
 //  a framing header. Builds a single contiguous buffer to avoid intermediate allocations.
 //
 
+internal import AemiKernel
 public import HTTPCore
 
 /// Serializes an ``HTTPResponse`` into HTTP/1.1 wire bytes (RFC 9112).
 public enum ResponseSerializer {
     private static let statusLinePrefix: [UInt8] = Array("HTTP/1.1 ".utf8)
+    private static let contentLengthPrefix: [UInt8] = Array("content-length: ".utf8)
     private static let crlf = HeaderSectionWriter.crlf
     private static let space = HeaderSectionWriter.space
 
@@ -80,11 +82,20 @@ public enum ResponseSerializer {
         // status forbids content — 1xx / 204 / 304 carry no body and MUST NOT be framed (RFC 9110
         // §6.4.1), which is also what lets a 101 hand the connection cleanly to WebSocket.
         let forbids = Self.forbidsContent(response.status)
-        var fields = response.headerFields
+        let fields = response.headerFields
         if !forbids, !fields.contains(.contentLength), !fields.contains(.transferEncoding) {
-            fields.append("\(bodyLength)", for: .contentLength)
+            // Write headers + auto Content-Length straight to `output` using AemiKernel.DecimalFormat
+            // — avoids copying `response.headerFields` (COW) and avoids allocating a `String(bodyLength)`
+            // on every single HTTP/1.1 response.
+            HeaderSectionWriter.appendFields(fields, to: &output)
+            output.append(contentsOf: contentLengthPrefix)
+            DecimalFormat.appendInteger(bodyLength, to: &output)
+            output.append(contentsOf: crlf)
+            output.append(contentsOf: crlf)
         }
-        HeaderSectionWriter.append(fields, to: &output)
+        else {
+            HeaderSectionWriter.append(fields, to: &output)
+        }
 
         // A body-forbidden status (1xx/204/304) or a HEAD response writes no body octets: an unframed
         // body on a keep-alive connection would be read as the next response's start (RFC 9110 §6.4.1).

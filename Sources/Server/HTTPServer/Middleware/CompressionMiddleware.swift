@@ -16,7 +16,6 @@
 //  backend has no incremental form declines rather than buffering — see ``StreamingContentEncoder``.
 //
 
-internal import Foundation
 public import HTTPCore
 
 /// Compresses eligible responses with the client's preferred content coding — Brotli or gzip
@@ -130,55 +129,110 @@ public struct CompressionMiddleware: HTTPMiddleware {
     /// earlier-listed encoder on a tie (RFC 9110 §12.5.3); an absent or all-zero `Accept-Encoding` yields
     /// nil (serve `identity`).
     private func negotiatedEncoder(_ request: HTTPRequest) -> (any ContentEncoder)? {
-        let (explicit, wildcard) = acceptedQualities(request)
-        var chosen: (any ContentEncoder)?
-        var best = 0.0
-        for encoder in encoders {
-            let weight = explicit[encoder.token] ?? wildcard ?? 0
-            guard weight > best else {
+        guard request.headerFields.contains(.acceptEncoding) else {
+            return nil
+        }
+        // Zero-allocation fast path: scan each `Accept-Encoding` field's UTF-8 bytes directly and
+        // track weights for our small fixed encoder array (typically 3: br, zstd, gzip) without
+        // allocating a `[String: Double]` dictionary or calling Foundation `CharacterSet`.
+        var explicit = [Double?](repeating: nil, count: encoders.count)
+        var wildcard: Double?
+        for field in request.headerFields where field.name == .acceptEncoding {
+            let utf8 = field.value.utf8
+            if utf8.count == 8, Self.asciiEquals(utf8[...], "identity") {
                 continue
             }
-            chosen = encoder
-            best = weight
+            var cursor = utf8.startIndex
+            let end = utf8.endIndex
+            while cursor < end {
+                let comma = utf8[cursor ..< end].firstIndex(of: UInt8(ascii: ",")) ?? end
+                let semi = utf8[cursor ..< comma].firstIndex(of: UInt8(ascii: ";")) ?? comma
+                let coding = Self.trimOWS(utf8[cursor ..< semi])
+                if !coding.isEmpty {
+                    let weight =
+                        semi < comma
+                        ? Self.parseQuality(utf8[utf8.index(after: semi) ..< comma])
+                        : 1.0
+                    if coding.count == 1, coding[coding.startIndex] == UInt8(ascii: "*") {
+                        wildcard = weight
+                    }
+                    else {
+                        for index in 0 ..< encoders.count
+                        where Self.asciiEquals(coding, encoders[index].token) {
+                            explicit[index] = weight
+                        }
+                    }
+                }
+                cursor = comma < end ? utf8.index(after: comma) : end
+            }
+        }
+        var chosen: (any ContentEncoder)?
+        var best = 0.0
+        for index in 0 ..< encoders.count {
+            let weight = explicit[index] ?? wildcard ?? 0.0
+            if weight > best {
+                chosen = encoders[index]
+                best = weight
+            }
         }
         return chosen
     }
 
-    /// Parses `Accept-Encoding` into explicit coding→quality entries plus the `*` wildcard quality, if
-    /// present (RFC 9110 §12.5.3); each `q=` parameter is read by ``quality(_:)``.
-    private func acceptedQualities(
-        _ request: HTTPRequest
-    ) -> (explicit: [String: Double], wildcard: Double?) {
-        var explicit: [String: Double] = [:]
-        var wildcard: Double?
-        for value in request.headerFields.values(for: .acceptEncoding) {
-            for element in value.split(separator: ",") {
-                let parts = element.split(separator: ";")
-                let coding = parts.first?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
-                guard !coding.isEmpty else {
-                    continue
-                }
-                let weight = quality(parts.dropFirst())
-                if coding == "*" {
-                    wildcard = weight
-                }
-                else {
-                    explicit[coding] = weight
-                }
-            }
+    private static func trimOWS(_ slice: Substring.UTF8View) -> Substring.UTF8View {
+        var s = slice.startIndex
+        var e = slice.endIndex
+        while s < e, slice[s] == 0x20 || slice[s] == 0x09 { s = slice.index(after: s) }
+        while e > s {
+            let p = slice.index(before: e)
+            guard slice[p] == 0x20 || slice[p] == 0x09 else { break }
+            e = p
         }
-        return (explicit, wildcard)
+        return slice[s ..< e]
     }
 
-    /// The `q=` value among `parameters`, defaulting to 1.0 when absent (RFC 9110 §12.4.2).
-    private func quality(_ parameters: ArraySlice<Substring>) -> Double {
-        for parameter in parameters {
-            let token = parameter.trimmingCharacters(in: .whitespaces).lowercased()
-            if token.hasPrefix("q="), let value = Double(token.dropFirst(2)) {
-                return value
+    private static func parseQuality(_ params: Substring.UTF8View) -> Double {
+        var cursor = params.startIndex
+        let end = params.endIndex
+        while cursor < end {
+            let next = params[cursor ..< end].firstIndex(of: UInt8(ascii: ";")) ?? end
+            let tok = trimOWS(params[cursor ..< next])
+            if tok.count >= 3 {
+                let b0 = tok[tok.startIndex]
+                let i1 = tok.index(after: tok.startIndex)
+                if b0 == UInt8(ascii: "q") || b0 == UInt8(ascii: "Q"),
+                    tok[i1] == UInt8(ascii: "=")
+                {
+                    let valStart = tok.index(after: i1)
+                    if let str = String(tok[valStart ..< tok.endIndex]),
+                        let value = Double(str)
+                    {
+                        return value
+                    }
+                }
             }
+            cursor = next < end ? params.index(after: next) : end
         }
         return 1.0
+    }
+
+    private static func asciiEquals(_ slice: Substring.UTF8View, _ lowercasedToken: String) -> Bool
+    {
+        let target = lowercasedToken.utf8
+        guard slice.count == target.count else {
+            return false
+        }
+        var i = slice.startIndex
+        var j = target.startIndex
+        while i < slice.endIndex {
+            var b = slice[i]
+            if b >= 0x41, b <= 0x5A { b &+= 0x20 }
+            if b != target[j] {
+                return false
+            }
+            i = slice.index(after: i)
+            j = target.index(after: j)
+        }
+        return true
     }
 
     /// Whether the representation carried by `response` may be re-encoded at all.

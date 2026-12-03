@@ -15,8 +15,8 @@ enum HeaderSectionWriter {
     static let space: UInt8 = 0x20
     private static let colon: UInt8 = 0x3A
 
-    /// Appends every field of `fields`, then the blank line that terminates the section.
-    static func append(_ fields: HTTPFields, to output: inout [UInt8]) {
+    /// Appends every field of `fields` without the terminating blank line.
+    static func appendFields(_ fields: HTTPFields, to output: inout [UInt8]) {
         for field in fields {
             field.name.appendRawNameUTF8(to: &output)
             output.append(colon)
@@ -24,6 +24,11 @@ enum HeaderSectionWriter {
             output.append(contentsOf: field.value.utf8)
             output.append(contentsOf: crlf)
         }
+    }
+
+    /// Appends every field of `fields`, then the blank line that terminates the section.
+    static func append(_ fields: HTTPFields, to output: inout [UInt8]) {
+        appendFields(fields, to: &output)
         output.append(contentsOf: crlf)  // blank line terminates the header section
     }
 }

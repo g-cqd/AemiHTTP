@@ -18,7 +18,23 @@ public import HTTPCore
 /// A path/method router (RFC 9110): declare routes with ``RouteBuilder``, serve them as an
 /// ``HTTPResponder``.
 public struct Router: HTTPRouter {
+    private struct StaticKey: Hashable, Sendable {
+        let method: HTTPMethod
+        let path: String
+    }
+
+    private struct StaticEntry: Sendable {
+        let index: Int
+        let metadata: ResolvedRoute
+    }
+
     private let routes: [Route]
+
+    /// O(1) lookup for literal routes that no earlier dynamic route can shadow for the same method.
+    ///
+    /// Preserves exact first-match registration order while skipping `pathComponents` allocation and
+    /// linear scans for static endpoints (`/plaintext`, `/json`, `/health`, etc.).
+    private let staticIndex: [StaticKey: StaticEntry]
 
     /// Whether any route declares a WebSocket handler (RFC 6455), precomputed once — drives the Extended
     /// CONNECT advertisement (RFC 8441 / RFC 9220).
@@ -33,6 +49,29 @@ public struct Router: HTTPRouter {
         let table = routes()
         self.routes = table
         self.hasWebSocketRoutes = table.contains(where: \.isWebSocket)
+        var staticMap: [StaticKey: StaticEntry] = [:]
+        var dynamicMethods: Set<HTTPMethod> = []
+        for index in table.indices {
+            let route = table[index]
+            let isLiteral = route.segments.allSatisfy { segment in
+                if case .literal = segment {
+                    return true
+                }
+                return false
+            }
+            if !isLiteral {
+                dynamicMethods.insert(route.method)
+                continue
+            }
+            guard !dynamicMethods.contains(route.method) else {
+                continue  // an earlier dynamic route for this method could shadow this literal
+            }
+            let key = StaticKey(method: route.method, path: route.pattern)
+            if staticMap[key] == nil {
+                staticMap[key] = StaticEntry(index: index, metadata: Self.metadata(of: route))
+            }
+        }
+        self.staticIndex = staticMap
     }
 
     /// Routes `request` to the first matching route, or an auto-`OPTIONS` / `405` / `404` (RFC 9110
@@ -121,8 +160,19 @@ public struct Router: HTTPRouter {
     /// The returned match names the table entry it came from, so ``respond(to:body:context:)`` can run
     /// it without scanning again.
     public func match(method: HTTPMethod, path: String, isUpgrade: Bool = false) -> RouteMatch? {
-        let components = Self.pathComponents(of: path)
         let matchMethod: HTTPMethod = method == .head ? .get : method
+        if !isUpgrade, !staticIndex.isEmpty,
+            let entry = staticIndex[StaticKey(method: matchMethod, path: path)]
+        {
+            return RouteMatch(
+                route: entry.metadata,
+                parameters: RouteParameters(),
+                handle: RouteMatch.Handle(
+                    origin: identity, index: entry.index, method: method, path: path
+                )
+            )
+        }
+        let components = Self.pathComponents(of: path)
         for index in routes.indices {
             let route = routes[index]
             guard isUpgrade ? route.isWebSocket : route.method == matchMethod else {

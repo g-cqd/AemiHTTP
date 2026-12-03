@@ -42,8 +42,17 @@ final class ResponseCache: Sendable {
         case staleWhileRevalidate(response: ServerResponse, age: Int)
     }
 
+    /// Up to 4 variants per URI key (e.g. `br`, `zstd`, `gzip`, `identity` under `Vary: Accept-Encoding`)
+    /// so clients advertising different encodings do not thrash each other out of the cache.
+    private static let maxVariantsPerKey = 4
+
+    private struct VariantBucket {
+        var variants: [Entry]
+        var totalCost: Int
+    }
+
     private struct State {
-        var entries: BoundedLRU<String, Entry>
+        var entries: BoundedLRU<String, VariantBucket>
     }
 
     private let state: Mutex<State>
@@ -92,10 +101,9 @@ final class ResponseCache: Sendable {
         now: Int
     ) -> Lookup? {
         state.withLock { state in
-            // `value(forKey:)` first, `touchedValue(forKey:)` only once the entry proves usable: an
-            // unusable entry (Vary mismatch, expired, clock-skewed) must not be promoted, or a miss
-            // would keep dead weight resident ahead of live entries.
-            guard let entry = state.entries.value(forKey: key), Self.matches(entry, request) else {
+            guard let bucket = state.entries.value(forKey: key),
+                let entry = bucket.variants.first(where: { Self.matches($0, request) })
+            else {
                 return nil
             }
             let age = now - entry.storedAt
@@ -114,13 +122,34 @@ final class ResponseCache: Sendable {
         }
     }
 
-    /// Stores `entry` under `key`, evicting least-recently-used entries to stay under the byte cap.
-    ///
-    /// An entry whose own cost exceeds the whole cap is not stored, and any previously stored variant
-    /// under `key` is removed with it, so a caller never reads a stale variant it believes it replaced.
+    /// Stores `entry` under `key`, preserving up to ``maxVariantsPerKey`` distinct `Vary` variants
+    /// for the same URI while keeping total bytes under the configured cap.
     func store(_ key: String, _ entry: Entry) {
         state.withLock { state in
-            _ = state.entries.insert(entry, forKey: key, cost: entry.cost)
+            var variants = state.entries.value(forKey: key)?.variants ?? []
+            if let first = variants.first, first.varyNames != entry.varyNames {
+                variants.removeAll()
+            }
+            else {
+                variants.removeAll { $0.selecting == entry.selecting }
+            }
+            if variants.count >= Self.maxVariantsPerKey {
+                variants.removeFirst()
+            }
+            variants.append(entry)
+            let totalCost = variants.reduce(0) { $0 + $1.cost }
+            let bucket = VariantBucket(variants: variants, totalCost: totalCost)
+            if case .rejected = state.entries.insert(bucket, forKey: key, cost: totalCost) {
+                let single = VariantBucket(variants: [entry], totalCost: entry.cost)
+                _ = state.entries.insert(single, forKey: key, cost: entry.cost)
+            }
+        }
+    }
+
+    /// Removes all stored variants for `key` (RFC 9111 §4.4 unsafe-method invalidation).
+    func invalidate(_ key: String) {
+        state.withLock { state in
+            _ = state.entries.removeValue(forKey: key)
         }
     }
 

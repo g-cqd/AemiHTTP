@@ -17,9 +17,46 @@ public import HTTPCore
 /// `MiddlewareChain([a, b, c], terminatingAt: app)` runs `a` outermost and `app` innermost. Reorder
 /// or replace by editing the array; conform new behaviour by adopting ``HTTPMiddleware``.
 public struct MiddlewareChain: HTTPResponder, RouteResolver {
-    private let composed: any HTTPResponder
+    /// Holds the flat middleware array + terminal responder in one shared immutable box so advancing
+    /// through the chain passes a tiny `(pipeline, index)` value rather than N nested existential
+    /// `InterceptedResponder` wrappers.
+    private final class Pipeline: Sendable {
+        let middleware: [any HTTPMiddleware]
+        let terminal: any HTTPResponder
 
-    /// The ``RouteResolver`` face of `composed`, resolved once at construction.
+        init(_ middleware: [any HTTPMiddleware], terminal: any HTTPResponder) {
+            self.middleware = middleware
+            self.terminal = terminal
+        }
+
+        deinit {
+            // No teardown beyond ARC.
+        }
+    }
+
+    private struct Step: HTTPResponder {
+        let pipeline: Pipeline
+        let index: Int
+
+        func respond(
+            to request: HTTPRequest,
+            body: RequestBody,
+            context: RequestContext
+        ) async -> ServerResponse {
+            if index < pipeline.middleware.count {
+                let next = Self(pipeline: pipeline, index: index &+ 1)
+                return await pipeline.middleware[index]
+                    .respond(
+                        to: request, body: body, context: context, next: next
+                    )
+            }
+            return await pipeline.terminal.respond(to: request, body: body, context: context)
+        }
+    }
+
+    private let pipeline: Pipeline
+
+    /// The ``RouteResolver`` face of `terminal`, resolved once at construction.
     ///
     /// Not per `match`: an existential downcast is a runtime conformance lookup, and `match` runs on
     /// every request head.
@@ -27,9 +64,8 @@ public struct MiddlewareChain: HTTPResponder, RouteResolver {
 
     /// Composes `middleware` (first outermost) around the `responder` that terminates the chain.
     public init(_ middleware: [any HTTPMiddleware], terminatingAt responder: any HTTPResponder) {
-        let composed = responder.wrapped(by: middleware)
-        self.composed = composed
-        self.resolver = composed as? (any RouteResolver)
+        self.pipeline = Pipeline(middleware, terminal: responder)
+        self.resolver = responder as? (any RouteResolver)
     }
 
     /// Runs the request through the chain.
@@ -38,7 +74,7 @@ public struct MiddlewareChain: HTTPResponder, RouteResolver {
         body: RequestBody,
         context: RequestContext
     ) async -> ServerResponse {
-        await composed.respond(to: request, body: body, context: context)
+        await Step(pipeline: pipeline, index: 0).respond(to: request, body: body, context: context)
     }
 
     /// Matches a route at the head by forwarding to the wrapped responder — a middleware chain around

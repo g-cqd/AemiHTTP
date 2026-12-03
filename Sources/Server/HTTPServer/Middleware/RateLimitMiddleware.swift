@@ -43,55 +43,48 @@ public import HTTPCore
 
 /// Refuses a client that exceeds `limit` requests per window with `429 Too Many Requests` (RFC 6585).
 public struct RateLimitMiddleware: HTTPMiddleware {
-    /// One client's budget: when its window started, and how much of it has been spent.
+    /// One client's GCRA token bucket (16 bytes of state via `AemiRuntime.GCRALimiter`) —
+    /// eliminates fixed-window 2× boundary burst amplification and computes exact `Retry-After`.
     private struct Bucket: Sendable {
-        var window: RollingWindow
-        var count: Int
+        var limiter: GCRALimiter
     }
 
     /// How many of the most-idle budgets an admission sweeps before giving up on making room.
-    ///
-    /// Bounded so no single request is charged an O(*n*) scan of the whole table: the sweep is
-    /// amortized across admissions, and a table of genuinely live clients simply stays full.
     private static let reclaimScan = 16
 
     /// The window substituted for a non-positive `per:` interval (R5-VAL).
-    ///
-    /// One second: the smallest window this type can also advertise honestly, since `Retry-After` is
-    /// expressed in whole seconds (RFC 9110 §10.2.3) and already floored there. See the file comment
-    /// for why a non-positive window is *substituted* rather than clamped to the nearest legal value.
     public static let substitutedInterval = Duration.seconds(1)
 
     private let limit: Int
-    private let intervalNanos: MonotonicNanoseconds
-    private let retryAfterSeconds: Int
+    private let emissionInterval: Duration
+    private let burst: Int
+    private let defaultRetryAfterSeconds: Int
+    private let policyHeader: String?
     private let identity: RateLimitIdentity
     private let now: MonotonicNowProvider
     private let clients: SharedBoundedLRU<String, Bucket>
 
-    /// Creates the limiter: at most `limit` requests `per` window, per ``RateLimitIdentity``.
-    ///
-    /// `maxTrackedClients` is a hard cap on the tracking table — once it is full, a client not
-    /// already in it is refused. Size it above the number of distinct clients genuinely expected
-    /// within one window, or legitimate newcomers are turned away during a flood. `shards` trades a
-    /// little memory for lock contention; `now` is injectable for tests.
-    ///
-    /// A non-positive `interval` is replaced by ``substitutedInterval`` rather than clamped to the
-    /// nearest legal duration, because the nearest legal duration is the *most permissive* window and
-    /// would leave rate limiting disabled — see the file comment (R5-VAL).
+    /// Creates the limiter: at most `limit` requests `per` window (smooth GCRA via
+    /// `AemiRuntime.GCRALimiter`), per ``RateLimitIdentity``.
     public init(
         limit: Int,
         per interval: Duration,
+        burst: Int? = nil,
+        emitRateLimitHeaders: Bool = false,
         identity: RateLimitIdentity = .peerAddress(),
         maxTrackedClients: Int = 100_000,
         shards: Int = 8,
         now: @escaping MonotonicNowProvider = LiveMonotonicClock.now
     ) {
         let window = interval > .zero ? interval : Self.substitutedInterval
-        self.limit = max(1, limit)
-        self.intervalNanos = window.monotonicNanoseconds
-        // Derived from the repaired window, so the advertised retry never outruns the enforced one.
-        self.retryAfterSeconds = max(1, Int(window.components.seconds))
+        let effectiveLimit = max(1, limit)
+        let effectiveBurst = max(1, burst ?? effectiveLimit)
+        self.limit = effectiveLimit
+        self.burst = effectiveBurst
+        self.emissionInterval = window / effectiveLimit
+        let windowSeconds = max(1, Int(window.components.seconds))
+        self.defaultRetryAfterSeconds = windowSeconds
+        self.policyHeader = emitRateLimitHeaders ? "\(effectiveLimit);w=\(windowSeconds)" : nil
         self.identity = identity
         self.now = now
         self.clients = SharedBoundedLRU(
@@ -113,52 +106,89 @@ public struct RateLimitMiddleware: HTTPMiddleware {
         context: RequestContext,
         next: any HTTPResponder
     ) async -> ServerResponse {
-        guard admit(identity.key(for: request, context: context)) else {
+        let outcome = admit(identity.key(for: request, context: context))
+        guard outcome.allowed else {
             var head = HTTPResponse(status: .tooManyRequests)
-            _ = head.headerFields.setValue(String(retryAfterSeconds), for: .retryAfter)
+            let retrySecs = Self.ceilSeconds(outcome.retryAfter, fallback: defaultRetryAfterSeconds)
+            _ = head.headerFields.setValue(String(retrySecs), for: .retryAfter)
+            if let policyHeader {
+                _ = head.headerFields.setValue(policyHeader, for: .rateLimitPolicy)
+                _ = head.headerFields.setValue(
+                    "limit=\(limit), remaining=0, reset=\(retrySecs)", for: .rateLimit
+                )
+            }
             return ServerResponse(head)
         }
-        return await next.respond(to: request, body: body, context: context)
+        var response = await next.respond(to: request, body: body, context: context)
+        if let policyHeader {
+            _ = response.head.headerFields.setValue(policyHeader, for: .rateLimitPolicy)
+            _ = response.head.headerFields.setValue(
+                "limit=\(limit), remaining=\(outcome.remaining)", for: .rateLimit
+            )
+        }
+        return response
     }
 
-    /// Whether `client` is within budget for the current window; counts this request either way.
-    private func admit(_ client: String) -> Bool {
-        let instant = now()
+    private struct Outcome {
+        let allowed: Bool
+        let retryAfter: Duration?
+        let remaining: Int
+    }
+
+    private func admit(_ client: String) -> Outcome {
+        let nowDuration = Duration.nanoseconds(now())
         return clients.withShard(for: client) { budgets in
-            spend(for: client, in: &budgets, at: instant)
+            spend(for: client, in: &budgets, at: nowDuration)
         }
     }
 
-    /// The whole admission decision, inside one shard lock: bump a tracked budget, or take a slot.
-    ///
-    /// One critical section on purpose — splitting "is there room?" from "insert" across two of them
-    /// is exactly how the previous implementation exceeded its own cap.
     private func spend(
         for client: String,
         in budgets: inout BoundedLRU<String, Bucket>,
-        at instant: MonotonicNanoseconds
-    ) -> Bool {
-        let bumped = budgets.withValue(forKey: client) { bucket -> Bool in
-            if bucket.window.rolledOver(at: instant) {
-                bucket.count = 0
+        at nowDuration: Duration
+    ) -> Outcome {
+        let existing = budgets.withValue(forKey: client) { bucket -> Outcome in
+            if let retryAfter = bucket.limiter.allow(at: nowDuration) {
+                return Outcome(allowed: false, retryAfter: retryAfter, remaining: 0)
             }
-            bucket.count += 1
-            return bucket.count <= limit
+            let remaining = Self.remainingBudget(bucket.limiter, at: nowDuration, burst: burst)
+            return Outcome(allowed: true, retryAfter: nil, remaining: remaining)
         }
-        if let bumped {
-            return bumped
+        if let existing {
+            return existing
         }
+        // Reclaim idle buckets whose theoretical arrival time is already in the past.
         budgets.reclaim(scanning: Self.reclaimScan) { _, bucket in
-            var window = bucket.window
-            return window.rolledOver(at: instant)  // idle: its window has already elapsed
+            bucket.limiter.theoreticalArrivalTime <= nowDuration
         }
-        let fresh = Bucket(
-            window: RollingWindow(start: instant, interval: intervalNanos),
-            count: 1
-        )
-        guard case .rejected = budgets.insert(fresh, forKey: client) else {
-            return true
+        var fresh = GCRALimiter(emissionInterval: emissionInterval, burst: burst)
+        _ = fresh.allow(at: nowDuration)
+        let remaining = Self.remainingBudget(fresh, at: nowDuration, burst: burst)
+        guard case .rejected = budgets.insert(Bucket(limiter: fresh), forKey: client) else {
+            return Outcome(allowed: true, retryAfter: nil, remaining: remaining)
         }
-        return false  // no room to track this client — refuse rather than allocate for it
+        return Outcome(allowed: false, retryAfter: nil, remaining: 0)
+    }
+
+    private static func remainingBudget(
+        _ limiter: GCRALimiter, at now: Duration, burst: Int
+    ) -> Int {
+        guard limiter.emissionInterval > .zero else {
+            return burst
+        }
+        let ahead = limiter.theoreticalArrivalTime - now
+        if ahead <= .zero {
+            return burst
+        }
+        let used = Int(ahead / limiter.emissionInterval)
+        return max(0, burst - used)
+    }
+
+    private static func ceilSeconds(_ delay: Duration?, fallback: Int) -> Int {
+        guard let delay, delay > .zero else {
+            return max(1, fallback)
+        }
+        let (secs, atto) = delay.components
+        return max(1, Int(secs) + (atto > 0 ? 1 : 0))
     }
 }

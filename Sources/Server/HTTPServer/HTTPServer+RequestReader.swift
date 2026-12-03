@@ -299,11 +299,12 @@ extension HTTPServer where C.Duration == Duration {
                 case .failed(let error):
                     throw error
             }
-            deadline.arm(
-                deadlineKey(
-                    after: receiveTimeout(buffer, headersParsed: pending != nil, &headerDeadline)
-                )
-            )
+            let waitBudget = receiveTimeout(buffer, headersParsed: pending != nil, &headerDeadline)
+            // Coalesce multi-second keep-alive / idle waits by up to 50 ms so the watchdog wakes
+            // once for a cohort of idle connections instead of one timer interrupt per socket;
+            // short budgets (< 1 s, including timeout tests) stay exact (leeway: .zero).
+            let leeway: Duration = waitBudget >= .seconds(1) ? .milliseconds(50) : .zero
+            deadline.arm(deadlineKey(after: waitBudget), leeway: leeway)
             let received: Int
             do {
                 // Reads straight into the backbone's reused scratch and appends only the received bytes to

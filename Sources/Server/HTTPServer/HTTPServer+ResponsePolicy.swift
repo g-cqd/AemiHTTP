@@ -63,16 +63,59 @@ extension HTTPServer {
         return !connectionContains(request.headerFields, "keep-alive")
     }
 
-    /// Whether the `Connection` field's comma-separated list contains `option` (case-insensitive,
-    /// OWS-trimmed) — RFC 9110 §7.6.1.
-    private static func connectionContains(_ fields: HTTPFields, _ option: String) -> Bool {
-        guard let value = fields[.connection] else {
+    /// Whether the `Connection` field's comma-separated list contains `option` (ASCII
+    /// case-insensitive, OWS-trimmed) — zero allocations on every HTTP/1.1 response (RFC 9110 §7.6.1).
+    private static func connectionContains(_ fields: HTTPFields, _ option: StaticString) -> Bool {
+        guard fields.contains(.connection) else {
             return false
         }
-        return value.split(separator: ",").contains { normalizedToken($0) == option }
+        return option.withUTF8Buffer { needle in
+            for field in fields where field.name == .connection {
+                let utf8 = field.value.utf8
+                var cursor = utf8.startIndex
+                let end = utf8.endIndex
+                while cursor < end {
+                    let comma = utf8[cursor ..< end].firstIndex(of: UInt8(ascii: ",")) ?? end
+                    var tokenStart = cursor
+                    var tokenEnd = comma
+                    while tokenStart < tokenEnd,
+                        utf8[tokenStart] == 0x20 || utf8[tokenStart] == 0x09
+                    {
+                        tokenStart = utf8.index(after: tokenStart)
+                    }
+                    while tokenEnd > tokenStart {
+                        let prev = utf8.index(before: tokenEnd)
+                        guard utf8[prev] == 0x20 || utf8[prev] == 0x09 else {
+                            break
+                        }
+                        tokenEnd = prev
+                    }
+                    if unsafe Self.asciiEquals(utf8[tokenStart ..< tokenEnd], needle) {
+                        return true
+                    }
+                    cursor = comma < end ? utf8.index(after: comma) : end
+                }
+            }
+            return false
+        }
     }
 
-    private static func normalizedToken(_ option: Substring) -> String {
-        option.lowercased().filter { $0 != " " && $0 != "\t" }
+    private static func asciiEquals(
+        _ slice: Substring.UTF8View,
+        _ lowercasedNeedle: UnsafeBufferPointer<UInt8>
+    ) -> Bool {
+        guard slice.count == lowercasedNeedle.count else {
+            return false
+        }
+        var idx = slice.startIndex
+        for i in 0 ..< lowercasedNeedle.count {
+            var b = slice[idx]
+            if b >= 0x41, b <= 0x5A { b &+= 0x20 }
+            if unsafe b != lowercasedNeedle[i] {
+                return false
+            }
+            idx = slice.index(after: idx)
+        }
+        return true
     }
 }

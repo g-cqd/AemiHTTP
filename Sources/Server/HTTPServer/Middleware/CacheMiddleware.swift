@@ -68,7 +68,16 @@ public struct CacheMiddleware: HTTPMiddleware {
         next: any HTTPResponder
     ) async -> ServerResponse {
         guard request.method == .get else {
-            return await next.respond(to: request, body: body, context: context)
+            let response = await next.respond(to: request, body: body, context: context)
+            // RFC 9111 §4.4: a non-error response to an unsafe method invalidates stored entries
+            // for the effective request URI so subsequent GETs never serve stale state.
+            let isSafe =
+                request.method == .head || request.method == .options
+                || request.method == .trace
+            if !isSafe, (200 ..< 400).contains(response.head.status.code) {
+                cache.invalidate(Self.invalidationKey(for: request))
+            }
+            return response
         }
         let directives = CacheControl(request.headerFields[.cacheControl])
         let key = Self.key(for: request)
@@ -292,6 +301,11 @@ public struct CacheMiddleware: HTTPMiddleware {
     /// The primary cache key: method, authority, and target (RFC 9111 §4 — query is significant).
     static func key(for request: HTTPRequest) -> String {
         "\(request.method.rawValue) \(request.effectiveAuthority ?? "") \(request.path)"
+    }
+
+    /// The `GET` cache key targeted when an unsafe method succeeds on `request` (RFC 9111 §4.4).
+    private static func invalidationKey(for request: HTTPRequest) -> String {
+        "GET \(request.effectiveAuthority ?? "") \(request.path)"
     }
 
     /// Wall-clock seconds since the Unix epoch — the default `now`, matching ``DateHeaderMiddleware``.
