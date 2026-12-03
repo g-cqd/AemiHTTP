@@ -82,8 +82,11 @@ extension Inflator {
         _ input: Span<UInt8>, _ index: inout Int, into output: inout OutputSpan<UInt8>
     ) throws(InflateError) -> Step? {
         var s = FastLoopState(
-            bitBuffer: bitBuffer, bitCount: bitCount, inPos: index,
-            winIdx: windowIndex, written: totalWritten
+            bitBuffer: bitBuffer,
+            bitCount: bitCount,
+            inPos: index,
+            winIdx: windowIndex,
+            written: totalWritten
         )
         let inputLimit = input.count - 16
         let litRoot = literalRoot
@@ -102,9 +105,14 @@ extension Inflator {
                         return
                     }
                     unsafe Self.runFastLoop(
-                        state: &s, inBase: inBase, inputLimit: inputLimit,
-                        tblBase: tblBase, litRoot: litRoot, distRoot: distRoot,
-                        winBase: winBase, output: &output
+                        state: &s,
+                        inBase: inBase,
+                        inputLimit: inputLimit,
+                        tblBase: tblBase,
+                        litRoot: litRoot,
+                        distRoot: distRoot,
+                        winBase: winBase,
+                        output: &output
                     )
                 }
             }
@@ -144,8 +152,11 @@ extension Inflator {
 
     @inline(__always)
     private static func fastCopy(
-        length: Int, distance: Int, winBase: UnsafeMutablePointer<UInt8>,
-        winIdx: inout Int, output: inout OutputSpan<UInt8>
+        length: Int,
+        distance: Int,
+        winBase: UnsafeMutablePointer<UInt8>,
+        winIdx: inout Int,
+        output: inout OutputSpan<UInt8>
     ) {
         var rem = length
         if distance == 1 {
