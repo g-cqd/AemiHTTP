@@ -37,7 +37,9 @@ enum AemiHTTPDCLI {
             }
         }
         catch {
-            fputs("aemi-httpd: \(error)\n\n\(CLIOptions.usage)\n", stderr)
+            // Print error to stderr via FileHandle.standardError (safe, zero C-pointer `unsafe`).
+            let message = "aemi-httpd: \(error)\n\n\(CLIOptions.usage)\n"
+            FileHandle.standardError.write(Data(message.utf8))
             exit(2)
         }
     }

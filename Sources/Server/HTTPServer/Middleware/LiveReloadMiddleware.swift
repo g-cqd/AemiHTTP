@@ -9,7 +9,7 @@
 //
 
 public import HTTPCore
-public import WebSocket
+internal import WebSocket
 
 /// Injects a live-reload WebSocket listener into HTML responses and broadcasts reload events.
 public struct LiveReloadMiddleware: HTTPMiddleware {

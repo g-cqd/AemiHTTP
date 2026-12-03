@@ -7,7 +7,7 @@
 //  into compliant `data: <line>\n` records automatically.
 //
 
-public import HTTPCore
+internal import HTTPCore
 
 /// One Server-Sent Event frame (WHATWG HTML §9.2.6).
 public struct SSEEvent: Sendable, Equatable {
