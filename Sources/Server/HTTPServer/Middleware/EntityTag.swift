@@ -44,7 +44,34 @@ enum EntityTag {
     /// to change whenever the representation's octets do — see the file comment for the constructed
     /// collision that makes that concrete, and for what the `W/` withdraws.
     static func crc(for body: [UInt8]) -> String {
-        "W/\"\(String(body.count, radix: 16))-\(String(CRC32.checksum(body), radix: 16))\""
+        let len = UInt64(bitPattern: Int64(body.count))
+        let crc = UInt64(CRC32.checksum(body))
+        var out: [UInt8] = []
+        out.reserveCapacity(24)
+        out.append(0x57)  // W
+        out.append(0x2F)  // /
+        out.append(0x22)  // "
+        appendHex(len, to: &out)
+        out.append(0x2D)  // -
+        appendHex(crc, to: &out)
+        out.append(0x22)  // "
+        return String(decoding: out, as: Unicode.UTF8.self)
+    }
+
+    private static func appendHex(_ value: UInt64, to out: inout [UInt8]) {
+        if value == 0 {
+            out.append(0x30)
+            return
+        }
+        var shift = (63 - value.leadingZeroBitCount) & ~3
+        while true {
+            let nibble = UInt8((value &>> shift) & 0xF)
+            out.append(nibble < 10 ? (0x30 &+ nibble) : (0x57 &+ nibble))
+            if shift == 0 {
+                break
+            }
+            shift &-= 4
+        }
     }
 
     /// An entity-tag's opaque value — the tag with any weak `W/` prefix removed (RFC 9110 §8.8.3).

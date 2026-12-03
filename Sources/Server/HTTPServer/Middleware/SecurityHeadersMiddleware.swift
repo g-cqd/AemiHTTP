@@ -17,8 +17,8 @@ public import HTTPCore
 /// client-cert subject as `X-Client-Cert-Subject`) with the `HTTPAuth` middlewares, see *Mutual TLS +
 /// application authentication* in `docs/Security.md`.
 public struct SecurityHeadersMiddleware: HTTPMiddleware {
-    private let staticHeaders: [(HTTPFieldName, String)]
-    private let strictTransportSecurity: String?
+    private let staticFields: [HTTPField]
+    private let hstsField: HTTPField?
     private let enforceHTTPSForHSTS: Bool
 
     /// Creates the middleware. `strictTransportSecurity` is off by default; when configured and
@@ -36,29 +36,30 @@ public struct SecurityHeadersMiddleware: HTTPMiddleware {
         permissionsPolicy: String? = nil,
         enforceHTTPSForHSTS: Bool = true
     ) {
-        var list: [(HTTPFieldName, String)] = []
-        if contentTypeOptions { list.append((.xContentTypeOptions, "nosniff")) }
-        if let frameOptions { list.append((.xFrameOptions, frameOptions)) }
-        if let referrerPolicy { list.append((.referrerPolicy, referrerPolicy)) }
-        if let contentSecurityPolicy {
-            list.append((.contentSecurityPolicy, contentSecurityPolicy))
+        var list: [HTTPField] = []
+        let candidates: [(HTTPFieldName, String?)] = [
+            (.xContentTypeOptions, contentTypeOptions ? "nosniff" : nil),
+            (.xFrameOptions, frameOptions),
+            (.referrerPolicy, referrerPolicy),
+            (.contentSecurityPolicy, contentSecurityPolicy),
+            (.crossOriginOpenerPolicy, crossOriginOpenerPolicy),
+            (.crossOriginEmbedderPolicy, crossOriginEmbedderPolicy),
+            (.crossOriginResourcePolicy, crossOriginResourcePolicy),
+            (.permissionsPolicy, permissionsPolicy)
+        ]
+        for (name, value) in candidates {
+            if let value, let field = HTTPField(name: name, value: value) {
+                list.append(field)
+            }
         }
-        if let crossOriginOpenerPolicy {
-            list.append((.crossOriginOpenerPolicy, crossOriginOpenerPolicy))
+        self.staticFields = list
+        self.hstsField = strictTransportSecurity.flatMap {
+            HTTPField(name: .strictTransportSecurity, value: $0)
         }
-        if let crossOriginEmbedderPolicy {
-            list.append((.crossOriginEmbedderPolicy, crossOriginEmbedderPolicy))
-        }
-        if let crossOriginResourcePolicy {
-            list.append((.crossOriginResourcePolicy, crossOriginResourcePolicy))
-        }
-        if let permissionsPolicy { list.append((.permissionsPolicy, permissionsPolicy)) }
-        self.staticHeaders = list
-        self.strictTransportSecurity = strictTransportSecurity
         self.enforceHTTPSForHSTS = enforceHTTPSForHSTS
     }
 
-    /// Delegates, then stamps each configured header that the responder did not already set.
+    /// Delegates, then stamps each pre-validated configured header that the responder did not set.
     public func respond(
         to request: HTTPRequest,
         body: RequestBody,
@@ -66,23 +67,15 @@ public struct SecurityHeadersMiddleware: HTTPMiddleware {
         next: any HTTPResponder
     ) async -> ServerResponse {
         var response = await next.respond(to: request, body: body, context: context)
-        for (name, value) in staticHeaders {
-            setIfAbsent(value, name, &response)
+        for field in staticFields where !response.head.headerFields.contains(field.name) {
+            response.head.headerFields.append(field)
         }
-        if let strictTransportSecurity,
+        if let hstsField,
+            !response.head.headerFields.contains(.strictTransportSecurity),
             !enforceHTTPSForHSTS || context.connection.isSecure || request.scheme == "https"
         {
-            setIfAbsent(strictTransportSecurity, .strictTransportSecurity, &response)
+            response.head.headerFields.append(hstsField)
         }
         return response
-    }
-
-    private func setIfAbsent(
-        _ value: String?, _ name: HTTPFieldName, _ response: inout ServerResponse
-    ) {
-        guard let value, !response.head.headerFields.contains(name) else {
-            return
-        }
-        _ = response.head.headerFields.append(value, for: name)
     }
 }

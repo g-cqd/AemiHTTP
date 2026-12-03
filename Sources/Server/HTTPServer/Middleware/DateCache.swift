@@ -29,6 +29,7 @@ final class DateCache: Sendable {
     private final class ThreadCache {
         var second = Int.min
         var value = ""
+        var field: HTTPField?
 
         deinit {
             // Freed by the `pthread` key destructor when the owning thread exits; nothing more to do.
@@ -80,8 +81,31 @@ final class DateCache: Sendable {
         }
         if cache.second != second {
             cache.second = second
-            cache.value = HTTPDate.imfFixdate(second)
+            let formatted = HTTPDate.imfFixdate(second)
+            cache.value = formatted
+            cache.field = HTTPField(name: .date, value: formatted)
         }
         return cache.value
+    }
+
+    /// Returns a pre-validated `Date` ``HTTPField`` for `second`, skipping per-response
+    /// field-value validation on every hit within the same second.
+    func field(for second: Int) -> HTTPField? {
+        let cache: ThreadCache
+        if let existing = unsafe pthread_getspecific(Self.key) {
+            cache = unsafe Unmanaged<ThreadCache>.fromOpaque(existing).takeUnretainedValue()
+        }
+        else {
+            let fresh = ThreadCache()
+            unsafe pthread_setspecific(Self.key, Unmanaged.passRetained(fresh).toOpaque())
+            cache = fresh
+        }
+        if cache.second != second {
+            cache.second = second
+            let formatted = HTTPDate.imfFixdate(second)
+            cache.value = formatted
+            cache.field = HTTPField(name: .date, value: formatted)
+        }
+        return cache.field
     }
 }
