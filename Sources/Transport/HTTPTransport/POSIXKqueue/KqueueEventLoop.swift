@@ -320,7 +320,7 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
         var jobs: [UnownedJob] = []
         var control: [@Sendable () -> Void] = []
         var registrations: [PendingRegistration] = []
-        var changes: [KEvent] = []
+        var changes: [KEvent] = unsafe []
         while registry.withLock(\.isRunning) {
             // Wait for readiness, but return at once (timeout 0) when work is already queued so pinned
             // continuations are not delayed behind the idle poll. The idle timeout (50 ms) only bounds
@@ -366,7 +366,7 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
                     )
                 }
             }
-            changes.removeAll(keepingCapacity: true)
+            unsafe changes.removeAll(keepingCapacity: true)
             // Back on the loop thread's processing region: on-loop callers (the pinned serve task)
             // now skip the wakeup, because this turn re-drains the inbox before parking again.
             inbox.withLock { $0.onLoop = true }
