@@ -60,7 +60,9 @@ public enum TCPClientConnector {
         attributes: .concurrent
     )
 
-    /// Connects to `host:port`, trying each resolved address in order until one succeeds.
+    /// Connects to `host:port`, racing candidate addresses with RFC 8305 Happy Eyeballs v2
+    /// (`250 ms` connection attempt delay) so a blackholed IPv6 or IPv4 address never stalls the
+    /// whole connect on the OS TCP SYN timeout (~75 s).
     ///
     /// When `addressFilter` is supplied, every resolved IP address is tested against it *after* DNS
     /// resolution and *before* `connect(2)`, eliminating DNS-rebinding TOCTOU windows (CWE-918).
@@ -75,41 +77,110 @@ public enum TCPClientConnector {
         guard let loops, !loops.isEmpty else {
             throw TransportError.ioFailed("no client event loop available")
         }
-        let candidates = Self.interleaveFamilies(try await resolve(host: host, port: port))
-        var lastError = "no address for \(host)"
-        for candidate in candidates {
-            try Task.checkCancellation()
+        let allCandidates = Self.interleaveFamilies(try await resolve(host: host, port: port))
+        var candidates: [Candidate] = []
+        candidates.reserveCapacity(allCandidates.count)
+        for candidate in allCandidates {
             if let addressFilter {
                 guard let ip = candidate.ip, addressFilter(ip) else {
-                    lastError = "address refused by policy"
                     continue
                 }
             }
+            candidates.append(candidate)
+        }
+        guard !candidates.isEmpty else {
+            let reason =
+                addressFilter == nil ? "no address for \(host)" : "address refused by policy"
+            throw TransportError.ioFailed("connect \(host):\(port) failed: \(reason)")
+        }
+        let winner = try await raceCandidates(candidates, host: host, port: port, loops: loops)
+        let id = TransportConnectionID(nextID.wrappingAdd(1, ordering: .relaxed).oldValue)
+        let peer = TransportAddress(host: host, port: port)
+        #if canImport(Darwin)
+            return POSIXKqueueConnection(
+                id: id,
+                descriptor: winner.fd,
+                peer: peer,
+                eventLoop: winner.loop
+            )
+        #else
+            return POSIXEpollConnection(
+                id: id,
+                descriptor: winner.fd,
+                peer: peer,
+                eventLoop: winner.loop
+            )
+        #endif
+    }
+
+    /// RFC 8305 §5 Happy Eyeballs v2 staggered race: candidate `i` starts after `250 ms * i`
+    /// (capped at 6 candidates) so candidate `0` gets a clean 250 ms head start, and if it stalls
+    /// (e.g. blackholed IPv6), candidate `1` (the alternate address family via ``interleaveFamilies(_:)``)
+    /// wins immediately; all losing tasks are cancelled and any late-winning fds are closed cleanly.
+    private static func raceCandidates(
+        _ candidates: [Candidate],
+        host: String,
+        port: UInt16,
+        loops: [Loop]
+    ) async throws -> (fd: Int32, loop: Loop) {
+        if candidates.count == 1 {
             let index = nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue
-            let loop = loops[index % loops.count]
-            do {
-                let fd = try await open(candidate, on: loop)
-                let id = TransportConnectionID(nextID.wrappingAdd(1, ordering: .relaxed).oldValue)
-                let peer = TransportAddress(host: host, port: port)
-                #if canImport(Darwin)
-                    return POSIXKqueueConnection(
-                        id: id,
-                        descriptor: fd,
-                        peer: peer,
-                        eventLoop: loop
-                    )
-                #else
-                    return POSIXEpollConnection(id: id, descriptor: fd, peer: peer, eventLoop: loop)
-                #endif
+            let loop = loops[abs(index) % loops.count]
+            let fd = try await open(candidates[0], on: loop)
+            return (fd, loop)
+        }
+        let limited = Array(candidates.prefix(6))
+        return try await withThrowingTaskGroup(of: Result<(Int32, Loop), any Error>.self) { group in
+            for (rank, candidate) in limited.enumerated() {
+                let loopIdx = nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue
+                let loop = loops[abs(loopIdx) % loops.count]
+                group.addTask {
+                    await attemptCandidate(candidate, rank: rank, on: loop)
+                }
             }
-            catch let error as CancellationError {
-                throw error
+            var winner: (Int32, Loop)?
+            var lastError = "no address for \(host)"
+            for try await outcome in group {
+                switch outcome {
+                    case .success(let pair):
+                        if winner == nil {
+                            winner = pair
+                            group.cancelAll()
+                        }
+                        else {
+                            pair.1.closeDescriptor(pair.0)
+                        }
+                    case .failure(let error):
+                        lastError = "\(error)"
+                }
+            }
+            if let winner {
+                return winner
+            }
+            throw TransportError.ioFailed("connect \(host):\(port) failed: \(lastError)")
+        }
+    }
+
+    private static func attemptCandidate(
+        _ candidate: Candidate,
+        rank: Int,
+        on loop: Loop
+    ) async -> Result<(Int32, Loop), any Error> {
+        if rank > 0 {
+            do {
+                try await Task.sleep(for: .milliseconds(250 * rank))
             }
             catch {
-                lastError = "\(error)"
+                return .failure(error)
             }
         }
-        throw TransportError.ioFailed("connect \(host):\(port) failed: \(lastError)")
+        do {
+            let fd = try await open(candidate, on: loop)
+            return .success((fd, loop))
+        }
+        catch {
+            return .failure(error)
+        }
     }
 
     /// Resolves `host` with `getaddrinfo` on a dedicated queue (it blocks; never on the cooperative pool).
