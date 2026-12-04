@@ -153,14 +153,14 @@ public struct StaticOrProxyResponder: HTTPResponder {
         else {
             return
         }
-        if let existing = response.head.headerFields[.vary] {
-            if !existing.lowercased().contains("accept") {
-                _ = response.head.headerFields.setValue("\(existing), Accept", for: .vary)
-            }
+        let existing = response.head.headerFields.values(for: .vary)
+            .flatMap { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }
+        let alreadyHasAccept = existing.contains { $0.lowercased() == "accept" }
+        guard !alreadyHasAccept else {
+            return
         }
-        else {
-            _ = response.head.headerFields.setValue("Accept", for: .vary)
-        }
+        let merged = (existing + ["Accept"]).joined(separator: ", ")
+        _ = response.head.headerFields.setValue(merged, for: .vary)
     }
 
     private static func acceptsMediaType(_ acceptLower: String, mediaType: String) -> Bool {
