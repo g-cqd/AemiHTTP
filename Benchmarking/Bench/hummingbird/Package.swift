@@ -14,7 +14,7 @@ let package = Package(
     name: "hb-bench",
     platforms: [.macOS(.v14)],  // Hummingbird 2.x floor
     dependencies: [
-        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.0.0")
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.29.0")
     ],
     targets: [
         .executableTarget(
