@@ -83,39 +83,63 @@ public final class HTTPClient: Sendable {
         let (headBytes, expectContinue) = try serializeStreamingHead(
             request, body: body, origin: origin
         )
-        let (connection, _) = try await withDeadline(configuration.connectTimeout) {
-            try await self.pool.lease(origin)
-        }
         let bodyLimits = limits
-        do {
-            let (head, initialReader) = try await connection.startStreamingExchange(
-                headBytes: headBytes,
-                body: body,
-                method: request.method,
-                expectContinue: expectContinue,
-                limits: bodyLimits
-            )
-            let stateBox = StreamingReaderBox(initialReader)
-            let response = HTTPClientStreamingResponse(
-                status: head.response.status,
-                headerFields: head.response.headerFields
-            ) {
-                try await stateBox.next(from: connection, limits: bodyLimits)
+        let canRetryStale: Bool =
+            switch body {
+                case .empty, .bytes:
+                    [.get, .head, .put, .delete, .options].contains(request.method)
+                case .stream:
+                    false
             }
-            let result = try await handler(response)
-            let finished = await stateBox.isComplete
-            if !finished {
-                await connection.markUnreusable()
+        var attempt = 0
+        while true {
+            attempt += 1
+            let (connection, fresh) = try await withDeadline(configuration.connectTimeout) {
+                try await self.pool.lease(origin)
+            }
+            let (head, initialReader): (ResponseHead, HTTPClientConnection.BodyReaderState)
+            do {
+                (head, initialReader) = try await connection.startStreamingExchange(
+                    headBytes: headBytes,
+                    body: body,
+                    method: request.method,
+                    expectContinue: expectContinue,
+                    limits: bodyLimits
+                )
+            }
+            catch {
+                connection.abort()
                 await connection.close()
+                await pool.release(connection)
+                let stale = (error as? HTTPClientError) == .connectionClosed
+                if stale, !fresh, canRetryStale, attempt == 1 {
+                    continue
+                }
+                throw error
             }
-            await pool.release(connection)
-            return result
-        }
-        catch {
-            connection.abort()
-            await connection.close()
-            await pool.release(connection)
-            throw error
+            do {
+                let stateBox = StreamingReaderBox(initialReader)
+                let response = HTTPClientStreamingResponse(
+                    status: head.response.status,
+                    headerFields: head.response.headerFields
+                ) {
+                    try await stateBox.next(from: connection, limits: bodyLimits)
+                }
+                let result = try await handler(response)
+                let finished = await stateBox.isComplete
+                if !finished {
+                    await connection.markUnreusable()
+                    await connection.close()
+                }
+                await pool.release(connection)
+                return result
+            }
+            catch {
+                connection.abort()
+                await connection.close()
+                await pool.release(connection)
+                throw error
+            }
         }
     }
 

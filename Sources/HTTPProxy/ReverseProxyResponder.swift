@@ -64,6 +64,9 @@ public struct ReverseProxyResponder: HTTPResponder {
             var config = HTTPClientConfiguration()
             config.automaticDecompression = false
             config.maxRedirects = 0
+            config.maxConnectionsPerHost = 64
+            config.maxIdleConnectionsPerHost = 64
+            config.idleTimeout = .seconds(15)
             self.client = HTTPClient(configuration: config)
         }
         self.hostPolicy = hostPolicy
