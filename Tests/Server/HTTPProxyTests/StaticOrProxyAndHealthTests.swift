@@ -148,6 +148,42 @@ struct StaticOrProxyAndHealthTests {
         }
     }
 
+    @Test("preserveIncoming Host connects to upstream socket while forwarding original Host header")
+    func preserveIncomingHostConnectsToUpstream() async throws {
+        let backend = Router {
+            Route.get("/echo-host") { req, _, _ in
+                let host = req.effectiveAuthority ?? ""
+                return ServerResponse(HTTPResponse(status: .ok), body: Array(host.utf8))
+            }
+        }
+        try await withServer(backend) { backendPort in
+            let proxy = ReverseProxyResponder(
+                upstream: ProxyUpstream(host: "127.0.0.1", port: backendPort),
+                hostPolicy: .preserveIncoming
+            )
+            try await withServer(proxy) { edgePort in
+                let client = HTTPClient()
+                defer { Task { await client.shutdown() } }
+
+                var fields = HTTPFields()
+                _ = fields.setValue("docs.example.test", for: .host)
+                let req = HTTPRequest(
+                    method: .get,
+                    scheme: "http",
+                    authority: "127.0.0.1:\(edgePort)",
+                    path: "/echo-host",
+                    headerFields: fields
+                )
+                let resp = try await client.withResponse(req, body: .empty) { streaming in
+                    let bytes = try await streaming.collect()
+                    return (streaming.status, String(bytes: bytes, encoding: .utf8) ?? "")
+                }
+                #expect(resp.0 == .ok)
+                #expect(resp.1 == "docs.example.test")
+            }
+        }
+    }
+
     private func withServer(
         _ responder: any HTTPResponder,
         body: (UInt16) async throws -> Void

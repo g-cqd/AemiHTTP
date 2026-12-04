@@ -189,21 +189,19 @@ public struct ReverseProxyResponder: HTTPResponder {
         }
         _ = fields.append("1.1 \(proxyPseudonym)", for: .via)
 
-        // 4. Host header policy.
+        // 4. Host header policy: `authority` always carries the backend's connect target (`upstream.authority`)
+        // so `HTTPClient` connects to the actual upstream socket; when `.preserveIncoming` is set, the client's
+        // original `Host` is placed in `headerFields[.host]` so the wire `Host:` header preserves the virtual host.
         fields.removeAll(named: .host)
-        let authority: String
-        switch hostPolicy {
-            case .rewriteToUpstream:
-                authority = upstream.authority
-            case .preserveIncoming:
-                authority = request.effectiveAuthority ?? upstream.authority
+        if case .preserveIncoming = hostPolicy, let incomingHost = request.effectiveAuthority {
+            _ = fields.setValue(incomingHost, for: .host)
         }
 
         let targetPath = rewritePath(request.path, upstream: upstream)
         return HTTPRequest(
             method: request.method,
             scheme: upstream.scheme,
-            authority: authority,
+            authority: upstream.authority,
             path: targetPath,
             headerFields: fields
         )

@@ -76,7 +76,10 @@ public final class HTTPClient: Sendable {
         body: HTTPClientBody = .empty,
         _ handler: @Sendable (HTTPClientStreamingResponse) async throws -> T
     ) async throws -> T {
-        let origin = try HTTPOrigin(scheme: request.scheme, authority: request.effectiveAuthority)
+        let origin = try HTTPOrigin(
+            scheme: request.scheme,
+            authority: request.authority ?? request.effectiveAuthority
+        )
         let (headBytes, expectContinue) = try serializeStreamingHead(
             request, body: body, origin: origin
         )
@@ -329,6 +332,7 @@ public final class HTTPClient: Sendable {
         _ request: HTTPRequest, body: HTTPClientBody, origin: HTTPOrigin
     ) throws -> (bytes: [UInt8], expectContinue: Bool) {
         var fields = request.headerFields
+        let wireHost = fields[.host] ?? origin.hostHeader
         fields.removeAll(named: .host)
         if !fields.contains(.userAgent) {
             _ = fields.append(configuration.userAgent, for: .userAgent)
@@ -356,7 +360,7 @@ public final class HTTPClient: Sendable {
         let wire = HTTPRequest(
             method: request.method,
             scheme: origin.scheme,
-            authority: origin.hostHeader,
+            authority: wireHost,
             path: request.path,
             headerFields: fields
         )
