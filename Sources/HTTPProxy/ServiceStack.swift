@@ -26,6 +26,10 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         public var workingDirectory: String?
         /// Additional environment variables merged over the parent environment.
         public var environment: [String: String]?
+        /// Environment policy (`"scrubbed"` default, or `"inherit"`).
+        public var environmentPolicy: String?
+        /// Extra parent environment variable names preserved under `"scrubbed"` policy.
+        public var allowedEnvironmentKeys: [String]?
         /// Number of supervised replicas to run (minimum 1).
         public var instances: Int
         /// Optional environment variable receiving `basePort + replicaIndex`.
@@ -50,6 +54,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             arguments: [String] = [],
             workingDirectory: String? = nil,
             environment: [String: String]? = nil,
+            environmentPolicy: String? = nil,
+            allowedEnvironmentKeys: [String]? = nil,
             instances: Int = 1,
             portEnvVar: String? = nil,
             basePort: UInt16? = nil,
@@ -64,6 +70,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.arguments = arguments
             self.workingDirectory = workingDirectory
             self.environment = environment
+            self.environmentPolicy = environmentPolicy
+            self.allowedEnvironmentKeys = allowedEnvironmentKeys
             self.instances = max(1, instances)
             self.portEnvVar = portEnvVar
             self.basePort = basePort
@@ -76,6 +84,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
 
         private enum CodingKeys: String, CodingKey {
             case name, executable, arguments, workingDirectory, environment
+            case environmentPolicy, allowedEnvironmentKeys
             case instances, portEnvVar, basePort, readyPath, readyTimeoutSeconds
             case restartBackoffSeconds, maxRestartBackoffSeconds, shutdownGraceSeconds
         }
@@ -88,6 +97,11 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.arguments = try c.decodeIfPresent([String].self, forKey: .arguments) ?? []
             self.workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory)
             self.environment = try c.decodeIfPresent([String: String].self, forKey: .environment)
+            self.environmentPolicy = try c.decodeIfPresent(String.self, forKey: .environmentPolicy)
+            self.allowedEnvironmentKeys = try c.decodeIfPresent(
+                [String].self,
+                forKey: .allowedEnvironmentKeys
+            )
             self.instances = max(1, try c.decodeIfPresent(Int.self, forKey: .instances) ?? 1)
             self.portEnvVar = try c.decodeIfPresent(String.self, forKey: .portEnvVar)
             self.basePort = try c.decodeIfPresent(UInt16.self, forKey: .basePort)

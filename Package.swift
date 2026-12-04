@@ -113,7 +113,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        revision: "5a1319456edf12d5b6d965ac8666edb01ac9b4f1"
+        revision: "a8b7dea20ad27a56f8e2fcfb64bf279ae194e371"
     )
 }
 
@@ -152,7 +152,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/g-cqd/AemiJSON.git",
-            revision: "bd9ea4af3c78ead18f7d882e291e31e0be5b5ce0"
+            revision: "8f4498d8a97c93f1ededc0eccc19870b657c20c3"
         ),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.8.1"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.16.2"),
@@ -455,12 +455,18 @@ let package = Package(
         ),
         .target(
             name: "HTTPProxy",
-            dependencies: ["HTTPCore", "HTTPServer", "HTTPClient", "HTTPTransport"],
+            dependencies: [
+                "HTTPCore", "HTTPServer", "HTTPClient", "HTTPTransport",
+                .product(name: "AemiProcess", package: "Aemi")
+            ],
             path: "Sources/HTTPProxy"
         ),
         .testTarget(
             name: "HTTPProxyTests",
-            dependencies: ["HTTPProxy", "HTTPServer", "HTTPClient", "HTTPCore", "HTTPTransport"],
+            dependencies: [
+                "HTTPProxy", "HTTPServer", "HTTPClient", "HTTPCore", "HTTPTransport",
+                .product(name: "AemiProcess", package: "Aemi")
+            ],
             path: "Tests/Server/HTTPProxyTests"
         ),
         .target(

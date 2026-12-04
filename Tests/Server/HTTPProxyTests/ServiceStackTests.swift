@@ -10,6 +10,7 @@
 //    reconcile diffing (leaving unchanged groups untouched), and graceful shutdown.
 //
 
+import AemiProcess
 import Foundation
 import HTTPClient
 import HTTPCore
@@ -104,7 +105,7 @@ struct ServiceStackTests {
             basePort: 41_000,
             shutdownGraceSeconds: 1
         )
-        await supervisor.reconcile(to: [specA])
+        await supervisor.reconcile(to: [specA.toSupervisorSpec()])
         try await Task.sleep(for: .milliseconds(200))
 
         let running1 = await supervisor.statuses()
@@ -114,7 +115,7 @@ struct ServiceStackTests {
         let pidsBefore = running1.compactMap(\.pid)
         #expect(pidsBefore.count == 2)
 
-        await supervisor.reconcile(to: [specA])
+        await supervisor.reconcile(to: [specA.toSupervisorSpec()])
         let running2 = await supervisor.statuses()
         #expect(running2.compactMap(\.pid) == pidsBefore)
 

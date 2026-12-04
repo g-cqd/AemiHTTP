@@ -11,6 +11,7 @@
 //  - Managed child processes are reconciled via ``ProcessSupervisor/reconcile(to:)``.
 //
 
+public import AemiProcess
 internal import Foundation
 internal import HTTPCore
 internal import HTTPServer
@@ -58,7 +59,7 @@ public actor ServiceStackRuntime {
         }
 
         // 2. Reconcile managed backend processes first so new backends start coming up.
-        await supervisor.reconcile(to: stack.processes)
+        await supervisor.reconcile(to: stack.processes.map { $0.toSupervisorSpec() })
 
         // 3. Shut down any listeners removed from the new stack.
         for (key, running) in sites where builtByKey[key] == nil {
