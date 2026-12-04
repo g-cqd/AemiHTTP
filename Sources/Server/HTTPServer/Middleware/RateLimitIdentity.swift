@@ -36,6 +36,13 @@ public enum RateLimitIdentity: Sendable {
     /// full bypass — every client could then name its own budget (RFC 7239 §8.1).
     case forwardedFor(trusting: IPPrefixSet, ipv6Prefix: UInt8 = 64)
 
+    /// The client address a trusted proxy/CDN reports in a single-value header (e.g. `CF-Connecting-IP`,
+    /// `True-Client-IP`, `X-Real-IP`), believed only when the transport `peer` is inside `trusting`.
+    ///
+    /// Fails closed: if `peer` is not in `trusting`, or if the header is missing or does not parse as a
+    /// single IP literal (with optional brackets/port), this degrades to ``peerAddress(ipv6Prefix:)``.
+    case trustedHeader(HTTPFieldName, trusting: IPPrefixSet, ipv6Prefix: UInt8 = 64)
+
     /// An application-supplied identity — an API key, an authenticated subject, a tenant id.
     ///
     /// Whatever it returns becomes the budget key, so it must be something the server verified. Two
@@ -60,6 +67,17 @@ public enum RateLimitIdentity: Sendable {
                 }
                 let reported = ForwardedAddress.client(
                     request.headerFields,
+                    peer: peer,
+                    trusting: trusting
+                )
+                return Self.aggregated(reported ?? peer, ipv6Prefix: ipv6Prefix)
+            case .trustedHeader(let fieldName, let trusting, let ipv6Prefix):
+                guard let peer = context.connection.peer?.ipAddress else {
+                    return Self.unattributed
+                }
+                let reported = ForwardedAddress.singleHeaderClient(
+                    request.headerFields,
+                    fieldName: fieldName,
                     peer: peer,
                     trusting: trusting
                 )

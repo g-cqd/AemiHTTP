@@ -40,6 +40,27 @@ enum ForwardedAddress {
         return lastUntrusted(in: legacy.split(separator: ","), trusting: trusting)
     }
 
+    /// The single client IP reported in `fieldName` (e.g. `CF-Connecting-IP`, `True-Client-IP`),
+    /// believed only when `peer` is inside `trusting`.
+    ///
+    /// Fails closed: returns `nil` when `peer` is untrusted, when multiple values are sent (header
+    /// smuggling / ambiguity), or when the value does not parse as a valid IP address.
+    static func singleHeaderClient(
+        _ fields: HTTPFields,
+        fieldName: HTTPFieldName,
+        peer: IPAddress,
+        trusting: IPPrefixSet
+    ) -> IPAddress? {
+        guard trusting.contains(peer) else {
+            return nil
+        }
+        let values = fields.values(for: fieldName)
+        guard values.count == 1, let raw = values.first, !raw.contains(",") else {
+            return nil
+        }
+        return nodeAddress(Substring(raw))
+    }
+
     /// Walks `nodes` right to left and returns the first address outside `trusting`.
     private static func lastUntrusted(in nodes: [Substring], trusting: IPPrefixSet) -> IPAddress? {
         for node in nodes.reversed() {

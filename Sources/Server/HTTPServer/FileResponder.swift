@@ -34,26 +34,35 @@ public struct FileResponder: HTTPResponder {
     let precompressed: Bool
     let autoindex: Bool
     let fallback: String?
+    let notFoundFile: String?
+    let customMIMETypes: [String: String]
 
     /// Serves files under `root`.
     ///
     /// `root` is opened once, here, and never resolved by name again — so moving or replacing the root
     /// path afterwards cannot redirect a lookup (CWE-367). A response body larger than
-    /// `streamingThreshold` octets is streamed. `precompressed` serves a fresh `.br`/`.gz` sidecar when
-    /// the client accepts it; `autoindex` renders a directory listing (off by default); `fallback` (e.g.
-    /// `"index.html"`) is served for a missing path (SPA `try_files`).
+    /// `streamingThreshold` octets is streamed. `precompressed` serves a fresh `.br`/`.zst`/`.gz`
+    /// sidecar when the client accepts it; `autoindex` renders a directory listing (off by default);
+    /// `fallback` (e.g. `"index.html"`) is served with `200 OK` for a missing path (SPA `try_files`);
+    /// `notFoundFile` (e.g. `"404.html"`) is served with `404 Not Found` for missing files/directories
+    /// when `fallback` is `nil`; `customMIMETypes` overrides `Content-Type` by exact request path
+    /// (e.g. `"/.well-known/api-catalog": "application/linkset+json"`) or lowercase file extension.
     public init(
         root: String,
         streamingThreshold: Int = 1 << 20,
         precompressed: Bool = true,
         autoindex: Bool = false,
-        fallback: String? = nil
+        fallback: String? = nil,
+        notFoundFile: String? = nil,
+        customMIMETypes: [String: String] = [:]
     ) {
         self.root = RootDirectory(path: root)
         self.streamingThreshold = max(0, streamingThreshold)
         self.precompressed = precompressed
         self.autoindex = autoindex
         self.fallback = fallback
+        self.notFoundFile = notFoundFile
+        self.customMIMETypes = customMIMETypes
     }
 
     /// Resolves the request path to a file under the root and serves it, or `403`/`404`/`405`/`500`.
@@ -89,7 +98,7 @@ public struct FileResponder: HTTPResponder {
         }
     }
 
-    /// Serves a directory's `index.html`, an autoindex listing (when enabled), else `404`.
+    /// Serves a directory's `index.html`, an autoindex listing (when enabled), else `notFoundFile` or `404`.
     private func serveDirectory(
         _ directory: OpenedDirectory,
         request: HTTPRequest
@@ -98,23 +107,44 @@ public struct FileResponder: HTTPResponder {
             return serveFile(index, named: Self.indexName, in: directory, request: request)
         }
         guard autoindex else {
-            return ServerResponse(HTTPResponse(status: .notFound))
+            return serveNotFoundPage(request: request)
         }
         return autoindexResponse(
             directory, requestPath: request.path, omitBody: request.method == .head
         )
     }
 
-    /// Serves the `fallback` file for a missing path (SPA `try_files`), else `404`.
+    /// Serves the `fallback` file with `200 OK` (SPA `try_files`), else `notFoundFile` with `404`, else empty `404`.
     private func serveMissing(request: HTTPRequest) -> ServerResponse {
-        guard let root, let fallback,
+        if let root, let fallback,
             let components = Self.components(of: "/" + fallback),
+            let name = components.last,
+            case .file(let file, let parent) = root.resolve(components)
+        {
+            return serveFile(file, named: name, in: parent, request: request)
+        }
+        return serveNotFoundPage(request: request)
+    }
+
+    /// Serves `notFoundFile` with `404 Not Found` status when configured and present, else an empty `404`.
+    private func serveNotFoundPage(request: HTTPRequest) -> ServerResponse {
+        guard let root, let notFoundFile,
+            let components = Self.components(of: "/" + notFoundFile),
             let name = components.last,
             case .file(let file, let parent) = root.resolve(components)
         else {
             return ServerResponse(HTTPResponse(status: .notFound))
         }
-        return serveFile(file, named: name, in: parent, request: request)
+        var response = serveFile(
+            file,
+            named: name,
+            in: parent,
+            request: request,
+            status: .notFound,
+            allowConditional: false
+        )
+        response.head.status = .notFound
+        return response
     }
 
     /// Serves a regular file: negotiates a precompressed sidecar, applies conditionals, and emits the body.
@@ -132,11 +162,14 @@ public struct FileResponder: HTTPResponder {
         _ file: OpenedFile,
         named name: Substring,
         in directory: OpenedDirectory,
-        request: HTTPRequest
+        request: HTTPRequest,
+        status: HTTPStatus = .ok,
+        allowConditional: Bool = true
     ) -> ServerResponse {
+        let resolvedContentType = contentType(for: name, requestPath: request.path)
         // Whether a sidecar *could* be offered for this resource — not whether one was, and not
         // whether this request would have taken it. Only that is invariant across statuses.
-        let negotiated = precompressed && Self.isCompressible(name)
+        let negotiated = precompressed && Self.isCompressibleContentType(resolvedContentType)
         // One parse of `Accept-Encoding` per request, shared by the sidecar choice and the identity
         // check below; a range is always served from the identity bytes, so no sidecar is sought.
         let accept = AcceptEncoding(request.headerFields[.acceptEncoding])
@@ -151,7 +184,7 @@ public struct FileResponder: HTTPResponder {
         let served = choice?.file ?? file
         let etag = FileValidator.entityTag(for: served, encoding: choice?.encoding)
         let lastModified = HTTPDate.imfFixdate(served.modifiedAt)
-        if Self.isNotModified(request, etag: etag, modified: served.modifiedAt) {
+        if allowConditional, Self.isNotModified(request, etag: etag, modified: served.modifiedAt) {
             var head = HTTPResponse(status: .notModified)
             _ = head.headerFields.setValue(etag, for: .etag)
             _ = head.headerFields.setValue(lastModified, for: .lastModified)
@@ -162,12 +195,14 @@ public struct FileResponder: HTTPResponder {
             }
             return ServerResponse(head)
         }
-        var head = HTTPResponse(status: .ok)
-        // The content type is the identity file's, never the `.br`/`.gz` sibling's.
-        _ = head.headerFields.setValue(Self.contentType(name), for: .contentType)
+        var head = HTTPResponse(status: status)
+        // The content type is the identity file's, never the `.br`/`.zst`/`.gz` sibling's.
+        _ = head.headerFields.setValue(resolvedContentType, for: .contentType)
         _ = head.headerFields.setValue(etag, for: .etag)
         _ = head.headerFields.setValue(lastModified, for: .lastModified)
-        _ = head.headerFields.setValue("bytes", for: .acceptRanges)
+        if allowConditional {
+            _ = head.headerFields.setValue("bytes", for: .acceptRanges)
+        }
         if negotiated {
             _ = head.headerFields.append("Accept-Encoding", for: .vary)
         }
@@ -177,7 +212,7 @@ public struct FileResponder: HTTPResponder {
         return serve(
             served,
             head: head,
-            range: choice == nil ? request.headerFields[.range] : nil,  // ranges over identity only
+            range: allowConditional && choice == nil ? request.headerFields[.range] : nil,
             omitBody: request.method == .head
         )
     }
@@ -267,6 +302,24 @@ public struct FileResponder: HTTPResponder {
             return false
         }
         return modified <= ifModifiedSince
+    }
+
+    /// Resolves the `Content-Type` for `name` at `requestPath`, checking `customMIMETypes` by exact
+    /// request path (without query/fragment) first, then lowercase extension, then the default table.
+    private func contentType(for name: some StringProtocol, requestPath: String) -> String {
+        if !customMIMETypes.isEmpty {
+            let pathOnly = String(requestPath.prefix { $0 != "?" && $0 != "#" })
+            if let override = customMIMETypes[pathOnly] {
+                return override
+            }
+            if let dot = name.lastIndex(of: "."), dot != name.startIndex {
+                let ext = name[name.index(after: dot)...].lowercased()
+                if let override = customMIMETypes[ext] ?? customMIMETypes["." + ext] {
+                    return override
+                }
+            }
+        }
+        return Self.contentType(name)
     }
 
     /// The content type for `name` by filename extension (``mimeType(forExtension:)`` — the system

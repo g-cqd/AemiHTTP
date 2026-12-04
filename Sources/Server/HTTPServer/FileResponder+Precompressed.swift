@@ -22,14 +22,14 @@ internal import HTTPCore
 extension FileResponder {
     /// Media-type fragments whose payloads are already compressed — no precompressed sibling is sought.
     private static let incompressibleTypes = [
-        "image/", "video/", "audio/", "zip", "gzip", "brotli", "compress", "octet-stream"
+        "image/", "video/", "audio/", "zip", "gzip", "brotli", "zstd", "compress", "octet-stream"
     ]
 
     /// The fresh, accepted precompressed sibling of `file` to serve (with its content coding), or nil to
     /// serve the identity file.
     ///
-    /// At most two `openat(2)` attempts, in the client's own order of preference, stopping at the first
-    /// sidecar that exists and is not stale.
+    /// At most three `openat(2)` attempts (`br`, `zstd`, `gzip`), in the client's own order of
+    /// preference, stopping at the first sidecar that exists and is not stale.
     func precompressedChoice(
         _ file: OpenedFile,
         named name: Substring,
@@ -42,10 +42,15 @@ extension FileResponder {
         {
             return choice
         }
-        guard let second = candidates.second else {
+        if let second = candidates.second,
+            let choice = Self.sidecar(second, freshFor: file, named: name, in: directory)
+        {
+            return choice
+        }
+        guard let third = candidates.third else {
             return nil
         }
-        return Self.sidecar(second, freshFor: file, named: name, in: directory)
+        return Self.sidecar(third, freshFor: file, named: name, in: directory)
     }
 
     /// The `<name><suffix>` sibling for `coding`, or nil when it is missing or older than `file`.
@@ -68,7 +73,12 @@ extension FileResponder {
     /// This is also what decides `Vary: Accept-Encoding`: a resource no sidecar will ever be sought
     /// for is not negotiated, and claiming otherwise only fragments every downstream cache key.
     static func isCompressible(_ name: Substring) -> Bool {
-        let type = contentType(name).lowercased()
-        return !incompressibleTypes.contains { type.contains($0) }
+        isCompressibleContentType(contentType(name))
+    }
+
+    /// Whether a resolved `Content-Type` string is eligible for precompressed sidecar negotiation.
+    static func isCompressibleContentType(_ contentType: String) -> Bool {
+        let lower = contentType.lowercased()
+        return !incompressibleTypes.contains { lower.contains($0) }
     }
 }

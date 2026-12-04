@@ -31,6 +31,7 @@ struct AcceptEncoding {
     /// A content coding this server can serve from a precompressed sidecar.
     enum Coding: String {
         case brotli = "br"
+        case zstd
         case gzip
 
         /// The sidecar filename suffix carrying this coding.
@@ -38,6 +39,8 @@ struct AcceptEncoding {
             switch self {
                 case .brotli:
                     return ".br"
+                case .zstd:
+                    return ".zst"
                 case .gzip:
                     return ".gz"
             }
@@ -48,6 +51,7 @@ struct AcceptEncoding {
     private static let full = 1_000
 
     private var brotli: Int?
+    private var zstd: Int?
     private var gzip: Int?
     private var identity: Int?
     private var wildcard: Int?
@@ -82,6 +86,9 @@ struct AcceptEncoding {
         if Self.matches(token, "br") {
             brotli = quality
         }
+        else if Self.matches(token, "zstd") {
+            zstd = quality
+        }
         else if Self.matches(token, "gzip") || Self.matches(token, "x-gzip") {
             gzip = quality  // `x-gzip` is the deprecated alias RFC 9110 §8.4.1.3 still recognizes
         }
@@ -95,7 +102,15 @@ struct AcceptEncoding {
 
     /// The quality the client assigned `coding`, in thousandths; `0` means "not acceptable".
     func quality(of coding: Coding) -> Int {
-        let explicit = coding == .brotli ? brotli : gzip
+        let explicit: Int? =
+            switch coding {
+                case .brotli:
+                    brotli
+                case .zstd:
+                    zstd
+                case .gzip:
+                    gzip
+            }
         return explicit ?? wildcard ?? 0
     }
 
@@ -106,16 +121,20 @@ struct AcceptEncoding {
 
     /// The sidecar codings worth opening, most preferred first; `nil` where none qualifies.
     ///
-    /// Returned as a pair rather than an array so negotiating allocates nothing. A tie goes to Brotli:
-    /// equal quality values express no client preference, and §12.5.3 leaves the choice among equally
-    /// acceptable representations to the server, which prefers the better ratio.
-    var candidates: (first: Coding?, second: Coding?) {
-        let ordered =
-            quality(of: .brotli) >= quality(of: .gzip)
-            ? (Coding.brotli, Coding.gzip) : (Coding.gzip, Coding.brotli)
+    /// Returned as a fixed 3-tuple rather than an array so negotiating allocates nothing. Ties break
+    /// in server-preference order `br > zstd > gzip` (RFC 9110 §12.5.3).
+    var candidates: (first: Coding?, second: Coding?, third: Coding?) {
+        var c0: (Coding, Int) = (.brotli, quality(of: .brotli))
+        var c1: (Coding, Int) = (.zstd, quality(of: .zstd))
+        var c2: (Coding, Int) = (.gzip, quality(of: .gzip))
+        // Stable 3-element sorting network preserving br > zstd > gzip on ties.
+        if c1.1 > c0.1 { swap(&c0, &c1) }
+        if c2.1 > c1.1 { swap(&c1, &c2) }
+        if c1.1 > c0.1 { swap(&c0, &c1) }
         return (
-            quality(of: ordered.0) > 0 ? ordered.0 : nil,
-            quality(of: ordered.1) > 0 ? ordered.1 : nil
+            c0.1 > 0 ? c0.0 : nil,
+            c1.1 > 0 ? c1.0 : nil,
+            c2.1 > 0 ? c2.0 : nil
         )
     }
 

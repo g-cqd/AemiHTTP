@@ -35,6 +35,8 @@ extension HTTPFieldName {
     public static let xForwardedProto = HTTPFieldName(unchecked: "x-forwarded-proto")
     /// `X-Forwarded-Host` — the original `Host` header a trusted reverse proxy observed.
     public static let xForwardedHost = HTTPFieldName(unchecked: "x-forwarded-host")
+    /// `CF-Connecting-IP` (Cloudflare) — edge-verified client IP behind a trusted Cloudflare tunnel/proxy.
+    public static let cfConnectingIP = HTTPFieldName(unchecked: "cf-connecting-ip")
     /// `Via` (RFC 9110 §7.6.3) — intermediate protocols and recipients between user agent and origin.
     public static let via = HTTPFieldName(unchecked: "via")
     /// `Max-Forwards` (RFC 9110 §7.6.2) — bounds proxy hops on `TRACE` and `OPTIONS`.
@@ -44,10 +46,16 @@ extension HTTPFieldName {
 
     /// `Content-Type` (RFC 9110 §8.3).
     public static let contentType = HTTPFieldName(unchecked: "content-type")
+    /// `Content-Disposition` (RFC 6266) — inline vs attachment filename metadata.
+    public static let contentDisposition = HTTPFieldName(unchecked: "content-disposition")
     /// `Content-Encoding` (RFC 9110 §8.4).
     public static let contentEncoding = HTTPFieldName(unchecked: "content-encoding")
     /// `Vary` (RFC 9110 §12.5.5).
     public static let vary = HTTPFieldName(unchecked: "vary")
+    /// `Link` (RFC 8288) — typed hypermedia discovery links (`sitemap`, `api-catalog`, `search`).
+    public static let link = HTTPFieldName(unchecked: "link")
+    /// `Content-Signal` (contentsignals.org) — machine-readable AI/search usage signals.
+    public static let contentSignal = HTTPFieldName(unchecked: "content-signal")
 
     // MARK: Content negotiation
 

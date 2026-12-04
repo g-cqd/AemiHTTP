@@ -24,6 +24,8 @@ public struct SecurityHeadersMiddleware: HTTPMiddleware {
     /// Creates the middleware. `strictTransportSecurity` is off by default; when configured and
     /// `enforceHTTPSForHSTS` is `true` (the default), it is stamped only on secure requests
     /// (`context.connection.isSecure` or `request.scheme == "https"`) as RFC 6797 §7.2 requires.
+    /// `extraHeaders` carries additional pre-validated static headers (e.g. `Link`, `Content-Signal`)
+    /// stamped without per-request allocation when absent from the responder's response.
     public init(
         contentTypeOptions: Bool = true,
         frameOptions: String? = "DENY",
@@ -34,7 +36,8 @@ public struct SecurityHeadersMiddleware: HTTPMiddleware {
         crossOriginEmbedderPolicy: String? = nil,
         crossOriginResourcePolicy: String? = nil,
         permissionsPolicy: String? = nil,
-        enforceHTTPSForHSTS: Bool = true
+        enforceHTTPSForHSTS: Bool = true,
+        extraHeaders: [HTTPField] = []
     ) {
         var list: [HTTPField] = []
         let candidates: [(HTTPFieldName, String?)] = [
@@ -52,6 +55,7 @@ public struct SecurityHeadersMiddleware: HTTPMiddleware {
                 list.append(field)
             }
         }
+        list.append(contentsOf: extraHeaders)
         self.staticFields = list
         self.hstsField = strictTransportSecurity.flatMap {
             HTTPField(name: .strictTransportSecurity, value: $0)
