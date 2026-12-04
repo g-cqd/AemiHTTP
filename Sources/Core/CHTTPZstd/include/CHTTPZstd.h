@@ -68,4 +68,35 @@ int chttpzstd_dctx_reset(chttpzstd_dctx *ctx);
 long chttpzstd_decompress_stream(chttpzstd_dctx *ctx, const uint8_t *src, size_t size, size_t *consumed, uint8_t *dst,
                                  size_t capacity, size_t *produced);
 
+/// Returns the dictionary ID encoded in the frame header of `src[0 ..< size]`, or 0 when the frame uses no dictionary
+/// (or when `src` is not a valid frame).
+uint32_t chttpzstd_frame_dict_id(const uint8_t *src, size_t size);
+
+/// Trains a Zstandard dictionary of up to `dict_capacity` bytes from `sample_count` contiguous samples packed in
+/// `samples_buffer` with individual lengths in `sample_sizes[0 ..< sample_count]`. Returns the dictionary byte size
+/// on success, or a negative `CHTTPZSTD_ERROR_*` on failure.
+long chttpzstd_train_dict(uint8_t *dict_dst, size_t dict_capacity, const uint8_t *samples_buffer,
+                          const size_t *sample_sizes, unsigned sample_count);
+
+typedef struct chttpzstd_cdict chttpzstd_cdict;
+typedef struct chttpzstd_ddict chttpzstd_ddict;
+
+/// Digests `dict[0 ..< dict_size]` into an immutable thread-safe compression dictionary at `level`.
+chttpzstd_cdict *chttpzstd_cdict_create(const uint8_t *dict, size_t dict_size, int level);
+void chttpzstd_cdict_free(chttpzstd_cdict *cdict);
+
+/// Digests `dict[0 ..< dict_size]` into an immutable thread-safe decompression dictionary.
+chttpzstd_ddict *chttpzstd_ddict_create(const uint8_t *dict, size_t dict_size);
+void chttpzstd_ddict_free(chttpzstd_ddict *ddict);
+
+/// Compresses `src[0 ..< src_size]` in one shot using `cdict` into `dst[0 ..< dst_capacity]`. Returns compressed size
+/// on success, or a negative `CHTTPZSTD_ERROR_*` on failure.
+long chttpzstd_compress_using_cdict(chttpzstd_cctx *ctx, const chttpzstd_cdict *cdict, const uint8_t *src,
+                                    size_t src_size, uint8_t *dst, size_t dst_capacity);
+
+/// Decompresses `src[0 ..< src_size]` using `ddict` (bounded by `ctx`'s window_log_max and `dst_capacity`). Returns
+/// decompressed size on success, or a negative `CHTTPZSTD_ERROR_*` on failure.
+long chttpzstd_decompress_using_ddict(chttpzstd_dctx *ctx, const chttpzstd_ddict *ddict, const uint8_t *src,
+                                      size_t src_size, uint8_t *dst, size_t dst_capacity);
+
 #endif /* CHTTPZSTD_H */

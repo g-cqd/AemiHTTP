@@ -207,3 +207,78 @@ long chttpzstd_decompress_stream(chttpzstd_dctx *ctx, const uint8_t *src, size_t
     if (ZSTD_isError(result)) return failure(result);
     return result == 0 ? 0 : (long)(result > LONG_MAX ? LONG_MAX : result);
 }
+
+struct chttpzstd_cdict {
+    ZSTD_CDict *dict;
+};
+
+struct chttpzstd_ddict {
+    ZSTD_DDict *dict;
+};
+
+uint32_t chttpzstd_frame_dict_id(const uint8_t *src, size_t size) {
+    if (!src || size < 4) return 0;
+    return ZSTD_getDictID_fromFrame(src, size);
+}
+
+long chttpzstd_train_dict(uint8_t *dict_dst, size_t dict_capacity, const uint8_t *samples_buffer,
+                          const size_t *sample_sizes, unsigned sample_count) {
+    if (!dict_dst || dict_capacity == 0 || !samples_buffer || !sample_sizes || sample_count == 0) {
+        return CHTTPZSTD_ERROR_PARAMETER;
+    }
+    const size_t result = ZDICT_trainFromBuffer(dict_dst, dict_capacity, samples_buffer, sample_sizes, sample_count);
+    if (ZDICT_isError(result)) return CHTTPZSTD_ERROR_OTHER;
+    return (long)result;
+}
+
+chttpzstd_cdict *chttpzstd_cdict_create(const uint8_t *dict, size_t dict_size, int level) {
+    if (!dict || dict_size == 0 || level < ZSTD_minCLevel() || level > ZSTD_maxCLevel()) return NULL;
+    chttpzstd_cdict *wrap = malloc(sizeof *wrap);
+    if (!wrap) return NULL;
+    wrap->dict = ZSTD_createCDict(dict, dict_size, level);
+    if (!wrap->dict) {
+        free(wrap);
+        return NULL;
+    }
+    return wrap;
+}
+
+void chttpzstd_cdict_free(chttpzstd_cdict *cdict) {
+    if (!cdict) return;
+    ZSTD_freeCDict(cdict->dict);
+    free(cdict);
+}
+
+chttpzstd_ddict *chttpzstd_ddict_create(const uint8_t *dict, size_t dict_size) {
+    if (!dict || dict_size == 0) return NULL;
+    chttpzstd_ddict *wrap = malloc(sizeof *wrap);
+    if (!wrap) return NULL;
+    wrap->dict = ZSTD_createDDict(dict, dict_size);
+    if (!wrap->dict) {
+        free(wrap);
+        return NULL;
+    }
+    return wrap;
+}
+
+void chttpzstd_ddict_free(chttpzstd_ddict *ddict) {
+    if (!ddict) return;
+    ZSTD_freeDDict(ddict->dict);
+    free(ddict);
+}
+
+long chttpzstd_compress_using_cdict(chttpzstd_cctx *ctx, const chttpzstd_cdict *cdict, const uint8_t *src,
+                                    size_t src_size, uint8_t *dst, size_t dst_capacity) {
+    if (!ctx || !cdict || !dst) return CHTTPZSTD_ERROR_PARAMETER;
+    const size_t result = ZSTD_compress_usingCDict(ctx->stream, dst, dst_capacity, src, src_size, cdict->dict);
+    if (ZSTD_isError(result)) return failure(result);
+    return (long)result;
+}
+
+long chttpzstd_decompress_using_ddict(chttpzstd_dctx *ctx, const chttpzstd_ddict *ddict, const uint8_t *src,
+                                      size_t src_size, uint8_t *dst, size_t dst_capacity) {
+    if (!ctx || !ddict || !src || !dst) return CHTTPZSTD_ERROR_PARAMETER;
+    const size_t result = ZSTD_decompress_usingDDict(ctx->stream, dst, dst_capacity, src, src_size, ddict->dict);
+    if (ZSTD_isError(result)) return failure(result);
+    return (long)result;
+}

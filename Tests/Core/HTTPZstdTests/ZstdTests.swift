@@ -142,4 +142,36 @@ struct ZstdTests {
             for try await ok in group { #expect(ok) }
         }
     }
+
+    @Test(
+        "trained dictionary compresses small structured payloads better than raw zstd and round-trips"
+    )
+    func trainedDictionary() throws {
+        let samples: [[UInt8]] = (0 ..< 200)
+            .map { i in
+                let json = """
+                    {"kind":"discussion","heading":"Overview","content":[{"type":"paragraph","inlineContent":[{"type":"text","text":"Use NavigationStack to present view hierarchy item \(i) in SwiftUI across iOS 16 and macOS 13."}]}]}
+                    """
+                return Array(json.utf8)
+            }
+        let dict = try ZstdDictionary.train(from: samples, capacity: 8_192, level: 3)
+        #expect(!dict.bytes.isEmpty)
+
+        // Reload from persisted raw bytes (simulating DB snapshot_meta reload).
+        let reloaded = try ZstdDictionary(bytes: dict.bytes, level: 3)
+        let probe = Array(
+            """
+            {"kind":"discussion","heading":"Overview","content":[{"type":"paragraph","inlineContent":[{"type":"text","text":"Use NavigationStack to present view hierarchy item 999 in SwiftUI across iOS 16 and macOS 13."}]}]}
+            """
+            .utf8
+        )
+        let rawCompressed = try Zstd.compress(probe)
+        let dictCompressed = try reloaded.compress(probe)
+        #expect(Zstd.isFrame(dictCompressed))
+        #expect(Zstd.frameDictionaryID(dictCompressed) != 0)
+        #expect(Zstd.frameDictionaryID(rawCompressed) == 0)
+        #expect(dictCompressed.count < rawCompressed.count)
+        let restored = try reloaded.decompress(dictCompressed, maxOutputSize: probe.count * 2)
+        #expect(restored == probe)
+    }
 }
