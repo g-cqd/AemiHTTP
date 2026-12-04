@@ -97,6 +97,16 @@ public struct ReverseProxyResponder: HTTPResponder {
         pool.replace(with: upstreams)
     }
 
+    /// Runs a single active health-probe sweep across all upstreams immediately.
+    public func probeHealthOnce(_ check: ActiveHealthCheck) async {
+        await ActiveHealthProber.probeOnce(pool: pool, client: client, check: check)
+    }
+
+    /// Runs periodic active health probes in a loop until the enclosing task is cancelled.
+    public func runHealthChecks(_ check: ActiveHealthCheck) async {
+        await ActiveHealthProber.runLoop(pool: pool, client: client, check: check)
+    }
+
     /// Forwards `request` and `body` to the next healthy upstream and returns its response.
     public func respond(
         to request: HTTPRequest,

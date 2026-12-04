@@ -5,6 +5,8 @@
 //  Zero-dependency argument parser for `ah` (`serve` and `proxy` subcommands).
 //
 
+internal import Foundation
+internal import HTTPCore
 internal import HTTPProxy
 
 struct CLIOptions: Sendable {
@@ -42,7 +44,17 @@ struct CLIOptions: Sendable {
         var upstreams: [ProxyUpstream] = []
         var stripPrefix: String?
         var preserveHost = false
+        var trustLoopback = false
         var balancing: LoadBalancerPolicy = .powerOfTwoChoices
+        var staticDir: String?
+        var notFoundFile: String?
+        var proxyPrefixes: [String] = []
+        var fallbackPrefixes: [String] = []
+        var customMIMETypes: [String: String] = [:]
+        var extraHeaders: [HTTPField] = []
+        var healthPath: String?
+        var healthIntervalSeconds = 10
+        var healthTimeoutSeconds = 3
     }
 
     enum Command: Sendable {
@@ -60,7 +72,11 @@ struct CLIOptions: Sendable {
         "                 [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
         "                 [--no-security-headers] [--quiet]",
         "  ah proxy --to http://host:port[,http://host2:port2] [--strip-prefix /api]",
-        "           [--host 127.0.0.1] [--port 8080] [--preserve-host] [--balance p2c|rr]",
+        "           [--host 127.0.0.1] [--port 8080] [--preserve-host] [--trust-loopback]",
+        "           [--balance p2c|rr] [--health-path /healthz] [--health-interval 10]",
+        "           [--static-dir <dir>] [--not-found-file 404.html]",
+        "           [--proxy-prefix /api] [--fallback-prefix /docs]",
+        "           [--mime pathOrExt=type] [--header 'Name: Value']",
         "           [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
         "           [--no-security-headers] [--quiet]"
     ]
@@ -117,43 +133,134 @@ struct CLIOptions: Sendable {
         var proxy = ProxyConfig()
         var i = 0
         while i < args.count {
-            let arg = args[i]
             if let consumed = try parseCommonFlag(args, index: i, into: &common) {
                 i += consumed
                 continue
             }
-            switch arg {
-                case "--to":
-                    i += 1
-                    guard i < args.count else {
-                        throw ParseError.message("--to requires an upstream URL")
-                    }
-                    for part in args[i].split(separator: ",") {
-                        proxy.upstreams.append(try parseUpstream(String(part)))
-                    }
-                case "--strip-prefix":
-                    i += 1
-                    guard i < args.count else {
-                        throw ParseError.message("--strip-prefix requires a path")
-                    }
-                    proxy.stripPrefix = args[i]
-                case "--preserve-host":
-                    proxy.preserveHost = true
-                case "--balance":
-                    i += 1
-                    guard i < args.count else {
-                        throw ParseError.message("--balance requires 'p2c' or 'rr'")
-                    }
-                    proxy.balancing = args[i] == "rr" ? .roundRobin : .powerOfTwoChoices
-                default:
-                    throw ParseError.message("unknown flag '\(arg)'")
+            if let consumed = try parseProxyCoreFlag(args, index: i, into: &proxy) {
+                i += consumed
+                continue
             }
-            i += 1
+            if let consumed = try parseProxyStaticFlag(args, index: i, into: &proxy) {
+                i += consumed
+                continue
+            }
+            if let consumed = try parseProxyHealthFlag(args, index: i, into: &proxy) {
+                i += consumed
+                continue
+            }
+            throw ParseError.message("unknown flag '\(args[i])'")
         }
         guard !proxy.upstreams.isEmpty else {
             throw ParseError.message("proxy requires at least one --to http://host:port")
         }
         return Self(command: .proxy(proxy), common: common)
+    }
+
+    private static func requireValue(
+        _ args: [String], after index: Int, flag: String
+    ) throws -> String {
+        guard index + 1 < args.count else {
+            throw ParseError.message("\(flag) requires a value")
+        }
+        return args[index + 1]
+    }
+
+    private static func parseProxyCoreFlag(
+        _ args: [String], index: Int, into proxy: inout ProxyConfig
+    ) throws -> Int? {
+        switch args[index] {
+            case "--to":
+                let raw = try requireValue(args, after: index, flag: "--to")
+                for part in raw.split(separator: ",") {
+                    proxy.upstreams.append(try parseUpstream(String(part)))
+                }
+                return 2
+            case "--strip-prefix":
+                proxy.stripPrefix = try requireValue(args, after: index, flag: "--strip-prefix")
+                return 2
+            case "--preserve-host":
+                proxy.preserveHost = true
+                return 1
+            case "--trust-loopback":
+                proxy.trustLoopback = true
+                return 1
+            case "--balance":
+                let val = try requireValue(args, after: index, flag: "--balance")
+                proxy.balancing = val == "rr" ? .roundRobin : .powerOfTwoChoices
+                return 2
+            default:
+                return nil
+        }
+    }
+
+    private static func parseProxyStaticFlag(
+        _ args: [String], index: Int, into proxy: inout ProxyConfig
+    ) throws -> Int? {
+        switch args[index] {
+            case "--static-dir":
+                proxy.staticDir = try requireValue(args, after: index, flag: "--static-dir")
+                return 2
+            case "--not-found-file":
+                proxy.notFoundFile = try requireValue(args, after: index, flag: "--not-found-file")
+                return 2
+            case "--proxy-prefix":
+                let prefix = try requireValue(args, after: index, flag: "--proxy-prefix")
+                proxy.proxyPrefixes.append(prefix)
+                return 2
+            case "--fallback-prefix":
+                let prefix = try requireValue(args, after: index, flag: "--fallback-prefix")
+                proxy.fallbackPrefixes.append(prefix)
+                return 2
+            case "--mime":
+                let raw = try requireValue(args, after: index, flag: "--mime")
+                guard let eq = raw.firstIndex(of: "=") else {
+                    throw ParseError.message("--mime requires pathOrExt=mime/type")
+                }
+                proxy.customMIMETypes[String(raw[..<eq])] = String(raw[raw.index(after: eq)...])
+                return 2
+            case "--header":
+                let raw = try requireValue(args, after: index, flag: "--header")
+                guard let colon = raw.firstIndex(of: ":") else {
+                    throw ParseError.message("--header requires 'Name: Value'")
+                }
+                let name = String(raw[..<colon]).trimmingCharacters(in: .whitespaces)
+                let value = String(raw[raw.index(after: colon)...])
+                    .trimmingCharacters(in: .whitespaces)
+                guard let fieldName = HTTPFieldName(name),
+                    let field = HTTPField(name: fieldName, value: value)
+                else { throw ParseError.message("invalid HTTP header '\(raw)'") }
+                proxy.extraHeaders.append(field)
+                return 2
+            default:
+                return nil
+        }
+    }
+
+    private static func parseProxyHealthFlag(
+        _ args: [String], index: Int, into proxy: inout ProxyConfig
+    ) throws -> Int? {
+        switch args[index] {
+            case "--health-path":
+                proxy.healthPath = try requireValue(args, after: index, flag: "--health-path")
+                return 2
+            case "--health-interval":
+                let raw = try requireValue(args, after: index, flag: "--health-interval")
+                guard let secs = Int(raw), secs > 0 else {
+                    throw ParseError.message("--health-interval requires positive seconds")
+                }
+                proxy.healthIntervalSeconds = secs
+                return 2
+            case "--health-timeout":
+                let raw = try requireValue(args, after: index, flag: "--health-timeout")
+                guard let secs = Int(raw), secs > 0 else {
+                    throw ParseError.message("--health-timeout requires positive seconds")
+                }
+                proxy.healthTimeoutSeconds = secs
+                return 2
+            default:
+                return nil
+        }
     }
 
     private static func parseCommonFlag(

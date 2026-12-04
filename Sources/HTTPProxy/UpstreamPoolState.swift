@@ -2,8 +2,9 @@
 //  UpstreamPoolState.swift
 //  HTTPProxy
 //
-//  Lock-protected runtime health, in-flight counters, and passive outlier ejection for
-//  ``ReverseProxyResponder``. Supports atomic live topology swaps (Traefik-style reactive updates).
+//  Lock-protected runtime health, in-flight counters, passive outlier ejection, and active
+//  health-probe status for ``ReverseProxyResponder``. Supports atomic live topology swaps
+//  (Traefik-style reactive updates).
 //
 
 internal import Synchronization
@@ -14,6 +15,7 @@ final class UpstreamPoolState: Sendable {
         var inflight: Int = 0
         var consecutiveFailures: Int = 0
         var ejectedUntil: ContinuousClock.Instant?
+        var activeUnhealthy: Bool = false
     }
 
     private struct State: Sendable {
@@ -40,11 +42,35 @@ final class UpstreamPoolState: Sendable {
         // No teardown beyond ARC.
     }
 
+    /// Snapshot of all configured upstreams (used by active background health probing).
+    func allUpstreams() -> [ProxyUpstream] {
+        mutex.withLock { state in
+            state.entries.map(\.upstream)
+        }
+    }
+
     /// Atomically replaces the active upstream list without dropping in-flight requests.
     func replace(with upstreams: [ProxyUpstream]) {
         mutex.withLock { state in
             state.entries = upstreams.map { Entry(upstream: $0) }
             state.cursor = 0
+        }
+    }
+
+    /// Updates active health-probe state for `upstream`.
+    ///
+    /// Passing `healthy == true` also clears any passive outlier ejection so a recovered backend
+    /// returns to rotation immediately.
+    func markActiveHealth(_ upstream: ProxyUpstream, healthy: Bool) {
+        mutex.withLock { state in
+            guard let index = state.entries.firstIndex(where: { $0.upstream == upstream }) else {
+                return
+            }
+            state.entries[index].activeUnhealthy = !healthy
+            if healthy {
+                state.entries[index].consecutiveFailures = 0
+                state.entries[index].ejectedUntil = nil
+            }
         }
     }
 
@@ -58,13 +84,16 @@ final class UpstreamPoolState: Sendable {
             var healthy: [Int] = []
             healthy.reserveCapacity(state.entries.count)
             for i in state.entries.indices {
+                if state.entries[i].activeUnhealthy {
+                    continue
+                }
                 if let until = state.entries[i].ejectedUntil, now < until {
                     continue
                 }
                 state.entries[i].ejectedUntil = nil
                 healthy.append(i)
             }
-            // If every upstream is ejected, fail open and probe them anyway rather than deadlocking.
+            // If every upstream is unhealthy/ejected, fail open and probe anyway rather than deadlocking.
             let candidates = healthy.isEmpty ? Array(state.entries.indices) : healthy
             let chosen: Int
             if candidates.count == 1 {

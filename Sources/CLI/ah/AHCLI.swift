@@ -89,22 +89,74 @@ enum AHCLI {
     private static func runProxy(
         _ config: CLIOptions.ProxyConfig, common: CLIOptions.CommonConfig
     ) async throws {
-        let middleware = buildCommonMiddleware(common)
+        var middleware = buildCommonMiddleware(common)
+        if !config.extraHeaders.isEmpty {
+            middleware.append(
+                SecurityHeadersMiddleware(
+                    contentTypeOptions: false,
+                    frameOptions: nil,
+                    referrerPolicy: nil,
+                    extraHeaders: config.extraHeaders
+                )
+            )
+        }
         let proxy = ReverseProxyResponder(
             upstreams: config.upstreams,
             balancing: config.balancing,
             hostPolicy: config.preserveHost ? .preserveIncoming : .rewriteToUpstream,
-            stripPathPrefix: config.stripPrefix
+            stripPathPrefix: config.stripPrefix,
+            trustedProxies: config.trustLoopback ? .loopback : .none
         )
-        let responder = MiddlewareChain(middleware, terminatingAt: proxy)
+        let core: any HTTPResponder =
+            if let staticDir = config.staticDir {
+                StaticOrProxyResponder(
+                    staticFiles: FileResponder(
+                        root: staticDir,
+                        precompressed: true,
+                        customMIMETypes: config.customMIMETypes
+                    ),
+                    proxy: proxy,
+                    alwaysProxyPrefixes: config.proxyPrefixes,
+                    fallbackProxyPrefixes: config.fallbackPrefixes,
+                    notFoundPage: config.notFoundFile.map {
+                        FileResponder(
+                            root: staticDir,
+                            precompressed: true,
+                            notFoundFile: $0,
+                            customMIMETypes: config.customMIMETypes
+                        )
+                    }
+                )
+            }
+            else {
+                proxy
+            }
+        let responder = MiddlewareChain(middleware, terminatingAt: core)
         let transport = try makeTransport(common)
         let limits: HTTPLimits = common.maxThroughput ? .maximumThroughput : .default
         let server = HTTPServer(transport: transport, responder: responder, limits: limits)
         let targets = config.upstreams.map { "\($0.scheme)://\($0.authority)" }
-            .joined(
-                separator: ", "
-            )
-        print("ah proxy: http://\(common.host):\(common.port) -> [\(targets)]")
+            .joined(separator: ", ")
+        let staticLabel = config.staticDir.map { "static=\($0) + " } ?? ""
+        print("ah proxy: http://\(common.host):\(common.port) -> \(staticLabel)[\(targets)]")
+
+        let healthTask: Task<Void, Never>? =
+            if let healthPath = config.healthPath {
+                Task {
+                    await proxy.runHealthChecks(
+                        ActiveHealthCheck(
+                            path: healthPath,
+                            interval: .seconds(config.healthIntervalSeconds),
+                            timeout: .seconds(config.healthTimeoutSeconds)
+                        )
+                    )
+                }
+            }
+            else {
+                nil
+            }
+        defer { healthTask?.cancel() }
+
         try await server.run()
     }
 
