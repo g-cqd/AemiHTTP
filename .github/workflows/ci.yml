@@ -83,7 +83,7 @@ jobs:
   # macOS 27, Swift 6.4 toolchain) — recorded here so the choices are not re-litigated:
   #
   #   • BUILD SYSTEM. `swift test --sanitize=undefined` on the DEFAULT swiftbuild build system fails
-  #     to LINK the test bundles: the C targets (CCRC32 and the ADFoundation CADFKernels)
+  #     to LINK the test bundles: the C targets (CCRC32 and Aemi's C kernels)
   #     are UBSan-instrumented and emit `___ubsan_handle_*` references, but swiftbuild does not link the
   #     UBSan runtime into an xctest bundle, so every one is an undefined symbol at link
   #     (`ld: symbol(s) not found ... ___ubsan_handle_add_overflow ... in CCRC32.o`). This is the
@@ -193,7 +193,7 @@ jobs:
   # configuration the harness ever builds (debug benchmark numbers are fiction) and it is where the
   # optimizer-visible API breaks surface.
   #
-  # BENCH_ADJSON is deliberately NOT set: the ADJSON backend is an unpublished local sibling checkout,
+  # BENCH_ADJSON is deliberately NOT set: the optional AemiJSON backend is toggled at build time,
   # so the default graph is this repository alone. That is what makes this job possible at all.
   # ---------------------------------------------------------------------------
   django-bench:

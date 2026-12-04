@@ -335,15 +335,46 @@ echo
 # every sample because the paired estimator refuses pairs whose cells sat far apart in the order —
 # the round's own load moves underneath it, and a pair split across the round compares two
 # different machines (lib/report.sh).
+# Cumulative CPU seconds (user+sys) of a PID and every descendant (nginx workers, prefork
+# children) from `ps time` ([dd-][hh:]mm:ss.cc, 10 ms resolution).
+tree_cpu_seconds() {
+    ps -A -o pid=,ppid=,time= 2>/dev/null | awk -v root="$1" '
+        function secs(t,    d, n, i, s) {
+            d = 0
+            if (index(t, "-")) { split(t, dp, "-"); d = dp[1]; t = dp[2] }
+            n = split(t, hp, ":"); s = 0
+            for (i = 1; i <= n; i++) s = s * 60 + hp[i]
+            return d * 86400 + s
+        }
+        { pid[NR] = $1; ppid[NR] = $2; cpu[NR] = secs($3) }
+        END {
+            inset[root] = 1; changed = 1
+            while (changed) {
+                changed = 0
+                for (i = 1; i <= NR; i++)
+                    if (!(pid[i] in inset) && (ppid[i] in inset)) { inset[pid[i]] = 1; changed = 1 }
+            }
+            total = 0
+            for (i = 1; i <= NR; i++) if (pid[i] in inset) total += cpu[i]
+            printf "%.2f\n", total
+        }'
+}
+
 bench_one() {
     local label="$1" mode="$2" round="$3" url="$4" method="$5" key="$6" pos="$7" json slug
     slug="$(printf '%s' "${label}_${mode}_${key}_r${round}" | tr -c 'A-Za-z0-9_' '_')"
     json="$RESULTS_DIR/oha__$slug.json"
     local common=(-c "$CONNECTIONS" --no-tui -H "Accept-Encoding: $ACCEPT_ENCODING")
-    [ -n "$RATE" ] && common+=(-q "$RATE")
+    # An open-loop (fixed-rate) run must time from the scheduled send, or a stalled server hides
+    # its own stall (coordinated omission). oha's -q is the total rate across all connections.
+    [ -n "$RATE" ] && common+=(-q "$RATE" --latency-correction)
     [ "$method" = "POST" ] && common+=(-m POST -d "$ECHO_BODY" -H "Content-Type: application/json")
     [ "$WARMUP" != "0" ] && oha -z "$WARMUP" "${common[@]}" "$url" >/dev/null 2>&1
-    if ! oha -z "$DURATION" "${common[@]}" --output-format json "$url" >"$json" 2>/dev/null; then
+    local cpu0 cpu1 oha_rc=0
+    cpu0="$(tree_cpu_seconds "$SERVER_PID")"
+    oha -z "$DURATION" "${common[@]}" --output-format json "$url" >"$json" 2>/dev/null || oha_rc=$?
+    cpu1="$(tree_cpu_seconds "$SERVER_PID")"
+    if [ "$oha_rc" -ne 0 ]; then
         printf '%s\t%s\t%s\t%s\t-\t0\t0\t0\t0\tfailed\t%s\n' "$round" "$label" "$mode" "$key" \
             "$pos" >>"$SAMPLES_TSV"
         return
@@ -365,6 +396,8 @@ bench_one() {
           ((.latencyPercentiles."p99"   // 0) * 1000 | tostring),
           ((.latencyPercentiles."p99.9" // 0) * 1000 | tostring),
           "ok", $p] | @tsv' "$json" >>"$SAMPLES_TSV"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$round" "$label" "$mode" "$key" "$total" "$cpu0" "$cpu1" \
+        >>"$CPU_TSV"
 }
 
 # The shuffle permutes UNITS, not subjects: our floor and full cells for one backbone run
@@ -374,6 +407,8 @@ while IFS= read -r line; do UNITS+=("$line"); done \
     < <(printf '%s\n' "${SUBJECTS[@]}" | schedule_units)
 
 printf 'round\tsubject\tmode\tscenkey\tscenario\trps\tp50\tp99\tp999\tstatus\tpos\n' >"$SAMPLES_TSV"
+CPU_TSV="$RESULTS_DIR/cpu.tsv"
+printf 'round\tsubject\tmode\tscenkey\tresponses\tcpu0\tcpu1\n' >"$CPU_TSV"
 : >"$ROUNDS_TSV"
 for round in $(seq 1 "$ROUNDS"); do
     round_seed=$(( SEED + round ))

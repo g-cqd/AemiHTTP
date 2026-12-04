@@ -1,0 +1,213 @@
+name: Benchmarks
+
+on:
+  schedule:
+    # Weekly fresh comparative run every Sunday at 04:00 UTC.
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      commit_results:
+        description: "Commit updated Benchmarking/Bench/RESULTS-CI.md back to main"
+        type: boolean
+        default: true
+      rounds:
+        description: "Number of comparative rounds per runner"
+        type: string
+        default: "3"
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Benchmarking/Bench/**"
+      - ".github/workflows/benchmarks.yml"
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bench-linux:
+    name: Comparative · Linux (x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Setup · Check Out Sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup · Install Swift
+        uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9 # v3.0.0-beta.1
+        with:
+          swift-version: "6.4.1"
+
+      - name: Setup · Install peers & load generator (oha, Go, Rust, Bun, nginx)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq nginx curl unzip >/dev/null
+          curl -fsSL "https://github.com/hatoo/oha/releases/download/v1.16.0/oha-linux-amd64" -o /tmp/oha
+          chmod +x /tmp/oha && sudo mv /tmp/oha /usr/local/bin/oha
+          curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          oha --version && go version && rustc --version && nginx -v
+
+      - name: Bench · Uncapped pipelined comparison (all cores)
+        run: |
+          chmod +x Benchmarking/Bench/pipelined.sh Benchmarking/Bench/cpu_report.py
+          mkdir -p /tmp/bench-out
+          ./Benchmarking/Bench/pipelined.sh /tmp/bench-out/linux-pipelined.md
+
+      - name: Bench · Fixed-rate & CPU/req comparison (oha)
+        run: |
+          ROUNDS="${{ inputs.rounds || '3' }}" \
+          RATE=20000 \
+          DURATION=5s \
+          SERVERS="ours rust go bun nginx" \
+          BACKBONES="posixEpoll" \
+          RESULTS_DIR=/tmp/bench-out/linux-rate \
+          ./Benchmarking/Bench/run.sh | tee /tmp/bench-out/linux-rate.log
+          python3 Benchmarking/Bench/cpu_report.py /tmp/bench-out/linux-rate 20000 > /tmp/bench-out/linux-rate.md
+
+      - name: Summary · Append Linux tables
+        run: |
+          {
+            echo "# Comparative Benchmarks — Linux ($(uname -m), $(nproc) cores)"
+            echo
+            cat /tmp/bench-out/linux-pipelined.md
+            echo
+            echo "## Fixed-Rate Equal-Load Latency & Server CPU (\`RATE=20000\`, \`--latency-correction\`)"
+            echo
+            cat /tmp/bench-out/linux-rate.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload · Linux results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-linux
+          path: /tmp/bench-out/
+
+  bench-macos:
+    name: Comparative · macOS (Apple Silicon)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Setup · Check Out Sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup · Install Swift
+        uses: ./.github/actions/swift
+
+      - name: Setup · Install peers & load generator (oha, Go, Rust, Bun, nginx, Caddy)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+        run: |
+          brew install oha go nginx caddy jq >/dev/null
+          curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          oha --version && go version && rustc --version && nginx -v
+
+      - name: Bench · Uncapped pipelined comparison (all cores)
+        run: |
+          chmod +x Benchmarking/Bench/pipelined.sh Benchmarking/Bench/cpu_report.py
+          mkdir -p /tmp/bench-out
+          ./Benchmarking/Bench/pipelined.sh /tmp/bench-out/macos-pipelined.md
+
+      - name: Bench · Fixed-rate & CPU/req comparison (oha)
+        run: |
+          ROUNDS="${{ inputs.rounds || '3' }}" \
+          RATE=25000 \
+          DURATION=5s \
+          SERVERS="ours rust go bun nginx caddy" \
+          BACKBONES="posixKqueue" \
+          RESULTS_DIR=/tmp/bench-out/macos-rate \
+          ./Benchmarking/Bench/run.sh | tee /tmp/bench-out/macos-rate.log
+          python3 Benchmarking/Bench/cpu_report.py /tmp/bench-out/macos-rate 25000 > /tmp/bench-out/macos-rate.md
+
+      - name: Summary · Append macOS tables
+        run: |
+          {
+            echo "# Comparative Benchmarks — macOS ($(uname -m), $(sysctl -n hw.ncpu) cores)"
+            echo
+            cat /tmp/bench-out/macos-pipelined.md
+            echo
+            echo "## Fixed-Rate Equal-Load Latency & Server CPU (\`RATE=25000\`, \`--latency-correction\`)"
+            echo
+            cat /tmp/bench-out/macos-rate.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload · macOS results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-macos
+          path: /tmp/bench-out/
+
+  publish:
+    name: Publish · Update RESULTS-CI.md
+    needs: [bench-linux, bench-macos]
+    if: always() && (needs.bench-linux.result == 'success' || needs.bench-macos.result == 'success') && (github.event_name == 'schedule' || github.event_name == 'push' || inputs.commit_results)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Setup · Check Out Sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download · Linux artifact
+        if: needs.bench-linux.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bench-linux
+          path: /tmp/bench-linux
+
+      - name: Download · macOS artifact
+        if: needs.bench-macos.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bench-macos
+          path: /tmp/bench-macos
+
+      - name: Render Benchmarking/Bench/RESULTS-CI.md
+        run: |
+          {
+            echo "# Latest CI Comparative Benchmarks"
+            echo
+            echo "> Auto-generated by [\`.github/workflows/benchmarks.yml\`](../../.github/workflows/benchmarks.yml) on **$(date -u +'%Y-%m-%d %H:%M UTC')** for commit \`${GITHUB_SHA:0:7}\`."
+            echo ">"
+            echo "> Every server runs uncapped across all available runner cores. \`floor\` is AemiHTTP's bare router (apples-to-apples with every peer); \`full\` runs the complete 9-middleware stack (Metrics, Decompression, Compression, Server, Date, SecurityHeaders, CORS, Conditional ETag, Range)."
+            echo
+            if [ -f /tmp/bench-macos/macos-pipelined.md ]; then
+              echo "---"
+              echo
+              echo "# macOS (Apple Silicon runner)"
+              echo
+              cat /tmp/bench-macos/macos-pipelined.md
+              echo
+              echo "### Fixed-Rate Equal-Load Latency & Server CPU (\`RATE=25000\`)"
+              echo
+              cat /tmp/bench-macos/macos-rate.md
+            fi
+            if [ -f /tmp/bench-linux/linux-pipelined.md ]; then
+              echo "---"
+              echo
+              echo "# Linux (x86_64 runner)"
+              echo
+              cat /tmp/bench-linux/linux-pipelined.md
+              echo
+              echo "### Fixed-Rate Equal-Load Latency & Server CPU (\`RATE=20000\`)"
+              echo
+              cat /tmp/bench-linux/linux-rate.md
+            fi
+          } > Benchmarking/Bench/RESULTS-CI.md
+          cat Benchmarking/Bench/RESULTS-CI.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit updated RESULTS-CI.md
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Benchmarking/Bench/RESULTS-CI.md
+          if ! git diff --cached --quiet; then
+            git commit -m "bench(ci): update comparative results for ${GITHUB_SHA:0:7} [skip ci]"
+            git push origin HEAD:main
+          fi

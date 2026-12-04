@@ -2,7 +2,7 @@
 //  TracingMiddleware.swift
 //  HTTPObservability
 //
-//  A span-per-request bridge to swift-distributed-tracing (adapted from the sibling ADServe project's
+//  A span-per-request bridge to swift-distributed-tracing (following
 //  ADServeObservability). It extracts any upstream trace context from the request headers (W3C
 //  `traceparent`/`tracestate`) so the request joins an existing distributed trace, opens a `.server`-kind
 //  span named by the HTTP method, tags it with the OpenTelemetry HTTP attributes, marks a 5xx response as
