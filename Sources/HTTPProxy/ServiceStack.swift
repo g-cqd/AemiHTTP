@@ -1,0 +1,382 @@
+//
+//  ServiceStack.swift
+//  HTTPProxy
+//
+//  Declarative multi-application / multi-process stack definition (`ServiceStack`) that lets `ah`
+//  (or any Swift program embedding `HTTPProxy`) define and supervise multiple listener sites,
+//  static + reverse-proxy edges, per-path / `Accept`-negotiated routes, and managed child backend
+//  processes from a single JSON definition with hot responder reload (`SIGHUP` + config file watch).
+//
+
+internal import Foundation
+internal import HTTPCore
+
+/// Declarative definition of a multi-listener, multi-process HTTP edge stack.
+public struct ServiceStack: Codable, Sendable, Equatable {
+    /// One managed child process supervised by ``ProcessSupervisor`` (e.g. an app backend, MCP server,
+    /// or worker pool).
+    public struct ProcessSpec: Codable, Sendable, Equatable {
+        /// Unique logical name within the stack.
+        public var name: String
+        /// Absolute path to the executable binary.
+        public var executable: String
+        /// Command-line arguments passed to each replica.
+        public var arguments: [String]
+        /// Optional working directory for spawned replicas.
+        public var workingDirectory: String?
+        /// Additional environment variables merged over the parent environment.
+        public var environment: [String: String]?
+        /// Number of supervised replicas to run (minimum 1).
+        public var instances: Int
+        /// Optional environment variable receiving `basePort + replicaIndex`.
+        public var portEnvVar: String?
+        /// Starting TCP port assigned to replica 0 when `portEnvVar` is set.
+        public var basePort: UInt16?
+        /// Optional HTTP readiness probe path.
+        public var readyPath: String?
+        /// Readiness wait budget in seconds.
+        public var readyTimeoutSeconds: Double
+        /// Initial crash-restart delay in seconds.
+        public var restartBackoffSeconds: Double
+        /// Maximum exponential crash-restart delay in seconds.
+        public var maxRestartBackoffSeconds: Double
+        /// Seconds to wait after `SIGTERM` before sending `SIGKILL`.
+        public var shutdownGraceSeconds: Double
+
+        /// Creates a new configuration instance.
+        public init(
+            name: String,
+            executable: String,
+            arguments: [String] = [],
+            workingDirectory: String? = nil,
+            environment: [String: String]? = nil,
+            instances: Int = 1,
+            portEnvVar: String? = nil,
+            basePort: UInt16? = nil,
+            readyPath: String? = nil,
+            readyTimeoutSeconds: Double = 15,
+            restartBackoffSeconds: Double = 0.5,
+            maxRestartBackoffSeconds: Double = 30,
+            shutdownGraceSeconds: Double = 5
+        ) {
+            self.name = name
+            self.executable = executable
+            self.arguments = arguments
+            self.workingDirectory = workingDirectory
+            self.environment = environment
+            self.instances = max(1, instances)
+            self.portEnvVar = portEnvVar
+            self.basePort = basePort
+            self.readyPath = readyPath
+            self.readyTimeoutSeconds = readyTimeoutSeconds
+            self.restartBackoffSeconds = restartBackoffSeconds
+            self.maxRestartBackoffSeconds = maxRestartBackoffSeconds
+            self.shutdownGraceSeconds = shutdownGraceSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case name, executable, arguments, workingDirectory, environment
+            case instances, portEnvVar, basePort, readyPath, readyTimeoutSeconds
+            case restartBackoffSeconds, maxRestartBackoffSeconds, shutdownGraceSeconds
+        }
+
+        /// Creates a new configuration instance.
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.name = try c.decode(String.self, forKey: .name)
+            self.executable = try c.decode(String.self, forKey: .executable)
+            self.arguments = try c.decodeIfPresent([String].self, forKey: .arguments) ?? []
+            self.workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory)
+            self.environment = try c.decodeIfPresent([String: String].self, forKey: .environment)
+            self.instances = max(1, try c.decodeIfPresent(Int.self, forKey: .instances) ?? 1)
+            self.portEnvVar = try c.decodeIfPresent(String.self, forKey: .portEnvVar)
+            self.basePort = try c.decodeIfPresent(UInt16.self, forKey: .basePort)
+            self.readyPath = try c.decodeIfPresent(String.self, forKey: .readyPath)
+            self.readyTimeoutSeconds =
+                try c.decodeIfPresent(Double.self, forKey: .readyTimeoutSeconds) ?? 15
+            self.restartBackoffSeconds =
+                try c.decodeIfPresent(Double.self, forKey: .restartBackoffSeconds) ?? 0.5
+            self.maxRestartBackoffSeconds =
+                try c.decodeIfPresent(Double.self, forKey: .maxRestartBackoffSeconds) ?? 30
+            self.shutdownGraceSeconds =
+                try c.decodeIfPresent(Double.self, forKey: .shutdownGraceSeconds) ?? 5
+        }
+    }
+
+    /// Dedicated path prefix (or exact path) route inside a ``SiteSpec``.
+    public struct PathRouteSpec: Codable, Sendable, Equatable {
+        /// Path prefix or exact path to match.
+        public var prefix: String
+        /// When `true`, match `prefix` verbatim rather than as a path prefix.
+        public var exact: Bool
+        /// Target upstream URLs (`http://host:port` or `https://host:port`).
+        public var upstreams: [String]
+        /// Optional leading path prefix stripped before forwarding upstream.
+        public var stripPrefix: String?
+
+        /// Creates a new configuration instance.
+        public init(
+            prefix: String,
+            exact: Bool = false,
+            upstreams: [String],
+            stripPrefix: String? = nil
+        ) {
+            self.prefix = prefix
+            self.exact = exact
+            self.upstreams = upstreams
+            self.stripPrefix = stripPrefix
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case prefix, exact, upstreams, stripPrefix
+        }
+
+        /// Creates a new configuration instance.
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.prefix = try c.decode(String.self, forKey: .prefix)
+            self.exact = try c.decodeIfPresent(Bool.self, forKey: .exact) ?? false
+            self.upstreams = try c.decode([String].self, forKey: .upstreams)
+            self.stripPrefix = try c.decodeIfPresent(String.self, forKey: .stripPrefix)
+        }
+    }
+
+    /// Content-negotiated `Accept` media-type route inside a ``SiteSpec`` (e.g. `text/markdown`).
+    public struct AcceptRouteSpec: Codable, Sendable, Equatable {
+        /// Media type matched against the incoming `Accept` header.
+        public var mediaType: String
+        /// Target upstream URLs (`http://host:port` or `https://host:port`).
+        public var upstreams: [String]
+        /// Path prefixes excluded from content-negotiated routing.
+        public var excludePrefixes: [String]
+
+        /// Creates a new configuration instance.
+        public init(
+            mediaType: String,
+            upstreams: [String],
+            excludePrefixes: [String] = [
+                "/api", "/assets", "/worker", "/data", "/symbols", "/fonts"
+            ]
+        ) {
+            self.mediaType = mediaType
+            self.upstreams = upstreams
+            self.excludePrefixes = excludePrefixes
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case mediaType, upstreams, excludePrefixes
+        }
+
+        /// Creates a new configuration instance.
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.mediaType = try c.decode(String.self, forKey: .mediaType)
+            self.upstreams = try c.decode([String].self, forKey: .upstreams)
+            self.excludePrefixes =
+                try c.decodeIfPresent([String].self, forKey: .excludePrefixes)
+                ?? ["/api", "/assets", "/worker", "/data", "/symbols", "/fonts"]
+        }
+    }
+
+    /// Active health-check probe settings for a site's upstreams.
+    public struct HealthSpec: Codable, Sendable, Equatable {
+        /// HTTP path probed for upstream health (e.g. `"/healthz"`).
+        public var path: String
+        /// Seconds between active health-check sweeps.
+        public var intervalSeconds: Int
+        /// Per-probe timeout in seconds.
+        public var timeoutSeconds: Int
+
+        /// Creates a new configuration instance.
+        public init(path: String = "/healthz", intervalSeconds: Int = 10, timeoutSeconds: Int = 3) {
+            self.path = path
+            self.intervalSeconds = intervalSeconds
+            self.timeoutSeconds = timeoutSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case path, intervalSeconds, timeoutSeconds
+        }
+
+        /// Creates a new configuration instance.
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.path = try c.decode(String.self, forKey: .path)
+            self.intervalSeconds = try c.decodeIfPresent(Int.self, forKey: .intervalSeconds) ?? 10
+            self.timeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .timeoutSeconds) ?? 3
+        }
+    }
+
+    /// One HTTP listener site (static-first + reverse proxy, or pure reverse proxy).
+    public struct SiteSpec: Codable, Sendable, Equatable {
+        /// Unique logical name within the stack.
+        public var name: String
+        /// Local bind address (default `"127.0.0.1"`).
+        public var host: String
+        /// Local TCP listen port (`0` for ephemeral).
+        public var port: UInt16
+        /// Optional I/O event-loop worker count.
+        public var workers: Int?
+        /// Enables `.maximumThroughput` server limits and transport profile.
+        public var maxThroughput: Bool
+        /// Enables on-the-fly response compression middleware.
+        public var compress: Bool
+        /// Enables permissive CORS middleware.
+        public var cors: Bool
+        /// Enables default hardening headers middleware.
+        public var securityHeaders: Bool
+        /// Enables stdout access logging.
+        public var accessLog: Bool
+        /// Optional per-client requests-per-second limit.
+        public var rateLimitPerSecond: Int?
+        /// Forwards the incoming `Host` header to upstreams.
+        public var preserveHost: Bool
+        /// Trusts loopback `Forwarded` / `X-Forwarded-*` headers.
+        public var trustLoopback: Bool
+        /// Load-balancing policy (`"rr"` or `"p2c"`).
+        public var balance: String
+        /// Target upstream URLs (`http://host:port` or `https://host:port`).
+        public var upstreams: [String]
+        /// Optional leading path prefix stripped before forwarding upstream.
+        public var stripPrefix: String?
+        /// Optional static web root served before falling back to upstreams.
+        public var staticDir: String?
+        /// Optional relative path to a custom 404 page inside `staticDir`.
+        public var notFoundFile: String?
+        /// Path prefixes always routed directly to `upstreams`.
+        public var proxyPrefixes: [String]
+        /// Path prefixes where static `404` falls back to `upstreams`.
+        public var fallbackPrefixes: [String]
+        /// Dedicated per-path upstream routes checked before static lookup.
+        public var pathRoutes: [PathRouteSpec]
+        /// Content-negotiated `Accept`-header routes checked before static lookup.
+        public var acceptRoutes: [AcceptRouteSpec]
+        /// Custom path/extension-to-MIME-type overrides for static files.
+        public var mimeTypes: [String: String]
+        /// Additional default response headers stamped when absent.
+        public var headers: [String: String]
+        /// Optional active upstream health-probe configuration.
+        public var health: HealthSpec?
+
+        /// Creates a new configuration instance.
+        public init(
+            name: String,
+            host: String = "127.0.0.1",
+            port: UInt16,
+            workers: Int? = nil,
+            maxThroughput: Bool = true,
+            compress: Bool = true,
+            cors: Bool = false,
+            securityHeaders: Bool = false,
+            accessLog: Bool = false,
+            rateLimitPerSecond: Int? = nil,
+            preserveHost: Bool = true,
+            trustLoopback: Bool = true,
+            balance: String = "rr",
+            upstreams: [String] = [],
+            stripPrefix: String? = nil,
+            staticDir: String? = nil,
+            notFoundFile: String? = nil,
+            proxyPrefixes: [String] = [],
+            fallbackPrefixes: [String] = [],
+            pathRoutes: [PathRouteSpec] = [],
+            acceptRoutes: [AcceptRouteSpec] = [],
+            mimeTypes: [String: String] = [:],
+            headers: [String: String] = [:],
+            health: HealthSpec? = nil
+        ) {
+            self.name = name
+            self.host = host
+            self.port = port
+            self.workers = workers
+            self.maxThroughput = maxThroughput
+            self.compress = compress
+            self.cors = cors
+            self.securityHeaders = securityHeaders
+            self.accessLog = accessLog
+            self.rateLimitPerSecond = rateLimitPerSecond
+            self.preserveHost = preserveHost
+            self.trustLoopback = trustLoopback
+            self.balance = balance
+            self.upstreams = upstreams
+            self.stripPrefix = stripPrefix
+            self.staticDir = staticDir
+            self.notFoundFile = notFoundFile
+            self.proxyPrefixes = proxyPrefixes
+            self.fallbackPrefixes = fallbackPrefixes
+            self.pathRoutes = pathRoutes
+            self.acceptRoutes = acceptRoutes
+            self.mimeTypes = mimeTypes
+            self.headers = headers
+            self.health = health
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case name, host, port, workers, maxThroughput, compress, cors, securityHeaders
+            case accessLog, rateLimitPerSecond, preserveHost, trustLoopback, balance
+            case upstreams, stripPrefix, staticDir, notFoundFile
+            case proxyPrefixes, fallbackPrefixes, pathRoutes, acceptRoutes
+            case mimeTypes, headers, health
+        }
+
+        /// Creates a new configuration instance.
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.name = try c.decode(String.self, forKey: .name)
+            self.host = try c.decodeIfPresent(String.self, forKey: .host) ?? "127.0.0.1"
+            self.port = try c.decode(UInt16.self, forKey: .port)
+            self.workers = try c.decodeIfPresent(Int.self, forKey: .workers)
+            self.maxThroughput = try c.decodeIfPresent(Bool.self, forKey: .maxThroughput) ?? true
+            self.compress = try c.decodeIfPresent(Bool.self, forKey: .compress) ?? true
+            self.cors = try c.decodeIfPresent(Bool.self, forKey: .cors) ?? false
+            self.securityHeaders =
+                try c.decodeIfPresent(Bool.self, forKey: .securityHeaders) ?? false
+            self.accessLog = try c.decodeIfPresent(Bool.self, forKey: .accessLog) ?? false
+            self.rateLimitPerSecond = try c.decodeIfPresent(Int.self, forKey: .rateLimitPerSecond)
+            self.preserveHost = try c.decodeIfPresent(Bool.self, forKey: .preserveHost) ?? true
+            self.trustLoopback = try c.decodeIfPresent(Bool.self, forKey: .trustLoopback) ?? true
+            self.balance = try c.decodeIfPresent(String.self, forKey: .balance) ?? "rr"
+            self.upstreams = try c.decodeIfPresent([String].self, forKey: .upstreams) ?? []
+            self.stripPrefix = try c.decodeIfPresent(String.self, forKey: .stripPrefix)
+            self.staticDir = try c.decodeIfPresent(String.self, forKey: .staticDir)
+            self.notFoundFile = try c.decodeIfPresent(String.self, forKey: .notFoundFile)
+            self.proxyPrefixes = try c.decodeIfPresent([String].self, forKey: .proxyPrefixes) ?? []
+            self.fallbackPrefixes =
+                try c.decodeIfPresent([String].self, forKey: .fallbackPrefixes) ?? []
+            self.pathRoutes = try c.decodeIfPresent([PathRouteSpec].self, forKey: .pathRoutes) ?? []
+            self.acceptRoutes =
+                try c.decodeIfPresent([AcceptRouteSpec].self, forKey: .acceptRoutes) ?? []
+            self.mimeTypes = try c.decodeIfPresent([String: String].self, forKey: .mimeTypes) ?? [:]
+            self.headers = try c.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+            self.health = try c.decodeIfPresent(HealthSpec.self, forKey: .health)
+        }
+    }
+
+    /// Supervised child backend process groups.
+    public var processes: [ProcessSpec]
+    /// HTTP listener sites managed by the stack.
+    public var sites: [SiteSpec]
+
+    /// Creates a new configuration instance.
+    public init(processes: [ProcessSpec] = [], sites: [SiteSpec] = []) {
+        self.processes = processes
+        self.sites = sites
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case processes, sites
+    }
+
+    /// Creates a new configuration instance.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.processes = try c.decodeIfPresent([ProcessSpec].self, forKey: .processes) ?? []
+        self.sites = try c.decodeIfPresent([SiteSpec].self, forKey: .sites) ?? []
+    }
+
+    /// Loads and validates a ``ServiceStack`` JSON file from disk.
+    public static func load(fromFile path: String) throws -> Self {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
+}

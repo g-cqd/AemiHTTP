@@ -184,6 +184,118 @@ struct StaticOrProxyAndHealthTests {
         }
     }
 
+    @Test("pathRoutes route /mcp and exact /; acceptRoutes negotiate text/markdown with Vary")
+    func pathAndAcceptRoutes() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(
+            "ah-agent-routes-\(UUID().uuidString)"
+        )
+        let docsDir = root.appendingPathComponent("docs/swiftui")
+        try fm.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try Data("<h1>static-home</h1>".utf8).write(to: root.appendingPathComponent("index.html"))
+        try Data("<h1>static-doc</h1>".utf8).write(to: docsDir.appendingPathComponent("index.html"))
+
+        let mcpBackend = Router {
+            Route.post("/mcp") { _, _, _ in
+                ServerResponse(HTTPResponse(status: .ok), body: Array("mcp-ok".utf8))
+            }
+        }
+        let agentBackend = Router {
+            Route.get("/") { _, _, _ in
+                ServerResponse(HTTPResponse(status: .ok), body: Array("swift-home".utf8))
+            }
+            Route.get("/.well-known/ai-catalog.json") { _, _, _ in
+                ServerResponse(HTTPResponse(status: .ok), body: Array("ard-ok".utf8))
+            }
+            Route.get("/docs/swiftui/") { _, _, _ in
+                var hdrs = HTTPFields()
+                _ = hdrs.setValue("text/markdown; charset=utf-8", for: .contentType)
+                _ = hdrs.setValue("Accept", for: .vary)
+                return ServerResponse(
+                    HTTPResponse(status: .ok, headerFields: hdrs),
+                    body: Array("# SwiftUI".utf8)
+                )
+            }
+        }
+        try await withServer(mcpBackend) { mcpPort in
+            try await withServer(agentBackend) { agentPort in
+                try await verifyAgentRoutes(root: root, mcpPort: mcpPort, agentPort: agentPort)
+            }
+        }
+    }
+
+    private func verifyAgentRoutes(root: URL, mcpPort: UInt16, agentPort: UInt16) async throws {
+        let primaryProxy = ReverseProxyResponder(
+            upstream: ProxyUpstream(host: "127.0.0.1", port: agentPort)
+        )
+        let mcpProxy = ReverseProxyResponder(
+            upstream: ProxyUpstream(host: "127.0.0.1", port: mcpPort)
+        )
+        let edge = StaticOrProxyResponder(
+            staticFiles: FileResponder(root: root.path, precompressed: true),
+            proxy: primaryProxy,
+            pathRoutes: [
+                .init(prefix: "/mcp", proxy: mcpProxy),
+                .init(prefix: "/.well-known", proxy: primaryProxy),
+                .init(prefix: "/", exact: true, proxy: primaryProxy)
+            ],
+            acceptRoutes: [
+                .init(
+                    mediaType: "text/markdown",
+                    excludedPrefixes: ["/assets", "/api"],
+                    proxy: primaryProxy
+                )
+            ],
+            fallbackProxyPrefixes: ["/docs"]
+        )
+        try await withServer(edge) { edgePort in
+            let client = HTTPClient()
+            defer { Task { await client.shutdown() } }
+
+            let exactHome = try await client.get("http://127.0.0.1:\(edgePort)/")
+            #expect(String(bytes: exactHome.body, encoding: .utf8) == "swift-home")
+
+            let ard = try await client.get(
+                "http://127.0.0.1:\(edgePort)/.well-known/ai-catalog.json"
+            )
+            #expect(String(bytes: ard.body, encoding: .utf8) == "ard-ok")
+
+            let mcpReq = HTTPRequest(
+                method: .post,
+                scheme: "http",
+                authority: "127.0.0.1:\(edgePort)",
+                path: "/mcp"
+            )
+            let mcpResp = try await client.withResponse(mcpReq, body: .bytes(Array("{}".utf8))) {
+                streaming in
+                let text = String(bytes: try await streaming.collect(), encoding: .utf8) ?? ""
+                return (streaming.status, text)
+            }
+            #expect(mcpResp.0 == .ok && mcpResp.1 == "mcp-ok")
+
+            let staticDoc = try await client.get("http://127.0.0.1:\(edgePort)/docs/swiftui/")
+            #expect(String(bytes: staticDoc.body, encoding: .utf8) == "<h1>static-doc</h1>")
+            #expect(staticDoc.headerFields[.vary]?.lowercased().contains("accept") == true)
+
+            var mdHeaders = HTTPFields()
+            _ = mdHeaders.setValue("text/markdown", for: .accept)
+            let mdReq = HTTPRequest(
+                method: .get,
+                scheme: "http",
+                authority: "127.0.0.1:\(edgePort)",
+                path: "/docs/swiftui/",
+                headerFields: mdHeaders
+            )
+            let mdResp = try await client.withResponse(mdReq, body: .empty) { streaming in
+                let text = String(bytes: try await streaming.collect(), encoding: .utf8) ?? ""
+                return (streaming.status, streaming.headerFields[.contentType], text)
+            }
+            #expect(mdResp.0 == .ok && mdResp.2 == "# SwiftUI")
+            #expect(mdResp.1?.contains("text/markdown") == true)
+        }
+    }
+
     private func withServer(
         _ responder: any HTTPResponder,
         body: (UInt16) async throws -> Void

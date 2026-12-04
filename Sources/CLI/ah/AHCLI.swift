@@ -32,6 +32,8 @@ enum AHCLI {
                     try await runServe(serve, common: options.common)
                 case .proxy(let proxy):
                     try await runProxy(proxy, common: options.common)
+                case .stack(let stack):
+                    try await runStack(stack)
             }
         }
         catch {
@@ -100,13 +102,40 @@ enum AHCLI {
                 )
             )
         }
+        let hostPolicy: ReverseProxyResponder.HostPolicy =
+            config.preserveHost ? .preserveIncoming : .rewriteToUpstream
+        let trusted: IPPrefixSet = config.trustLoopback ? .loopback : .none
         let proxy = ReverseProxyResponder(
             upstreams: config.upstreams,
             balancing: config.balancing,
-            hostPolicy: config.preserveHost ? .preserveIncoming : .rewriteToUpstream,
+            hostPolicy: hostPolicy,
             stripPathPrefix: config.stripPrefix,
-            trustedProxies: config.trustLoopback ? .loopback : .none
+            trustedProxies: trusted
         )
+        let pathRoutes = config.pathRoutes.map { spec in
+            StaticOrProxyResponder.PrefixRoute(
+                prefix: spec.prefix,
+                exact: spec.exact,
+                proxy: ReverseProxyResponder(
+                    upstreams: spec.upstreams,
+                    balancing: config.balancing,
+                    hostPolicy: hostPolicy,
+                    trustedProxies: trusted
+                )
+            )
+        }
+        let acceptRoutes = config.acceptRoutes.map { spec in
+            StaticOrProxyResponder.AcceptRoute(
+                mediaType: spec.mediaType,
+                excludedPrefixes: config.acceptExcludePrefixes,
+                proxy: ReverseProxyResponder(
+                    upstreams: spec.upstreams,
+                    balancing: config.balancing,
+                    hostPolicy: hostPolicy,
+                    trustedProxies: trusted
+                )
+            )
+        }
         let core: any HTTPResponder =
             if let staticDir = config.staticDir {
                 StaticOrProxyResponder(
@@ -116,6 +145,8 @@ enum AHCLI {
                         customMIMETypes: config.customMIMETypes
                     ),
                     proxy: proxy,
+                    pathRoutes: pathRoutes,
+                    acceptRoutes: acceptRoutes,
                     alwaysProxyPrefixes: config.proxyPrefixes,
                     fallbackProxyPrefixes: config.fallbackPrefixes,
                     notFoundPage: config.notFoundFile.map {

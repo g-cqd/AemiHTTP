@@ -2,7 +2,7 @@
 //  CLIOptions.swift
 //  ah
 //
-//  Zero-dependency argument parser for `ah` (`serve` and `proxy` subcommands).
+//  Zero-dependency argument parser for `ah` (`serve`, `proxy`, and `stack` subcommands).
 //
 
 internal import Foundation
@@ -40,6 +40,17 @@ struct CLIOptions: Sendable {
         var liveReload = false
     }
 
+    struct PathRouteSpec: Sendable {
+        var prefix: String
+        var exact: Bool
+        var upstreams: [ProxyUpstream]
+    }
+
+    struct AcceptRouteSpec: Sendable {
+        var mediaType: String
+        var upstreams: [ProxyUpstream]
+    }
+
     struct ProxyConfig: Sendable {
         var upstreams: [ProxyUpstream] = []
         var stripPrefix: String?
@@ -50,6 +61,11 @@ struct CLIOptions: Sendable {
         var notFoundFile: String?
         var proxyPrefixes: [String] = []
         var fallbackPrefixes: [String] = []
+        var pathRoutes: [PathRouteSpec] = []
+        var acceptRoutes: [AcceptRouteSpec] = []
+        var acceptExcludePrefixes: [String] = [
+            "/api", "/assets", "/worker", "/data", "/symbols", "/fonts"
+        ]
         var customMIMETypes: [String: String] = [:]
         var extraHeaders: [HTTPField] = []
         var healthPath: String?
@@ -57,10 +73,17 @@ struct CLIOptions: Sendable {
         var healthTimeoutSeconds = 3
     }
 
+    struct StackConfig: Sendable {
+        var configPath: String
+        var watch = true
+        var validateOnly = false
+    }
+
     enum Command: Sendable {
         case help
         case serve(ServeConfig)
         case proxy(ProxyConfig)
+        case stack(StackConfig)
     }
 
     let command: Command
@@ -76,9 +99,12 @@ struct CLIOptions: Sendable {
         "           [--balance p2c|rr] [--health-path /healthz] [--health-interval 10]",
         "           [--static-dir <dir>] [--not-found-file 404.html]",
         "           [--proxy-prefix /api] [--fallback-prefix /docs]",
+        "           [--route /mcp=http://127.0.0.1:3133] [--route-exact /=http://127.0.0.1:3134]",
+        "           [--accept-route text/markdown=http://127.0.0.1:3134]",
         "           [--mime pathOrExt=type] [--header 'Name: Value']",
         "           [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
-        "           [--no-security-headers] [--quiet]"
+        "           [--no-security-headers] [--quiet]",
+        "  ah stack <stack.json> [--no-watch] [--validate]"
     ]
     .joined(separator: "\n")
 
@@ -95,9 +121,48 @@ struct CLIOptions: Sendable {
                 return try parseServe(rest)
             case "proxy":
                 return try parseProxy(rest)
+            case "stack":
+                return try parseStack(rest)
             default:
                 throw ParseError.message("unknown subcommand '\(first)'")
         }
+    }
+
+    static func requireValue(_ args: [String], after index: Int, flag: String) throws -> String {
+        guard index + 1 < args.count else {
+            throw ParseError.message("\(flag) requires a value")
+        }
+        return args[index + 1]
+    }
+
+    private static func parseStack(_ args: [String]) throws -> Self {
+        var configPath: String?
+        var watch = true
+        var validateOnly = false
+        for arg in args {
+            switch arg {
+                case "--no-watch":
+                    watch = false
+                case "--watch":
+                    watch = true
+                case "--validate":
+                    validateOnly = true
+                default:
+                    guard !arg.hasPrefix("-") else {
+                        throw ParseError.message("unknown flag '\(arg)'")
+                    }
+                    configPath = arg
+            }
+        }
+        guard let configPath else {
+            throw ParseError.message("stack requires a JSON config path")
+        }
+        return Self(
+            command: .stack(
+                StackConfig(configPath: configPath, watch: watch, validateOnly: validateOnly)
+            ),
+            common: CommonConfig()
+        )
     }
 
     private static func parseServe(_ args: [String]) throws -> Self {
@@ -145,6 +210,10 @@ struct CLIOptions: Sendable {
                 i += consumed
                 continue
             }
+            if let consumed = try parseProxyRouteFlag(args, index: i, into: &proxy) {
+                i += consumed
+                continue
+            }
             if let consumed = try parseProxyHealthFlag(args, index: i, into: &proxy) {
                 i += consumed
                 continue
@@ -155,112 +224,6 @@ struct CLIOptions: Sendable {
             throw ParseError.message("proxy requires at least one --to http://host:port")
         }
         return Self(command: .proxy(proxy), common: common)
-    }
-
-    private static func requireValue(
-        _ args: [String], after index: Int, flag: String
-    ) throws -> String {
-        guard index + 1 < args.count else {
-            throw ParseError.message("\(flag) requires a value")
-        }
-        return args[index + 1]
-    }
-
-    private static func parseProxyCoreFlag(
-        _ args: [String], index: Int, into proxy: inout ProxyConfig
-    ) throws -> Int? {
-        switch args[index] {
-            case "--to":
-                let raw = try requireValue(args, after: index, flag: "--to")
-                for part in raw.split(separator: ",") {
-                    proxy.upstreams.append(try parseUpstream(String(part)))
-                }
-                return 2
-            case "--strip-prefix":
-                proxy.stripPrefix = try requireValue(args, after: index, flag: "--strip-prefix")
-                return 2
-            case "--preserve-host":
-                proxy.preserveHost = true
-                return 1
-            case "--trust-loopback":
-                proxy.trustLoopback = true
-                return 1
-            case "--balance":
-                let val = try requireValue(args, after: index, flag: "--balance")
-                proxy.balancing = val == "rr" ? .roundRobin : .powerOfTwoChoices
-                return 2
-            default:
-                return nil
-        }
-    }
-
-    private static func parseProxyStaticFlag(
-        _ args: [String], index: Int, into proxy: inout ProxyConfig
-    ) throws -> Int? {
-        switch args[index] {
-            case "--static-dir":
-                proxy.staticDir = try requireValue(args, after: index, flag: "--static-dir")
-                return 2
-            case "--not-found-file":
-                proxy.notFoundFile = try requireValue(args, after: index, flag: "--not-found-file")
-                return 2
-            case "--proxy-prefix":
-                let prefix = try requireValue(args, after: index, flag: "--proxy-prefix")
-                proxy.proxyPrefixes.append(prefix)
-                return 2
-            case "--fallback-prefix":
-                let prefix = try requireValue(args, after: index, flag: "--fallback-prefix")
-                proxy.fallbackPrefixes.append(prefix)
-                return 2
-            case "--mime":
-                let raw = try requireValue(args, after: index, flag: "--mime")
-                guard let eq = raw.firstIndex(of: "=") else {
-                    throw ParseError.message("--mime requires pathOrExt=mime/type")
-                }
-                proxy.customMIMETypes[String(raw[..<eq])] = String(raw[raw.index(after: eq)...])
-                return 2
-            case "--header":
-                let raw = try requireValue(args, after: index, flag: "--header")
-                guard let colon = raw.firstIndex(of: ":") else {
-                    throw ParseError.message("--header requires 'Name: Value'")
-                }
-                let name = String(raw[..<colon]).trimmingCharacters(in: .whitespaces)
-                let value = String(raw[raw.index(after: colon)...])
-                    .trimmingCharacters(in: .whitespaces)
-                guard let fieldName = HTTPFieldName(name),
-                    let field = HTTPField(name: fieldName, value: value)
-                else { throw ParseError.message("invalid HTTP header '\(raw)'") }
-                proxy.extraHeaders.append(field)
-                return 2
-            default:
-                return nil
-        }
-    }
-
-    private static func parseProxyHealthFlag(
-        _ args: [String], index: Int, into proxy: inout ProxyConfig
-    ) throws -> Int? {
-        switch args[index] {
-            case "--health-path":
-                proxy.healthPath = try requireValue(args, after: index, flag: "--health-path")
-                return 2
-            case "--health-interval":
-                let raw = try requireValue(args, after: index, flag: "--health-interval")
-                guard let secs = Int(raw), secs > 0 else {
-                    throw ParseError.message("--health-interval requires positive seconds")
-                }
-                proxy.healthIntervalSeconds = secs
-                return 2
-            case "--health-timeout":
-                let raw = try requireValue(args, after: index, flag: "--health-timeout")
-                guard let secs = Int(raw), secs > 0 else {
-                    throw ParseError.message("--health-timeout requires positive seconds")
-                }
-                proxy.healthTimeoutSeconds = secs
-                return 2
-            default:
-                return nil
-        }
     }
 
     private static func parseCommonFlag(
@@ -297,22 +260,22 @@ struct CLIOptions: Sendable {
     ) throws -> Int? {
         switch args[index] {
             case "--host":
-                guard index + 1 < args.count else {
-                    throw ParseError.message("--host requires a value")
-                }
-                common.host = args[index + 1]
+                common.host = try requireValue(args, after: index, flag: "--host")
             case "--port":
-                guard index + 1 < args.count, let port = UInt16(args[index + 1]) else {
+                let raw = try requireValue(args, after: index, flag: "--port")
+                guard let port = UInt16(raw) else {
                     throw ParseError.message("--port requires a valid TCP port")
                 }
                 common.port = port
             case "--rate-limit":
-                guard index + 1 < args.count, let limit = Int(args[index + 1]), limit > 0 else {
+                let raw = try requireValue(args, after: index, flag: "--rate-limit")
+                guard let limit = Int(raw), limit > 0 else {
                     throw ParseError.message("--rate-limit requires a positive integer")
                 }
                 common.rateLimitPerSecond = limit
             case "--workers":
-                guard index + 1 < args.count, let count = Int(args[index + 1]), count > 0 else {
+                let raw = try requireValue(args, after: index, flag: "--workers")
+                guard let count = Int(raw), count > 0 else {
                     throw ParseError.message("--workers requires a positive integer")
                 }
                 common.workers = count
@@ -320,39 +283,5 @@ struct CLIOptions: Sendable {
                 return nil
         }
         return 2
-    }
-
-    private static func parseUpstream(_ raw: String) throws -> ProxyUpstream {
-        let scheme: String
-        let rest: Substring
-        if raw.hasPrefix("https://") {
-            scheme = "https"
-            rest = raw.dropFirst(8)
-        }
-        else if raw.hasPrefix("http://") {
-            scheme = "http"
-            rest = raw.dropFirst(7)
-        }
-        else {
-            throw ParseError.message("upstream must start with http:// or https://: \(raw)")
-        }
-        let authorityEnd = rest.firstIndex(of: "/") ?? rest.endIndex
-        let authority = rest[..<authorityEnd]
-        let prefix = authorityEnd < rest.endIndex ? String(rest[authorityEnd...]) : ""
-        let defaultPort: UInt16 = scheme == "https" ? 443 : 80
-        if let colon = authority.lastIndex(of: ":"), !authority.hasSuffix("]") {
-            guard let port = UInt16(authority[authority.index(after: colon)...]) else {
-                throw ParseError.message("invalid upstream port in \(raw)")
-            }
-            return ProxyUpstream(
-                scheme: scheme,
-                host: String(authority[..<colon]),
-                port: port,
-                pathPrefix: prefix
-            )
-        }
-        return ProxyUpstream(
-            scheme: scheme, host: String(authority), port: defaultPort, pathPrefix: prefix
-        )
     }
 }

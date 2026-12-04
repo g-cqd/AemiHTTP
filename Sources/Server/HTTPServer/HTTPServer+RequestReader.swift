@@ -356,13 +356,13 @@ extension HTTPServer where C.Duration == Duration {
             }
             switch parseHeadStep(buffer, start: start) {
                 case .parsed(let parsed):
-                    // Resolve the matched route at the head (Phase 1.2/1.4): reject an over-limit
-                    // Content-Length before buffering, cap a chunked body to the route limit during
-                    // framing, and hand a streaming route's body off incrementally (`.streamingHead`).
-                    // The size policy runs HERE — after resolution, matching h2/h3's resolveBodyLimit
-                    // flow — so a route cap REPLACES the global bound (it may raise as well as
-                    // tighten); the parser resolves framing with no size policy of its own. `nil`
-                    // (no router / no per-route cap) falls back to the global maxBodySize.
+                    // Refresh `plan` once the request head actually completes on the wire (G4a):
+                    // on a persistent keep-alive connection, `serveOne` parks in `receive` between
+                    // exchanges, so a `reloadResponder(_:)` landing while the connection was idle
+                    // MUST take effect on the very next request arriving over that socket!
+                    // Capturing the fresh snapshot here preserves audit CR-F12: route match, body
+                    // limit, streaming policy, and handler dispatch all come from this one generation.
+                    plan = DispatchPlan(snapshot: currentSnapshot)
                     plan.match = plan.snapshot.resolver?
                         .match(
                             method: parsed.head.request.method,
