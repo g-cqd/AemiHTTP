@@ -1,18 +1,26 @@
-# HTTP
+# AemiHTTP
 
-A from-scratch, **SwiftNIO-free** HTTP/1.1 · HTTP/2 · HTTP/3 server library for Apple
-platforms **and Linux**, written in Swift 6.4. On Apple platforms it builds directly on
-**Network.framework**; on Linux it runs on an **`epoll`** backbone with a portable
-(vendored-BoringSSL) TLS path — HTTP/3 stays Apple-only (see [Platform support](#platform-support)).
-It is designed to be a small, reusable **API package** that other projects embed.
+A from-scratch, **SwiftNIO-free** HTTP/1.1, HTTP/2, and HTTP/3 server & client library for Apple platforms and Linux, written in Swift 6. On Apple platforms it runs directly on **Network.framework**; on Linux it runs on an **`epoll`** backbone with a portable TLS path (HTTP/3 is Apple-only).
 
-> and CONTINUATION-flood defenses, RFC 9218 priorities), and HTTP/3 (QPACK, WebSocket-over-h3 /
-> RFC 9220) serve end-to-end behind one server runtime: routing result-builder DSL, ~25 middleware
-> (compression in/out, caching, sessions, CORS, rate limiting, problem+json, timeouts …),
-> route-scoped WebSocket with a broadcast hub, streaming request/response bodies, per-route body
-> limits, mutual TLS with the full peer identity as request context, static files with
-> `sendfile(2)` zero-copy on the POSIX backbones, hot certificate/responder reload, and an
-> superseded; remaining gaps (gated perf items, the inactive benchmark drift gate) are tracked,
+## Quick Start
+
+```swift
+import AemiHTTP
+
+let server = HTTPServer {
+    Get("/hello/:name") { request in
+        .ok("Hello, \(request.pathParameter("name") ?? "world")!")
+    }
+}
+
+try await server.listen(host: "127.0.0.1", port: 8080)
+```
+
+## Overview
+
+- **Protocols:** HTTP/1.1 (RFC 9112), HTTP/2 (RFC 9113, HPACK, priorities, flood defenses), HTTP/3 / QUIC (RFC 9114, QPACK, WebSocket over H3 / RFC 9220).
+- **Server & middleware:** Result-builder routing DSL, compression, caching, sessions, CORS, rate limiting, `problem+json`, timeouts, route-scoped WebSocket broadcast hub, streaming request/response bodies, mutual TLS, zero-copy `sendfile(2)` static files, and hot certificate/responder reload.
+- **Modular products:** `AemiHTTP` (umbrella), `HTTPCore` (Foundation-free RFC parsers, SSE decoder, endpoint policy), `HTTPClientSeam` (lightweight streaming request/response seam), `HTTPClient`, `HTTPServer`, `HTTPTransport`, `HTTPTestSupport`.
 
 ## Why
 
