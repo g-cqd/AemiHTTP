@@ -65,7 +65,7 @@ public struct SSEDecoder: Sendable {
         _ chunk: [UInt8],
         into events: inout [DecodedSSEEvent]
     ) throws(SSEError) {
-        try feed(chunk.span, into: &events)
+        try feed(chunk[...], into: &events)
     }
 
     /// Feeds one byte slice, appending completed events into `events`.
@@ -73,26 +73,22 @@ public struct SSEDecoder: Sendable {
         _ chunk: ArraySlice<UInt8>,
         into events: inout [DecodedSSEEvent]
     ) throws(SSEError) {
-        try feed(chunk.span, into: &events)
-    }
-
-    /// Feeds one borrowed byte span, appending completed events into `events`.
-    public mutating func feed(
-        _ chunk: Span<UInt8>,
-        into events: inout [DecodedSSEEvent]
-    ) throws(SSEError) {
-        var start = 0
-        var index = 0
-        if pendingLineFeed, chunk.count > 0 {
+        var start = chunk.startIndex
+        var index = chunk.startIndex
+        let end = chunk.endIndex
+        if pendingLineFeed, index < end {
             pendingLineFeed = false
-            if chunk[0] == 0x0A { (start, index) = (1, 1) }
+            if chunk[index] == 0x0A {
+                start = index + 1
+                index = start
+            }
         }
-        while index < chunk.count {
+        while index < end {
             let byte = chunk[index]
             if byte == 0x0A || byte == 0x0D {
-                try endLine(chunk.extracting(start ..< index), into: &events)
+                try endLine(chunk[start ..< index], into: &events)
                 if byte == 0x0D {
-                    if index + 1 < chunk.count {
+                    if index + 1 < end {
                         if chunk[index + 1] == 0x0A { index += 1 }
                     }
                     else {
@@ -103,11 +99,23 @@ public struct SSEDecoder: Sendable {
             }
             index += 1
         }
-        guard start < chunk.count else { return }
-        guard carry.count + (chunk.count - start) + data.count <= limits.maximumEventBytes else {
+        guard start < end else { return }
+        guard carry.count + (end - start) + data.count <= limits.maximumEventBytes else {
             throw .eventTooLarge(limit: limits.maximumEventBytes)
         }
-        append(chunk.extracting(start ..< chunk.count), to: &carry)
+        carry.append(contentsOf: chunk[start ..< end])
+    }
+
+    /// Feeds one borrowed byte span, appending completed events into `events`.
+    @available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *)
+    public mutating func feed(
+        _ chunk: Span<UInt8>,
+        into events: inout [DecodedSSEEvent]
+    ) throws(SSEError) {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(chunk.count)
+        for index in 0 ..< chunk.count { bytes.append(chunk[index]) }
+        try feed(bytes[...], into: &events)
     }
 
     /// Reports whether the stream ended between events or mid-event.
@@ -116,21 +124,21 @@ public struct SSEDecoder: Sendable {
     }
 
     private mutating func endLine(
-        _ tail: Span<UInt8>,
+        _ tail: ArraySlice<UInt8>,
         into events: inout [DecodedSSEEvent]
     ) throws(SSEError) {
         if carry.isEmpty {
             try process(tail, into: &events)
             return
         }
-        append(tail, to: &carry)
+        carry.append(contentsOf: tail)
         let line = carry
         carry.removeAll(keepingCapacity: true)
-        try process(line.span, into: &events)
+        try process(line[...], into: &events)
     }
 
     private mutating func process(
-        _ raw: Span<UInt8>,
+        _ raw: ArraySlice<UInt8>,
         into events: inout [DecodedSSEEvent]
     ) throws(SSEError) {
         guard raw.count + data.count <= limits.maximumEventBytes else {
@@ -139,53 +147,47 @@ public struct SSEDecoder: Sendable {
         var line = raw
         if atStart {
             atStart = false
-            if line.count >= 3, line[0] == 0xEF, line[1] == 0xBB, line[2] == 0xBF {
-                line = line.extracting(3 ..< line.count)
+            let i0 = line.startIndex
+            if line.count >= 3, line[i0] == 0xEF, line[i0 + 1] == 0xBB, line[i0 + 2] == 0xBF {
+                line = line[(i0 + 3)...]
             }
         }
         if line.isEmpty {
             dispatch(into: &events)
             return
         }
-        var colon = 0
-        while colon < line.count, line[colon] != 0x3A { colon += 1 }
-        let field = line.extracting(0 ..< colon)
-        var valueStart = Swift.min(colon + 1, line.count)
-        if valueStart < line.count, line[valueStart] == 0x20 { valueStart += 1 }
-        let value = line.extracting(valueStart ..< line.count)
-        if matches(field, Self.dataField) {
-            append(value, to: &data)
+        var colon = line.startIndex
+        while colon < line.endIndex, line[colon] != 0x3A { colon += 1 }
+        let field = line[line.startIndex ..< colon]
+        var valueStart = Swift.min(colon + 1, line.endIndex)
+        if valueStart < line.endIndex, line[valueStart] == 0x20 { valueStart += 1 }
+        let value = line[valueStart ..< line.endIndex]
+        if field.elementsEqual(Self.dataField) {
+            data.append(contentsOf: value)
             data.append(0x0A)
             hasData = true
         }
-        else if matches(field, Self.eventField) {
+        else if field.elementsEqual(Self.eventField) {
             name.removeAll(keepingCapacity: true)
-            append(value, to: &name)
+            name.append(contentsOf: value)
         }
-        else if matches(field, Self.idField) {
+        else if field.elementsEqual(Self.idField) {
             remember(id: value)
         }
-        else if matches(field, Self.retryField) {
+        else if field.elementsEqual(Self.retryField) {
             remember(retry: value)
         }
     }
 
-    private mutating func remember(id value: Span<UInt8>) {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(value.count)
-        for index in 0 ..< value.count {
-            let byte = value[index]
-            if byte == 0 { return }
-            bytes.append(byte)
-        }
-        lastEventID = String(decoding: bytes, as: UTF8.self)
+    private mutating func remember(id value: ArraySlice<UInt8>) {
+        guard !value.contains(0) else { return }
+        lastEventID = String(decoding: value, as: UTF8.self)
     }
 
-    private mutating func remember(retry value: Span<UInt8>) {
+    private mutating func remember(retry value: ArraySlice<UInt8>) {
         guard !value.isEmpty, value.count <= 9 else { return }
         var milliseconds = 0
-        for offset in 0 ..< value.count {
-            let byte = value[offset]
+        for byte in value {
             guard byte >= 0x30, byte <= 0x39 else { return }
             milliseconds = milliseconds * 10 + Int(byte - 0x30)
         }
@@ -202,17 +204,6 @@ public struct SSEDecoder: Sendable {
         data.removeLast()
         let eventName = name.isEmpty ? "message" : String(decoding: name, as: UTF8.self)
         events.append(DecodedSSEEvent(name: eventName, data: data))
-    }
-
-    private func matches(_ span: Span<UInt8>, _ bytes: [UInt8]) -> Bool {
-        guard span.count == bytes.count else { return false }
-        for offset in 0 ..< span.count where span[offset] != bytes[offset] { return false }
-        return true
-    }
-
-    private func append(_ span: Span<UInt8>, to target: inout [UInt8]) {
-        target.reserveCapacity(target.count + span.count)
-        for index in 0 ..< span.count { target.append(span[index]) }
     }
 
     private static let dataField = Array("data".utf8)
