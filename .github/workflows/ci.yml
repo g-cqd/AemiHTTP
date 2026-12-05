@@ -37,7 +37,7 @@ jobs:
   # this package's own and runs after it. `.ci/swift-ci local` runs the same checks on a developer's machine.
   ci:
     name: Checks
-    uses: g-cqd/swift-ci/.github/workflows/swift-ci.yml@97c75408f104bf0cf92de487c0f1739fd9b417af # swift-ci 97c7540
+    uses: g-cqd/swift-ci/.github/workflows/swift-ci.yml@5b1df26b36aab9a99d3e50966106cec0d073c125 # swift-ci 5b1df26
     permissions:
       contents: read
       actions: write # a save prunes the caches it replaces
@@ -789,7 +789,7 @@ jobs:
 
   scan:
     name: Code Scanning
-    uses: g-cqd/swift-ci/.github/workflows/code-scanning.yml@97c75408f104bf0cf92de487c0f1739fd9b417af # swift-ci 97c7540
+    uses: g-cqd/swift-ci/.github/workflows/code-scanning.yml@5b1df26b36aab9a99d3e50966106cec0d073c125 # swift-ci 5b1df26
     permissions:
       contents: read
       security-events: write
