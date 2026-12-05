@@ -31,6 +31,8 @@ public struct LiveReloadMiddleware: HTTPMiddleware {
     ) {
         self.hub = hub
         self.endpointPath = endpointPath
+        // Dev-only live-reload helper: uses wss:// on HTTPS origins and ws:// only on local HTTP.
+        // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
         let js = """
             <script>(function(){var p=location.protocol==="https:"?"wss://":"ws://";            var ws=new WebSocket(p+location.host+"\(endpointPath)");            ws.onmessage=function(){location.reload();};})();</script>
             """

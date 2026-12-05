@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup · Install Swift
-        uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9 # v3.0.0-beta.1
+        uses: g-cqd/swift-ci/setup-swift@97c75405f7b4464271fc3e4198ff993b7513c86f # swift-ci 97c7540
         with:
           swift-version: "6.4.1"
 
@@ -48,7 +48,10 @@ jobs:
           sudo apt-get install -y -qq jq nginx curl unzip >/dev/null
           curl -fsSL "https://github.com/hatoo/oha/releases/download/v1.16.0/oha-linux-amd64" -o /tmp/oha
           chmod +x /tmp/oha && sudo mv /tmp/oha /usr/local/bin/oha
-          curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1
+          bun_install="$(mktemp)"
+          curl -fsSL "https://bun.sh/install" -o "$bun_install"
+          bash "$bun_install" >/dev/null 2>&1
+          rm -f "$bun_install"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
           oha --version && go version && rustc --version && nginx -v
 
@@ -59,8 +62,10 @@ jobs:
           ./Benchmarking/Bench/pipelined.sh /tmp/bench-out/linux-pipelined.md
 
       - name: Bench · Fixed-rate & CPU/req comparison (oha)
+        env:
+          INPUT_ROUNDS: ${{ inputs.rounds || '3' }}
         run: |
-          ROUNDS="${{ inputs.rounds || '3' }}" \
+          ROUNDS="$INPUT_ROUNDS" \
           RATE=20000 \
           DURATION=5s \
           SERVERS="ours rust go bun nginx" \
@@ -104,7 +109,10 @@ jobs:
           HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: |
           brew install oha go nginx caddy jq >/dev/null
-          curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1
+          bun_install="$(mktemp)"
+          curl -fsSL "https://bun.sh/install" -o "$bun_install"
+          bash "$bun_install" >/dev/null 2>&1
+          rm -f "$bun_install"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
           oha --version && go version && rustc --version && nginx -v
 
@@ -115,8 +123,10 @@ jobs:
           ./Benchmarking/Bench/pipelined.sh /tmp/bench-out/macos-pipelined.md
 
       - name: Bench · Fixed-rate & CPU/req comparison (oha)
+        env:
+          INPUT_ROUNDS: ${{ inputs.rounds || '3' }}
         run: |
-          ROUNDS="${{ inputs.rounds || '3' }}" \
+          ROUNDS="$INPUT_ROUNDS" \
           RATE=25000 \
           DURATION=5s \
           SERVERS="ours rust go bun nginx caddy" \

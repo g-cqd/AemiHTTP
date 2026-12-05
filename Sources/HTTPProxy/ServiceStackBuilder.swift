@@ -9,7 +9,7 @@
 //
 
 internal import Foundation
-public import HTTPCore
+internal import HTTPCore
 public import HTTPServer
 internal import HTTPTransport
 

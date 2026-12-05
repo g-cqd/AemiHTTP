@@ -179,6 +179,14 @@ public enum DevTLSIdentity {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["openssl"] + arguments
+        // Scrub inherited environment to a minimal allowlist so untrusted variables never reach openssl.
+        var cleanEnv: [String: String] = [:]
+        for key in ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"] {
+            if let value = ProcessInfo.processInfo.environment[key] {
+                cleanEnv[key] = value
+            }
+        }
+        process.environment = cleanEnv
         let output = Pipe()
         let errors = Pipe()
         process.standardOutput = output
@@ -189,10 +197,16 @@ public enum DevTLSIdentity {
         catch {
             throw TransportError.tlsConfigurationFailed("could not launch openssl: \(error)")
         }
+        let watchdog = DispatchWorkItem {
+            if process.isRunning { process.terminate() }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 30, execute: watchdog)
         // Drain before waiting so a large write cannot deadlock against a full pipe buffer.
         let stdout = output.fileHandleForReading.readDataToEndOfFile()
         let stderr = errors.fileHandleForReading.readDataToEndOfFile()
+        // nosemgrep: swift-process-wait-without-deadline
         process.waitUntilExit()
+        watchdog.cancel()
         guard process.terminationStatus == 0 else {
             throw TransportError.tlsConfigurationFailed(
                 "openssl \(arguments.first ?? "") failed: "

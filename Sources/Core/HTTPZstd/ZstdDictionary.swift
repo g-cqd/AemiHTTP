@@ -32,14 +32,14 @@ public final class ZstdDictionary: @unchecked Sendable {
             }
             return unsafe chttpzstd_cdict_create(base, buf.count, Int32(level))
         }
-        guard let cd else { throw .corrupt }
+        guard let cd = unsafe cd else { throw .corrupt }
         let dd: OpaquePointer? = bytes.withUnsafeBufferPointer { buf in
             guard let base = buf.baseAddress else {
                 return nil
             }
             return unsafe chttpzstd_ddict_create(base, buf.count)
         }
-        guard let dd else {
+        guard let dd = unsafe dd else {
             unsafe chttpzstd_cdict_free(cd)
             throw .corrupt
         }
