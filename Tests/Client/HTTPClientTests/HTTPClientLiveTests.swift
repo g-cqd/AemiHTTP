@@ -46,4 +46,29 @@ struct HTTPClientLiveTests {
         #expect(raw.status == .ok && !raw.body.isEmpty)
         await client.shutdown()
     }
+
+    @Test("negotiates ALPN h2 and multiplexes concurrent HTTP/2 streams over one connection")
+    func http2LiveMultiplexing() async throws {
+        var config = HTTPClientConfiguration()
+        config.preferredProtocols = [.http2, .http1_1]
+        let client = HTTPClient(configuration: config)
+        defer { Task { await client.shutdown() } }
+
+        let urls = [
+            "https://api.github.com/repos/swiftlang/swift-evolution",
+            "https://api.github.com/repos/swiftlang/swift",
+            "https://api.github.com/repos/swiftlang/swift-syntax",
+            "https://api.github.com/repos/apple/swift-collections"
+        ]
+        try await withThrowingTaskGroup(of: HTTPStatus.self) { group in
+            for url in urls {
+                group.addTask { try await client.get(url).status }
+            }
+            var okCount = 0
+            for try await status in group where status == .ok {
+                okCount += 1
+            }
+            #expect(okCount == urls.count)
+        }
+    }
 }

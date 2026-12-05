@@ -2,14 +2,24 @@
 //  HTTPConnectionPool.swift
 //  HTTPClient
 //
-//  Per-origin HTTP/1.1 keep-alive pool: at most `maxConnectionsPerHost` connections (idle + leased)
-//  per origin, further leases wait FIFO; idle connections are reused LIFO (warmest first) and
-//  expire after `idleTimeout`.
+//  Per-origin connection pool supporting both:
+//    • HTTP/2 multiplexed connections (shared concurrently across up to `peerMaxConcurrentStreams`,
+//      discovered via TLS ALPN `"h2"` with single-flight first dial to prevent thundering-herd dials).
+//    • HTTP/1.1 keep-alive connections (at most `maxConnectionsPerHost` idle + leased per origin,
+//      LIFO warm reuse, idle expiry).
 //
 
+internal import HTTPCore
 internal import HTTPTLS
 
-/// Per-origin keep-alive connection pool with a per-origin connection ceiling.
+/// A leased handle returned by ``HTTPConnectionPool/acquire(_:)``: either a shared multiplexed
+/// HTTP/2 driver or an exclusively leased HTTP/1.1 keep-alive connection.
+enum PooledConnection: Sendable {
+    case http1(HTTPClientConnection, fresh: Bool)
+    case http2(HTTP2ClientDriver, fresh: Bool)
+}
+
+/// Per-origin connection pool supporting multiplexed HTTP/2 and keep-alive HTTP/1.1.
 actor HTTPConnectionPool {
     private struct IdleEntry {
         let connection: HTTPClientConnection
@@ -20,33 +30,86 @@ actor HTTPConnectionPool {
         var idle: [IdleEntry] = []
         var leased = 0
         var waiters: [CheckedContinuation<Void, Never>] = []
+        var h2Drivers: [HTTP2ClientDriver] = []
+        var h2DialInFlight = false
+        var h2DialWaiters: [CheckedContinuation<Void, Never>] = []
     }
 
     private let configuration: HTTPClientConfiguration
+    private let limits: HTTPLimits
     private var origins: [HTTPOrigin: OriginState] = [:]
     private var lastGlobalSweep = ContinuousClock.now
     private var anchors: TLSTrustAnchors?
     private var anchorsLoaded = false
     private var isShutDown = false
 
-    init(configuration: HTTPClientConfiguration) {
+    init(configuration: HTTPClientConfiguration, limits: HTTPLimits = .default) {
         self.configuration = configuration
+        self.limits = limits
         self.anchors = configuration.trustAnchors
         self.anchorsLoaded = configuration.trustAnchors != nil
     }
 
-    /// Leases a connection to `origin`: a warm idle one when available (`fresh == false`), else a new
-    /// dial once the origin is under its ceiling.
+    private var offersHTTP2: Bool {
+        configuration.preferredProtocols.contains(.http2)
+    }
+
+    private var alpnOffers: [String] {
+        var list: [String] = []
+        for proto in configuration.preferredProtocols where proto == .http2 || proto == .http1_1 {
+            if !list.contains(proto.rawValue) { list.append(proto.rawValue) }
+        }
+        return list.isEmpty ? ["http/1.1"] : list
+    }
+
+    /// Acquires either a shared multiplexed HTTP/2 driver or an exclusively leased HTTP/1.1 connection.
+    func acquire(_ origin: HTTPOrigin) async throws -> PooledConnection {
+        guard !isShutDown else { throw HTTPClientError.connectionClosed }
+
+        if origin.isSecure, offersHTTP2 {
+            // 1. Reuse an existing open HTTP/2 driver if one has stream capacity.
+            if let existing = await findReadyH2Driver(for: origin) {
+                return .http2(existing, fresh: false)
+            }
+            // 2. If another task is already performing the first ALPN dial for this origin, wait once
+            //    so 20 cold concurrent requests coalesce onto one HTTP/2 connection instead of dialing 20 sockets.
+            if origins[origin]?.h2DialInFlight == true {
+                await withCheckedContinuation { continuation in
+                    origins[origin, default: OriginState()].h2DialWaiters.append(continuation)
+                }
+                try Task.checkCancellation()
+                guard !isShutDown else { throw HTTPClientError.connectionClosed }
+                if let existing = await findReadyH2Driver(for: origin) {
+                    return .http2(existing, fresh: false)
+                }
+            }
+        }
+
+        // 3. Fall through to lease an idle HTTP/1.1 connection or dial a new TCP+TLS connection.
+        let (connection, fresh, promotedH2) = try await leaseOrDial(origin)
+        if let driver = promotedH2 {
+            return .http2(driver, fresh: true)
+        }
+        return .http1(connection, fresh: fresh)
+    }
+
+    /// Leases an HTTP/1.1 connection directly (for callers requiring exclusive HTTP/1.1).
     func lease(_ origin: HTTPOrigin) async throws -> (HTTPClientConnection, fresh: Bool) {
+        let (conn, fresh, _) = try await leaseOrDial(origin, allowH2Promotion: false)
+        return (conn, fresh)
+    }
+
+    private func leaseOrDial(
+        _ origin: HTTPOrigin,
+        allowH2Promotion: Bool = true
+    ) async throws -> (HTTPClientConnection, fresh: Bool, promotedH2: HTTP2ClientDriver?) {
         guard !isShutDown else {
             throw HTTPClientError.connectionClosed
         }
         let ceiling = max(1, configuration.maxConnectionsPerHost)
         while true {
-            // No suspension between reading and writing `origins[origin]`: the actor may interleave
-            // other leases/releases at any await, so state is never carried across one.
             let now = ContinuousClock.now
-            var expired = sweepExpiredOrigins(excluding: origin, at: now)
+            let expired = sweepExpiredOrigins(excluding: origin, at: now)
             var reused: HTTPClientConnection?
             var state = origins[origin, default: OriginState()]
             while reused == nil, let entry = state.idle.popLast() {
@@ -54,22 +117,33 @@ actor HTTPConnectionPool {
                     reused = entry.connection
                 }
                 else {
-                    expired.append(entry.connection)
+                    // expired handled below
+                    Task { await entry.connection.close() }
                 }
             }
             let canDial = reused == nil && state.leased < ceiling
             if reused != nil || canDial {
                 state.leased += 1
             }
+            let markH2Dial =
+                canDial && allowH2Promotion && origin.isSecure && offersHTTP2
+                && !state.h2DialInFlight
+            if markH2Dial {
+                state.h2DialInFlight = true
+            }
             origins[origin] = state
             for connection in expired {
                 Task { await connection.close() }
             }
             if let reused {
-                return (reused, false)
+                return (reused, false, nil)
             }
             if canDial {
-                break
+                return try await finishDial(
+                    origin: origin,
+                    allowH2Promotion: allowH2Promotion,
+                    markedH2Dial: markH2Dial
+                )
             }
             await withCheckedContinuation { continuation in
                 origins[origin, default: OriginState()].waiters.append(continuation)
@@ -79,22 +153,86 @@ actor HTTPConnectionPool {
                 throw HTTPClientError.connectionClosed
             }
         }
+    }
+
+    private func finishDial(
+        origin: HTTPOrigin,
+        allowH2Promotion: Bool,
+        markedH2Dial: Bool
+    ) async throws -> (HTTPClientConnection, fresh: Bool, promotedH2: HTTP2ClientDriver?) {
         do {
             let anchors = origin.isSecure ? trustAnchors() : nil
+            let offers = (allowH2Promotion && origin.isSecure) ? alpnOffers : ["http/1.1"]
             let connection = try await HTTPClientConnection.open(
                 origin: origin,
                 anchors: anchors,
+                alpnProtocols: offers,
                 addressFilter: configuration.connectAddressFilter
             )
-            return (connection, true)
+            if allowH2Promotion, await connection.negotiatedALPN == "h2" {
+                let driver = HTTP2ClientDriver(
+                    origin: origin, connection: connection, limits: limits)
+                do {
+                    try await driver.start()
+                }
+                catch {
+                    await driver.close()
+                    throw error
+                }
+                // HTTP/2 driver is shared (not an exclusive HTTP/1.1 lease) — register & wake coalesced waiters.
+                releaseSlot(origin)
+                var state = origins[origin, default: OriginState()]
+                state.h2Drivers.append(driver)
+                let waiters = markedH2Dial ? state.h2DialWaiters : []
+                if markedH2Dial {
+                    state.h2DialInFlight = false
+                    state.h2DialWaiters.removeAll()
+                }
+                origins[origin] = state
+                for waiter in waiters { waiter.resume() }
+                return (connection, true, driver)
+            }
+            if markedH2Dial {
+                wakeH2DialWaiters(for: origin)
+            }
+            return (connection, true, nil)
         }
         catch {
+            if markedH2Dial {
+                wakeH2DialWaiters(for: origin)
+            }
             releaseSlot(origin)
             throw error
         }
     }
 
-    /// Returns `connection`: kept idle when reusable and under the idle cap, else closed.
+    private func findReadyH2Driver(for origin: HTTPOrigin) async -> HTTP2ClientDriver? {
+        guard let drivers = origins[origin]?.h2Drivers, !drivers.isEmpty else { return nil }
+        var live: [HTTP2ClientDriver] = []
+        var chosen: HTTP2ClientDriver?
+        for driver in drivers {
+            if await driver.canOpenStream {
+                live.append(driver)
+                if chosen == nil { chosen = driver }
+            }
+            else if await driver.activeStreams > 0 {
+                live.append(driver)
+            }
+        }
+        origins[origin]?.h2Drivers = live
+        return chosen
+    }
+
+    private func wakeH2DialWaiters(for origin: HTTPOrigin) {
+        guard var state = origins[origin] else { return }
+        state.h2DialInFlight = false
+        let waiters = state.h2DialWaiters
+        state.h2DialWaiters.removeAll()
+        origins[origin] = state
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// Returns an HTTP/1.1 `connection`: kept idle when reusable and under the idle cap, else closed.
     func release(_ connection: HTTPClientConnection) async {
         let origin = connection.origin
         let reusable = await connection.isReusable
@@ -113,14 +251,18 @@ actor HTTPConnectionPool {
         releaseSlot(origin)
     }
 
-    /// Closes every idle connection and refuses further leases.
+    /// Closes every idle HTTP/1.1 connection and every active HTTP/2 driver, refusing further acquires.
     func shutdown() async {
         isShutDown = true
         let idle = origins.values.flatMap(\.idle).map(\.connection)
+        let h2 = origins.values.flatMap(\.h2Drivers)
         let waiters = origins.values.flatMap(\.waiters)
+        let h2Waiters = origins.values.flatMap(\.h2DialWaiters)
         origins.removeAll()
         for waiter in waiters { waiter.resume() }
+        for waiter in h2Waiters { waiter.resume() }
         for connection in idle { await connection.close() }
+        for driver in h2 { await driver.close() }
     }
 
     private func releaseSlot(_ origin: HTTPOrigin) {
@@ -134,8 +276,6 @@ actor HTTPConnectionPool {
         origins[origin] = state
     }
 
-    /// Periodically reaps expired idle sockets across all other origins so origins visited once
-    /// do not leak open descriptors until shutdown.
     private func sweepExpiredOrigins(
         excluding current: HTTPOrigin, at now: ContinuousClock.Instant
     ) -> [HTTPClientConnection] {
@@ -156,7 +296,8 @@ actor HTTPConnectionPool {
                 }
                 return false
             }
-            if other.idle.isEmpty, other.leased == 0, other.waiters.isEmpty {
+            if other.idle.isEmpty, other.leased == 0, other.waiters.isEmpty, other.h2Drivers.isEmpty
+            {
                 origins.removeValue(forKey: key)
             }
             else if other.idle.count != before {

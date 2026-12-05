@@ -14,6 +14,9 @@ internal import AemiKernel
 struct HTTP2FrameWriter {
     private var output: [UInt8] = []
 
+    /// Appends raw unframed octets (such as the 24-octet client connection preface, RFC 9113 §3.4).
+    mutating func writeRaw(_ bytes: [UInt8]) { output.append(contentsOf: bytes) }
+
     /// Hands the queued octets to the caller and leaves the buffer empty — a swap, not a CoW copy.
     mutating func drain() -> [UInt8] {
         var drained: [UInt8] = []

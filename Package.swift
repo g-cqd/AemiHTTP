@@ -375,7 +375,8 @@ let package = Package(
         .target(
             name: "HTTPClient",
             dependencies: [
-                "HTTPCore", "HTTP1", "HTTPTLS", "HTTPTLSRSA", "HTTPTransport", "HTTPDeflate",
+                "HTTPCore", "HTTP1", "HTTP2", "HTTP3", "HTTPTLS", "HTTPTLSRSA", "HTTPTransport",
+                "HTTPDeflate",
                 "HTTPZstd", "HTTPConcurrency"
             ],
             path: "Sources/Client/HTTPClient"

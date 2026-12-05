@@ -27,6 +27,8 @@ actor HTTPClientConnection {
     var isReusable = true
     /// Exchanges completed on this connection (0 for a fresh dial).
     var completedExchanges = 0
+    /// Negotiated TLS ALPN protocol (`"h2"`, `"http/1.1"`, or `nil`).
+    private(set) var negotiatedALPN: String?
 
     private static let readChunk = 64 * 1_024
 
@@ -41,6 +43,7 @@ actor HTTPClientConnection {
     static func open(
         origin: HTTPOrigin,
         anchors: TLSTrustAnchors?,
+        alpnProtocols: [String] = ["h2", "http/1.1"],
         addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
     ) async throws -> HTTPClientConnection {
         let transport: any TransportConnection
@@ -65,7 +68,7 @@ actor HTTPClientConnection {
             throw HTTPClientError.tlsFailed("no trust anchors available")
         }
         var configuration = TLSClientConfiguration(serverName: origin.host, trustRootsDER: [])
-        configuration.alpnProtocols = ["http/1.1"]
+        configuration.alpnProtocols = alpnProtocols
         configuration.certificateVerifier = TLSRSACertificateVerifier()
         let connection = HTTPClientConnection(
             origin: origin,
@@ -98,7 +101,8 @@ actor HTTPClientConnection {
                 }
                 for event in try await session.receive(bytes) {
                     switch event {
-                        case .handshakeCompleted:
+                        case .handshakeCompleted(let params):
+                            negotiatedALPN = params.alpnProtocol
                             completed = true
                         case .applicationData(let data):
                             plaintext.append(contentsOf: data)
@@ -188,6 +192,13 @@ actor HTTPClientConnection {
         }
         isReusable = false
         return false
+    }
+
+    /// Hands off all buffered plaintext octets (used when upgrading a fresh TLS connection to HTTP/2).
+    func drainPlaintext() -> [UInt8] {
+        var out: [UInt8] = []
+        swap(&out, &plaintext)
+        return out
     }
 
     /// Drops the first `count` buffered octets (a consumed message).

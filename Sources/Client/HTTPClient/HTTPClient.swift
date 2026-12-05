@@ -1,3 +1,8 @@
+internal import HTTP1
+internal import HTTP2
+internal import HTTPConcurrency
+public import HTTPCore
+
 //
 //  HTTPClient.swift
 //  HTTPClient
@@ -8,10 +13,6 @@
 //  (zstd, gzip, deflate), deadlines, one retry of idempotent requests on stale keep-alive
 //  connections, and policy-filtered redirects.
 //
-
-internal import HTTP1
-internal import HTTPConcurrency
-public import HTTPCore
 
 /// An outbound HTTP/1.1 client with per-origin keep-alive pooling.
 public final class HTTPClient: Sendable {
@@ -28,12 +29,13 @@ public final class HTTPClient: Sendable {
     /// Creates a client; connections are opened lazily per origin.
     public init(configuration: HTTPClientConfiguration = HTTPClientConfiguration()) {
         self.configuration = configuration
-        self.pool = HTTPConnectionPool(configuration: configuration)
         let bodyBound = max(1, configuration.maxResponseBodyBytes)
-        self.limits = HTTPLimits.default.with { draft in
+        let builtLimits = HTTPLimits.default.with { draft in
             draft.maxBodySize = bodyBound
             draft.maxDecompressedBodySize = bodyBound
         }
+        self.limits = builtLimits
+        self.pool = HTTPConnectionPool(configuration: configuration, limits: builtLimits)
     }
 
     /// Fetches `url` (`http` / `https`, absolute) with `headers`.
@@ -94,8 +96,49 @@ public final class HTTPClient: Sendable {
         var attempt = 0
         while true {
             attempt += 1
-            let (connection, fresh) = try await withDeadline(configuration.connectTimeout) {
-                try await self.pool.lease(origin)
+            let acquired = try await withDeadline(configuration.connectTimeout) {
+                try await self.pool.acquire(origin)
+            }
+            if case .http2(let driver, let fresh) = acquired {
+                let wireRequest = preparedRequest(
+                    request, origin: origin, forBufferedExchange: false)
+                let (streamID, h2Head, channel):
+                    (
+                        HTTP2StreamID, HTTP2ClientDriver.StreamHead, PullChunkChannel
+                    )
+                do {
+                    (streamID, h2Head, channel) = try await driver.startStream(
+                        request: wireRequest,
+                        body: body
+                    )
+                }
+                catch {
+                    let stale = (error as? HTTPClientError) == .connectionClosed
+                    if stale, !fresh, canRetryStale, attempt == 1 {
+                        continue
+                    }
+                    throw error
+                }
+                let response = HTTPClientStreamingResponse(
+                    status: h2Head.status,
+                    headerFields: h2Head.headerFields
+                ) {
+                    try await channel.next()
+                }
+                do {
+                    let result = try await handler(response)
+                    if !channel.isComplete {
+                        await driver.cancelStream(streamID)
+                    }
+                    return result
+                }
+                catch {
+                    await driver.cancelStream(streamID)
+                    throw error
+                }
+            }
+            guard case .http1(let connection, let fresh) = acquired else {
+                throw HTTPClientError.connectionClosed
             }
             let (head, initialReader): (ResponseHead, HTTPClientConnection.BodyReaderState)
             do {
@@ -291,37 +334,86 @@ public final class HTTPClient: Sendable {
 
     /// One exchange on a pooled connection; an idempotent request that finds a reused keep-alive
     /// connection already closed by the server is retried once on a fresh dial (RFC 9112 §9.3.1).
+    private func preparedRequest(
+        _ request: HTTPRequest,
+        origin: HTTPOrigin,
+        forBufferedExchange: Bool
+    ) -> HTTPRequest {
+        var fields = request.headerFields
+        fields.removeAll(named: .host)
+        if !fields.contains(.userAgent) {
+            _ = fields.append(configuration.userAgent, for: .userAgent)
+        }
+        if forBufferedExchange, configuration.automaticDecompression,
+            !fields.contains(.acceptEncoding)
+        {
+            _ = fields.append(ContentCodings.acceptEncoding, for: .acceptEncoding)
+        }
+        return HTTPRequest(
+            method: request.method,
+            scheme: origin.scheme,
+            authority: request.headerFields[.host] ?? origin.hostHeader,
+            path: request.path,
+            headerFields: fields
+        )
+    }
+
     private func perform(
         _ request: HTTPRequest,
         body: [UInt8],
         origin: HTTPOrigin
     ) async throws -> HTTPClientConnection.RawResponse {
-        let bytes = try serialize(request, body: body, origin: origin)
+        let wireRequest = preparedRequest(request, origin: origin, forBufferedExchange: true)
         let idempotent = [.get, .head, .put, .delete, .options].contains(request.method)
         var attempt = 0
         while true {
             attempt += 1
-            let (connection, fresh) = try await withDeadline(configuration.connectTimeout) {
-                try await self.pool.lease(origin)
+            let acquired = try await withDeadline(configuration.connectTimeout) {
+                try await self.pool.acquire(origin)
             }
-            do {
-                let raw = try await connection.exchange(
-                    bytes,
-                    method: request.method,
-                    limits: limits
-                )
-                await pool.release(connection)
-                return raw
-            }
-            catch {
-                connection.abort()
-                await connection.close()
-                await pool.release(connection)
-                let stale = (error as? HTTPClientError) == .connectionClosed
-                if stale, !fresh, idempotent, attempt == 1 {
-                    continue
-                }
-                throw error
+            switch acquired {
+                case .http2(let driver, let fresh):
+                    do {
+                        let res = try await driver.exchange(
+                            wireRequest,
+                            body: body,
+                            maxBodyBytes: limits.maxBodySize
+                        )
+                        let head: ResponseHead = (
+                            response: HTTPResponse(status: res.status, headerFields: res.headers),
+                            version: HTTPVersion(major: 2, minor: 0),
+                            framing: .none
+                        )
+                        return HTTPClientConnection.RawResponse(head: head, body: res.body)
+                    }
+                    catch {
+                        let stale = (error as? HTTPClientError) == .connectionClosed
+                        if stale, !fresh, idempotent, attempt == 1 {
+                            continue
+                        }
+                        throw error
+                    }
+                case .http1(let connection, let fresh):
+                    let bytes = try serialize(request, body: body, origin: origin)
+                    do {
+                        let raw = try await connection.exchange(
+                            bytes,
+                            method: request.method,
+                            limits: limits
+                        )
+                        await pool.release(connection)
+                        return raw
+                    }
+                    catch {
+                        connection.abort()
+                        await connection.close()
+                        await pool.release(connection)
+                        let stale = (error as? HTTPClientError) == .connectionClosed
+                        if stale, !fresh, idempotent, attempt == 1 {
+                            continue
+                        }
+                        throw error
+                    }
             }
         }
     }

@@ -9,6 +9,16 @@
 public import HTTPTLS
 public import HTTPTransport
 
+/// Wire protocol preference for ``HTTPClient`` connections.
+public enum HTTPClientProtocol: String, Sendable, Equatable, Hashable {
+    /// HTTP/1.1 (RFC 9112) over TCP / TLS 1.3.
+    case http1_1 = "http/1.1"
+    /// HTTP/2 (RFC 9113) negotiated via TLS ALPN `"h2"`.
+    case http2 = "h2"
+    /// HTTP/3 (RFC 9114) over QUIC (`ALPN "h3"`).
+    case http3 = "h3"
+}
+
 /// The outbound policy of an ``HTTPClient``.
 public struct HTTPClientConfiguration: Sendable {
     /// Sent as `User-Agent` unless the request carries one.
@@ -47,6 +57,9 @@ public struct HTTPClientConfiguration: Sendable {
     public var trustAnchors: TLSTrustAnchors?
     /// Outbound middlewares executed outermost-first around every buffered `execute` call.
     public var middleware: [any HTTPClientMiddleware] = []
+    /// Preferred HTTP wire protocols in order of preference (default: HTTP/2 over TLS ALPN,
+    /// falling back transparently to HTTP/1.1). Add `.http3` to enable HTTP/3 over QUIC.
+    public var preferredProtocols: [HTTPClientProtocol] = [.http2, .http1_1]
 
     /// Creates the default configuration.
     public init() {
