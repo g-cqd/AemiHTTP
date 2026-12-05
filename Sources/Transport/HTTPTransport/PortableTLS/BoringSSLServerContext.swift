@@ -55,22 +55,22 @@
         /// ``release()`` cannot free the `SSL_CTX` under us; the new `SSL` then retains
         /// the context it handshakes with.
         func makeEngine(connectionID: TransportConnectionID) -> PortableTLSEngine? {
-            _ = unsafe CHTTPBoringSSL_SSL_CTX_up_ref(pointer)
-            let ssl = unsafe CHTTPBoringSSL_SSL_new(pointer)
-            unsafe CHTTPBoringSSL_SSL_CTX_free(pointer)
+            _ = unsafe SSL_CTX_up_ref(pointer)
+            let ssl = unsafe SSL_new(pointer)
+            unsafe SSL_CTX_free(pointer)
             guard let ssl = unsafe ssl else {
                 return nil
             }
             // Memory BIOs: SSL reads ciphertext from `readBIO`, writes ciphertext to
             // `writeBIO`; the connection pumps both to/from the non-blocking socket.
             // `SSL_set_bio` transfers ownership (both are freed by `SSL_free`).
-            guard let readBIO = unsafe CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()),
-                let writeBIO = unsafe CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem())
+            guard let readBIO = unsafe BIO_new(BIO_s_mem()),
+                let writeBIO = unsafe BIO_new(BIO_s_mem())
             else {
-                unsafe CHTTPBoringSSL_SSL_free(ssl)
+                unsafe SSL_free(ssl)
                 return nil
             }
-            unsafe CHTTPBoringSSL_SSL_set_bio(ssl, readBIO, writeBIO)
+            unsafe SSL_set_bio(ssl, readBIO, writeBIO)
             return unsafe PortableTLSEngine(
                 ssl: ssl, readBIO: readBIO, writeBIO: writeBIO, connectionID: connectionID
             )
@@ -78,7 +78,7 @@
 
         /// Releases the transport's reference to the `SSL_CTX`; live `SSL`s keep theirs.
         func release() {
-            unsafe CHTTPBoringSSL_SSL_CTX_free(pointer)
+            unsafe SSL_CTX_free(pointer)
         }
     }
 

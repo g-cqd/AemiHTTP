@@ -149,12 +149,12 @@
         static func makeClient(
             descriptor: Int32
         ) throws -> (ssl: OpaquePointer, context: OpaquePointer) {
-            let method = CHTTPBoringSSL_TLS_client_method()
-            let context = try #require(CHTTPBoringSSL_SSL_CTX_new(method))
-            CHTTPBoringSSL_SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
+            let method = TLS_client_method()
+            let context = try #require(SSL_CTX_new(method))
+            SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(context) == 0)
-            let ssl = try #require(CHTTPBoringSSL_SSL_new(context))
-            CHTTPBoringSSL_SSL_set_fd(ssl, descriptor)
+            let ssl = try #require(SSL_new(context))
+            SSL_set_fd(ssl, descriptor)
             return (ssl, context)
         }
 
@@ -183,7 +183,7 @@
             var window = [UInt8](repeating: 0, count: 32 * 1_024)
             while collected.count < limit {
                 let count = window.withUnsafeMutableBytes {
-                    Int(CHTTPBoringSSL_SSL_read(ssl, $0.baseAddress, Int32($0.count)))
+                    Int(SSL_read(ssl, $0.baseAddress, Int32($0.count)))
                 }
                 guard count > 0 else {
                     break

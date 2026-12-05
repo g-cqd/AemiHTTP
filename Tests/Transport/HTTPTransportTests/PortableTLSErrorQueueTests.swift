@@ -125,8 +125,8 @@
         func libraryClearsTheQueueItself(_ call: ClassifiedTLSCall) throws {
             let session = try Self.makeAcceptStateSession()
             defer {
-                CHTTPBoringSSL_SSL_free(session)
-                CHTTPBoringSSL_ERR_clear_error()  // leave the thread as clean as we found it
+                SSL_free(session)
+                ERR_clear_error()  // leave the thread as clean as we found it
             }
             Self.poison()
 
@@ -136,10 +136,10 @@
             // `ssl_reset_error_state` on entry, the poison is still here and this goes red — which is
             // precisely when `PortableTLSEngine.clearThreadErrorQueue()` becomes load-bearing.
             #expect(
-                CHTTPBoringSSL_ERR_peek_error() == 0,
+                ERR_peek_error() == 0,
                 "\(call) left a neighbour's error on the queue for SSL_get_error to read"
             )
-            #expect(CHTTPBoringSSL_SSL_get_error(session, result) == SSL_ERROR_WANT_READ)
+            #expect(SSL_get_error(session, result) == SSL_ERROR_WANT_READ)
         }
 
         @Test(
@@ -149,19 +149,19 @@
         func splitClassificationInheritsInterimErrors(_ call: ClassifiedTLSCall) throws {
             let session = try Self.makeAcceptStateSession()
             defer {
-                CHTTPBoringSSL_SSL_free(session)
-                CHTTPBoringSSL_ERR_clear_error()
+                SSL_free(session)
+                ERR_clear_error()
             }
             // The call itself is healthy: nothing fed to the read BIO, so it waits on the peer.
             let result = Self.performRaw(call, on: session)
-            #expect(CHTTPBoringSSL_SSL_get_error(session, result) == SSL_ERROR_WANT_READ)
+            #expect(SSL_get_error(session, result) == SSL_ERROR_WANT_READ)
             // Interim work on this thread — another connection's failed handshake, in the gap a
             // call/classify split would leave open. `SSL_get_error` peeks the per-THREAD queue
             // before it reads this session's own state (`ssl_lib.cc:1180`), so the classification
             // now reports the neighbour's fatal error for a session that only wanted more bytes.
             Self.poison()
             #expect(
-                CHTTPBoringSSL_SSL_get_error(session, result) == SSL_ERROR_SSL,
+                SSL_get_error(session, result) == SSL_ERROR_SSL,
                 """
                 \(call): a split classification no longer inherits the thread's interim errors — \
                 the premise behind the engine's one-acquisition call+classify pairing has moved
@@ -179,11 +179,11 @@
             var engine = try Self.makeAcceptStateEngine()
             defer {
                 engine.release()
-                CHTTPBoringSSL_ERR_clear_error()
+                ERR_clear_error()
             }
             Self.poison()
             #expect(
-                CHTTPBoringSSL_ERR_peek_error() != 0,
+                ERR_peek_error() != 0,
                 "the queue was not actually poisoned, so this asserts nothing"
             )
 
@@ -204,7 +204,7 @@
         func cleanQueueClassifiesTheSameWay(_ call: ClassifiedTLSCall) throws {
             var engine = try Self.makeAcceptStateEngine()
             defer { engine.release() }
-            CHTTPBoringSSL_ERR_clear_error()
+            ERR_clear_error()
             // Without this, a `.wantRead` above could be read as "this call never consults the queue"
             // rather than "the queue was empty by the time it did"; with it, the only variable left
             // between the two tests is the poison.
@@ -223,7 +223,7 @@
         /// Deliberately not `ERR_LIB_SYS`, which `SSL_get_error` maps to `SSL_ERROR_SYSCALL` instead
         /// and would exercise a different arm.
         private static func poison() {
-            CHTTPBoringSSL_ERR_put_error(
+            ERR_put_error(
                 Int32(ERR_LIB_SSL),
                 0,
                 Int32(SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE),
@@ -237,14 +237,14 @@
             var scratch = [UInt8](repeating: 0, count: 64)
             switch call {
                 case .acceptHandshake:
-                    return CHTTPBoringSSL_SSL_accept(ssl)
+                    return SSL_accept(ssl)
                 case .decrypt:
                     return scratch.withUnsafeMutableBytes { raw in
-                        CHTTPBoringSSL_SSL_read(ssl, raw.baseAddress, Int32(raw.count))
+                        SSL_read(ssl, raw.baseAddress, Int32(raw.count))
                     }
                 case .encrypt:
                     return scratch.withUnsafeBytes { raw in
-                        CHTTPBoringSSL_SSL_write(ssl, raw.baseAddress, Int32(raw.count))
+                        SSL_write(ssl, raw.baseAddress, Int32(raw.count))
                     }
             }
         }
@@ -252,8 +252,8 @@
         /// A server-side engine in accept state over two empty memory BIOs — no socket, no peer.
         private static func makeAcceptStateEngine() throws -> PortableTLSEngine {
             let ssl = try makeAcceptStateSession()
-            let readBIO = try #require(CHTTPBoringSSL_SSL_get_rbio(ssl))
-            let writeBIO = try #require(CHTTPBoringSSL_SSL_get_wbio(ssl))
+            let readBIO = try #require(SSL_get_rbio(ssl))
+            let writeBIO = try #require(SSL_get_wbio(ssl))
             return PortableTLSEngine(
                 ssl: ssl,
                 readBIO: readBIO,
@@ -270,9 +270,9 @@
         private static func makeAcceptStateSession() throws -> OpaquePointer {
             let identity = try DevTLSIdentity.selfSigned()
             let context = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_server_method()))
+                SSL_CTX_new(TLS_server_method()))
             // The `SSL` retains the context, so dropping our reference here leaves exactly one owner.
-            defer { CHTTPBoringSSL_SSL_CTX_free(context) }
+            defer { SSL_CTX_free(context) }
             #expect(CHTTPBoringSSLShims_set_min_proto_version(context, Int32(TLS1_3_VERSION)) == 1)
             let loaded = identity.pkcs12.withUnsafeBufferPointer { buffer in
                 CHTTPBoringSSLShims_use_pkcs12(
@@ -281,12 +281,12 @@
             }
             #expect(loaded == 1)
 
-            let ssl = try #require(CHTTPBoringSSL_SSL_new(context))
+            let ssl = try #require(SSL_new(context))
             // `SSL_set_bio` takes ownership of both, so `SSL_free` frees them too.
-            let readBIO = try #require(CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()))
-            let writeBIO = try #require(CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()))
-            CHTTPBoringSSL_SSL_set_bio(ssl, readBIO, writeBIO)
-            CHTTPBoringSSL_SSL_set_accept_state(ssl)
+            let readBIO = try #require(BIO_new(BIO_s_mem()))
+            let writeBIO = try #require(BIO_new(BIO_s_mem()))
+            SSL_set_bio(ssl, readBIO, writeBIO)
+            SSL_set_accept_state(ssl)
             return ssl
         }
     }

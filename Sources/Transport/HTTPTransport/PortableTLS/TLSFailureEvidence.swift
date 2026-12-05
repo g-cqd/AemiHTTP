@@ -72,7 +72,7 @@
             var entries: [String] = []
             entries.reserveCapacity(queueEntryCeiling)
             while entries.count < queueEntryCeiling {
-                let code = CHTTPBoringSSL_ERR_get_error()
+                let code = ERR_get_error()
                 guard code != 0 else {
                     break
                 }
@@ -105,7 +105,7 @@
                 }
                 // SE-0458 (ADR 0009): unsafe by the pointer parameter. The function writes at most
                 // `raw.count` octets including the NUL it guarantees, and nothing escapes.
-                _ = unsafe CHTTPBoringSSL_ERR_error_string_n(code, base, raw.count)
+                _ = unsafe ERR_error_string_n(code, base, raw.count)
             }
             let octets = buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:))
             // `err.h` promises ASCII, but a rendering is evidence, not data — never trap over it.

@@ -81,16 +81,16 @@
             // still detectable, which a run of identical octets would hide.
             let payload = (0 ..< Self.payloadOctets).map { UInt8(($0 &* 31 &+ 7) & 0xFF) }
             let clientContext = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method()))
-            CHTTPBoringSSL_SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
+                SSL_CTX_new(TLS_client_method()))
+            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
             // `SSL` access is confined to the single background closure below, so the non-Sendable
             // `OpaquePointer` is safe to hand it — `nonisolated(unsafe)` states that invariant.
-            nonisolated(unsafe) let clientSSL = try #require(CHTTPBoringSSL_SSL_new(clientContext))
-            CHTTPBoringSSL_SSL_set_fd(clientSSL, clientDescriptor)
+            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
+            SSL_set_fd(clientSSL, clientDescriptor)
             defer {
-                CHTTPBoringSSL_SSL_free(clientSSL)
-                CHTTPBoringSSL_SSL_CTX_free(clientContext)
+                SSL_free(clientSSL)
+                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 
@@ -99,7 +99,7 @@
             let probe = (0 ..< Self.probeOctets).map { UInt8(($0 &* 13 &+ 3) & 0xFF) }
             DispatchQueue.global()
                 .async {
-                    guard CHTTPBoringSSL_SSL_connect(clientSSL) == 1 else {
+                    guard SSL_connect(clientSSL) == 1 else {
                         return
                     }
                     // Stay silent long enough for the server's send to fill the socket and park with
@@ -108,7 +108,7 @@
                     // still observes the same interleaving.
                     usleep(300_000)
                     _ = probe.withUnsafeBytes {
-                        CHTTPBoringSSL_SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
+                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
                     }
                     readBack.record(Self.drain(clientSSL, upTo: want))
                 }
@@ -153,21 +153,21 @@
             )
 
             let clientContext = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method()))
-            CHTTPBoringSSL_SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
+                SSL_CTX_new(TLS_client_method()))
+            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
             // Confined to the background closure below, as in the test above.
-            nonisolated(unsafe) let clientSSL = try #require(CHTTPBoringSSL_SSL_new(clientContext))
-            CHTTPBoringSSL_SSL_set_fd(clientSSL, clientDescriptor)
+            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
+            SSL_set_fd(clientSSL, clientDescriptor)
             let probe = Array("interleave".utf8)
             let echoed = AsyncEventProbe<[UInt8]>()
             DispatchQueue.global()
                 .async {
-                    guard CHTTPBoringSSL_SSL_connect(clientSSL) == 1 else {
+                    guard SSL_connect(clientSSL) == 1 else {
                         return echoed.record([])
                     }
                     _ = probe.withUnsafeBytes {
-                        CHTTPBoringSSL_SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
+                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
                     }
                     echoed.record(Self.drain(clientSSL, upTo: probe.count))
                 }
@@ -186,8 +186,8 @@
             let echoes = try await echoed.wait(forAtLeast: 1)
             #expect(echoes.first == probe)
             await connection.close()
-            CHTTPBoringSSL_SSL_free(clientSSL)
-            CHTTPBoringSSL_SSL_CTX_free(clientContext)
+            SSL_free(clientSSL)
+            SSL_CTX_free(clientContext)
             _ = close(clientDescriptor)
         }
 
@@ -210,14 +210,14 @@
             )
 
             let clientContext = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method()))
-            CHTTPBoringSSL_SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
+                SSL_CTX_new(TLS_client_method()))
+            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
-            nonisolated(unsafe) let clientSSL = try #require(CHTTPBoringSSL_SSL_new(clientContext))
-            CHTTPBoringSSL_SSL_set_fd(clientSSL, clientDescriptor)
+            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
+            SSL_set_fd(clientSSL, clientDescriptor)
             defer {
-                CHTTPBoringSSL_SSL_free(clientSSL)
-                CHTTPBoringSSL_SSL_CTX_free(clientContext)
+                SSL_free(clientSSL)
+                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 
@@ -228,11 +228,11 @@
             let written = AsyncEventProbe<Int>()
             DispatchQueue.global(qos: .userInitiated)
                 .async {
-                    guard CHTTPBoringSSL_SSL_connect(clientSSL) == 1 else {
+                    guard SSL_connect(clientSSL) == 1 else {
                         return written.record(-1)
                     }
                     let count = payload.withUnsafeBytes {
-                        Int(CHTTPBoringSSL_SSL_write(clientSSL, $0.baseAddress, Int32($0.count)))
+                        Int(SSL_write(clientSSL, $0.baseAddress, Int32($0.count)))
                     }
                     written.record(count)
                 }

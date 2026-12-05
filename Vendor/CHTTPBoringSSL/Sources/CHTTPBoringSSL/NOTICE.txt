@@ -10,5 +10,5 @@ Vendoring process
   CHTTPBoringSSL_boringssl_prefix_symbols*.h symbol-prefix headers, per-architecture assembly, and the
   executable-stack guards) derives from the Apache-2.0 licensed vendoring process of
   apple/swift-nio-ssl (https://github.com/apple/swift-nio-ssl), re-namespaced from CNIOBoringSSL to
-  CHTTPBoringSSL. swift-nio-ssl is NOT a build- or run-time dependency of this package; only BoringSSL
-  itself is vendored here.
+  CHTTPBoringSSL by scripts/vendor-boringssl.sh. swift-nio-ssl is NOT a build- or run-time dependency
+  of this package; only BoringSSL itself is vendored here.

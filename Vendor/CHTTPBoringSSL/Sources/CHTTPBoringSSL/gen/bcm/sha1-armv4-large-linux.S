@@ -5,8 +5,6 @@
 #include <CHTTPBoringSSL_asm_base.h>
 
 #if !defined(OPENSSL_NO_ASM) && defined(OPENSSL_ARM) && defined(__ELF__)
-#include <CHTTPBoringSSL_arm_arch.h>
-
 .text
 #if defined(__thumb2__)
 .syntax	unified

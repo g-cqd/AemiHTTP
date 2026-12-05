@@ -227,24 +227,24 @@
                     &patience,
                     socklen_t(MemoryLayout<timeval>.size)
                 )
-                guard let context = CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method())
+                guard let context = SSL_CTX_new(TLS_client_method())
                 else {
                     return false
                 }
-                defer { CHTTPBoringSSL_SSL_CTX_free(context) }
-                CHTTPBoringSSL_SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
+                defer { SSL_CTX_free(context) }
+                SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
                 _ = CHTTPBoringSSLShims_set_client_alpn(context)
-                guard let ssl = CHTTPBoringSSL_SSL_new(context) else {
+                guard let ssl = SSL_new(context) else {
                     return false
                 }
-                defer { CHTTPBoringSSL_SSL_free(ssl) }
-                CHTTPBoringSSL_SSL_set_fd(ssl, descriptor)
-                guard CHTTPBoringSSL_SSL_connect(ssl) == 1 else {
+                defer { SSL_free(ssl) }
+                SSL_set_fd(ssl, descriptor)
+                guard SSL_connect(ssl) == 1 else {
                     return true  // refused before the client even finished its flight
                 }
                 var probe: UInt8 = 0
                 let outcome = withUnsafeMutableBytes(of: &probe) { raw in
-                    CHTTPBoringSSL_SSL_read(ssl, raw.baseAddress, 1)
+                    SSL_read(ssl, raw.baseAddress, 1)
                 }
                 return outcome <= 0  // the alert; app data would mean the server accepted
             }
@@ -308,7 +308,7 @@
                 DispatchQueue.global(qos: .userInitiated)
                     .async {
                         defer { done.signal() }
-                        guard CHTTPBoringSSL_SSL_connect(ssl) == 1 else {
+                        guard SSL_connect(ssl) == 1 else {
                             return
                         }
                         var offset = 0
@@ -316,14 +316,14 @@
                             let end = min(offset + max(1, pieceOctets), bytes.count)
                             let piece = Array(bytes[offset ..< end])
                             _ = piece.withUnsafeBytes {
-                                CHTTPBoringSSL_SSL_write(ssl, $0.baseAddress, Int32($0.count))
+                                SSL_write(ssl, $0.baseAddress, Int32($0.count))
                             }
                             offset = end
                             if pauseMicros > 0 {
                                 usleep(pauseMicros)
                             }
                         }
-                        _ = CHTTPBoringSSL_SSL_shutdown(ssl)
+                        _ = SSL_shutdown(ssl)
                     }
             }
 
@@ -332,8 +332,8 @@
                 if startedClient {
                     _ = finished.wait(timeout: .now() + .seconds(10))
                 }
-                CHTTPBoringSSL_SSL_free(client.ssl)
-                CHTTPBoringSSL_SSL_CTX_free(client.context)
+                SSL_free(client.ssl)
+                SSL_CTX_free(client.context)
                 _ = close(clientDescriptor)
                 serverContext.release()
                 loop.stop()

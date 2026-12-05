@@ -43,10 +43,10 @@
 
         @Test("capture renders the queued entry, the connection, and the thread — then drains")
         func captureRendersThePoisonedQueue() {
-            defer { CHTTPBoringSSL_ERR_clear_error() }
+            defer { ERR_clear_error() }
             // The exact entry of the field report this hook exists for: library 16 (`ERR_LIB_SSL`),
             // reason `PEER_DID_NOT_RETURN_A_CERTIFICATE`.
-            CHTTPBoringSSL_ERR_put_error(
+            ERR_put_error(
                 Int32(ERR_LIB_SSL),
                 0,
                 Int32(SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE),
@@ -66,16 +66,16 @@
             #expect(evidence.description.contains("connection 41"))
             #expect(evidence.description.contains("thread "))
             #expect(
-                CHTTPBoringSSL_ERR_peek_error() == 0,
+                ERR_peek_error() == 0,
                 "capture must drain what it renders — a left-over entry would smear the next failure"
             )
         }
 
         @Test("capture is bounded — at most 8 entries drained, oldest first")
         func captureIsBounded() {
-            defer { CHTTPBoringSSL_ERR_clear_error() }
+            defer { ERR_clear_error() }
             for _ in 0 ..< 12 {
-                CHTTPBoringSSL_ERR_put_error(
+                ERR_put_error(
                     Int32(ERR_LIB_SSL),
                     0,
                     Int32(SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE),
@@ -103,7 +103,7 @@
             var engine = try Self.makeEngineFacingAnHTTPClient()
             defer {
                 engine.release()
-                CHTTPBoringSSL_ERR_clear_error()
+                ERR_clear_error()
             }
 
             let outcome = call.drive(&engine)
@@ -127,19 +127,19 @@
         /// selection, so no identity needs loading.
         private static func makeEngineFacingAnHTTPClient() throws -> PortableTLSEngine {
             let context = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_server_method()))
+                SSL_CTX_new(TLS_server_method()))
             // The `SSL` retains the context, so dropping our reference here leaves exactly one owner.
-            defer { CHTTPBoringSSL_SSL_CTX_free(context) }
-            let ssl = try #require(CHTTPBoringSSL_SSL_new(context))
+            defer { SSL_CTX_free(context) }
+            let ssl = try #require(SSL_new(context))
             // `SSL_set_bio` takes ownership of both, so `SSL_free` (via `release()`) frees them too.
-            let readBIO = try #require(CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()))
-            let writeBIO = try #require(CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()))
-            CHTTPBoringSSL_SSL_set_bio(ssl, readBIO, writeBIO)
-            CHTTPBoringSSL_SSL_set_accept_state(ssl)
+            let readBIO = try #require(BIO_new(BIO_s_mem()))
+            let writeBIO = try #require(BIO_new(BIO_s_mem()))
+            SSL_set_bio(ssl, readBIO, writeBIO)
+            SSL_set_accept_state(ssl)
 
             let flight = Array("GET / HTTP/1.1\r\n\r\n".utf8)
             let fed = flight.withUnsafeBytes { raw in
-                CHTTPBoringSSL_BIO_write(readBIO, raw.baseAddress, Int32(raw.count))
+                BIO_write(readBIO, raw.baseAddress, Int32(raw.count))
             }
             #expect(fed == Int32(flight.count))
 

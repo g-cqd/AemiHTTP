@@ -291,7 +291,7 @@
                 DispatchQueue.global(qos: .userInitiated)
                     .async {
                         defer { done.signal() }
-                        guard CHTTPBoringSSL_SSL_connect(ssl) == 1 else {
+                        guard SSL_connect(ssl) == 1 else {
                             return
                         }
                         var offset = 0
@@ -299,7 +299,7 @@
                             let end = min(offset + max(1, pieceOctets), bytes.count)
                             let piece = Array(bytes[offset ..< end])
                             _ = piece.withUnsafeBytes {
-                                CHTTPBoringSSL_SSL_write(ssl, $0.baseAddress, Int32($0.count))
+                                SSL_write(ssl, $0.baseAddress, Int32($0.count))
                             }
                             offset = end
                             if pauseMicros > 0 {
@@ -309,7 +309,7 @@
                         if thenClose {
                             // RFC 8446 §6.1: close_notify is what turns the server's next `SSL_read`
                             // into a clean end of stream rather than an abrupt transport error.
-                            _ = CHTTPBoringSSL_SSL_shutdown(ssl)
+                            _ = SSL_shutdown(ssl)
                         }
                     }
             }
@@ -322,8 +322,8 @@
                     // long ago or the connection is already torn down under it.
                     _ = finished.wait(timeout: .now() + .seconds(10))
                 }
-                CHTTPBoringSSL_SSL_free(client.ssl)
-                CHTTPBoringSSL_SSL_CTX_free(client.context)
+                SSL_free(client.ssl)
+                SSL_CTX_free(client.context)
                 _ = close(clientDescriptor)
                 serverContext.release()
                 loop.stop()

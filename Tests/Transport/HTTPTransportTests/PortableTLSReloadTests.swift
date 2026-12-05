@@ -97,22 +97,22 @@
         private static func handshakeLeafCN(port: UInt16) -> String? {
             let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
             guard descriptor >= 0,
-                let context = CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method())
+                let context = SSL_CTX_new(TLS_client_method())
             else {
                 return nil
             }
-            defer { CHTTPBoringSSL_SSL_CTX_free(context) }
-            CHTTPBoringSSL_SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
-            guard let ssl = CHTTPBoringSSL_SSL_new(context) else {
+            defer { SSL_CTX_free(context) }
+            SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
+            guard let ssl = SSL_new(context) else {
                 _ = close(descriptor)
                 return nil
             }
             defer {
-                CHTTPBoringSSL_SSL_free(ssl)
+                SSL_free(ssl)
                 _ = close(descriptor)
             }
-            CHTTPBoringSSL_SSL_set_fd(ssl, descriptor)
-            guard CHTTPBoringSSL_SSL_connect(ssl) == 1 else {
+            SSL_set_fd(ssl, descriptor)
+            guard SSL_connect(ssl) == 1 else {
                 return nil
             }
             return PortableTLSLoopback.peerSubject(of: ssl)

@@ -59,32 +59,32 @@
                 .async {
                     let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
                     guard descriptor >= 0,
-                        let context = CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method())
+                        let context = SSL_CTX_new(TLS_client_method())
                     else {
                         return
                     }
-                    defer { CHTTPBoringSSL_SSL_CTX_free(context) }
-                    CHTTPBoringSSL_SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
+                    defer { SSL_CTX_free(context) }
+                    SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
                     _ = CHTTPBoringSSLShims_set_client_alpn(context)
-                    guard let ssl = CHTTPBoringSSL_SSL_new(context) else {
+                    guard let ssl = SSL_new(context) else {
                         _ = close(descriptor)
                         return
                     }
                     defer {
-                        CHTTPBoringSSL_SSL_free(ssl)
+                        SSL_free(ssl)
                         _ = close(descriptor)
                     }
-                    CHTTPBoringSSL_SSL_set_fd(ssl, descriptor)
-                    guard CHTTPBoringSSL_SSL_connect(ssl) == 1 else {
+                    SSL_set_fd(ssl, descriptor)
+                    guard SSL_connect(ssl) == 1 else {
                         return
                     }
                     let ping = [UInt8]("ping".utf8)
                     _ = ping.withUnsafeBytes {
-                        CHTTPBoringSSL_SSL_write(ssl, $0.baseAddress, Int32($0.count))
+                        SSL_write(ssl, $0.baseAddress, Int32($0.count))
                     }
                     var buffer = [UInt8](repeating: 0, count: 64)
                     let count = buffer.withUnsafeMutableBytes {
-                        CHTTPBoringSSL_SSL_read(ssl, $0.baseAddress, Int32($0.count))
+                        SSL_read(ssl, $0.baseAddress, Int32($0.count))
                     }
                     if count > 0 {
                         buffer.removeLast(buffer.count - Int(count))

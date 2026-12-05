@@ -246,7 +246,7 @@
                 DispatchQueue.global(qos: .userInitiated)
                     .async {
                         defer { done.signal() }
-                        guard CHTTPBoringSSL_SSL_connect(ssl) == 1 else {
+                        guard SSL_connect(ssl) == 1 else {
                             return sink.record([])
                         }
                         gate.wait()
@@ -272,8 +272,8 @@
                     _ = close(bodyDescriptor)
                 }
                 try? FileManager.default.removeItem(at: bodyURL)
-                CHTTPBoringSSL_SSL_free(peer.ssl)
-                CHTTPBoringSSL_SSL_CTX_free(peer.context)
+                SSL_free(peer.ssl)
+                SSL_CTX_free(peer.context)
                 _ = close(clientDescriptor)
                 serverContext.release()
                 loop.stop()

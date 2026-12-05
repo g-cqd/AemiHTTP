@@ -156,10 +156,10 @@
                 return false
             }
             defer {
-                CHTTPBoringSSL_SSL_free(client.ssl)
-                CHTTPBoringSSL_SSL_CTX_free(client.context)
+                SSL_free(client.ssl)
+                SSL_CTX_free(client.context)
             }
-            return CHTTPBoringSSL_SSL_connect(client.ssl) == 1
+            return SSL_connect(client.ssl) == 1
         }
     }
 

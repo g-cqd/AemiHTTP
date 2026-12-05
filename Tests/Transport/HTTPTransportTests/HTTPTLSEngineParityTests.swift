@@ -160,11 +160,11 @@
             DispatchQueue.global()
                 .async {
                     defer { finished.record(()) }
-                    guard CHTTPBoringSSL_SSL_connect(clientSSL) == 1 else {
+                    guard SSL_connect(clientSSL) == 1 else {
                         return
                     }
                     _ = head.withUnsafeBytes {
-                        CHTTPBoringSSL_SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
+                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
                     }
                 }
             try await connection.performHandshake()
@@ -183,8 +183,8 @@
             #expect(connection.ciphertextScratchBytes < 16_384)
             await connection.close()
             _ = try await finished.wait(forAtLeast: 1)
-            CHTTPBoringSSL_SSL_free(client.ssl)
-            CHTTPBoringSSL_SSL_CTX_free(client.context)
+            SSL_free(client.ssl)
+            SSL_CTX_free(client.context)
             _ = close(pair.client)
         }
     }

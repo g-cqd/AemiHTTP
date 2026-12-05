@@ -219,13 +219,13 @@
                 .async {
                     let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
                     guard descriptor >= 0,
-                        let context = CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method())
+                        let context = SSL_CTX_new(TLS_client_method())
                     else {
                         return
                     }
-                    defer { CHTTPBoringSSL_SSL_CTX_free(context) }
+                    defer { SSL_CTX_free(context) }
                     // Trust the dev self-signed server certificate (test only).
-                    CHTTPBoringSSL_SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
+                    SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
                     _ = CHTTPBoringSSLShims_set_client_alpn(context)
                     if let identity {
                         _ = identity.pkcs12.withUnsafeBufferPointer { buffer in
@@ -237,16 +237,16 @@
                             )
                         }
                     }
-                    guard let ssl = CHTTPBoringSSL_SSL_new(context) else {
+                    guard let ssl = SSL_new(context) else {
                         _ = close(descriptor)
                         return
                     }
                     defer {
-                        CHTTPBoringSSL_SSL_free(ssl)
+                        SSL_free(ssl)
                         _ = close(descriptor)
                     }
-                    CHTTPBoringSSL_SSL_set_fd(ssl, descriptor)
-                    _ = CHTTPBoringSSL_SSL_connect(ssl)
+                    SSL_set_fd(ssl, descriptor)
+                    _ = SSL_connect(ssl)
                     // Hold the connection briefly so the server captures the subject before teardown.
                     usleep(200_000)
                 }

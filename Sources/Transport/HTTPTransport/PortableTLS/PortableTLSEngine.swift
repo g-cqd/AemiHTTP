@@ -94,9 +94,9 @@
         /// failure it is describing (``TLSFailureEvidence``); never read on the happy path.
         private let connectionID: TransportConnectionID
         /// Ciphertext IN: raw socket bytes are `BIO_write`-fed here for `SSL_read` to decrypt.
-        private let readBIO: UnsafeMutablePointer<BIO>
+        private let readBIO: OpaquePointer
         /// Ciphertext OUT: `SSL_write`/handshake leave ciphertext here for us to drain to the socket.
-        private let writeBIO: UnsafeMutablePointer<BIO>
+        private let writeBIO: OpaquePointer
 
         /// Decrypted bytes `SSL_read` produces, sized to what this peer sends (ADD-P2).
         private var plaintext = ReceiveScratch()
@@ -118,8 +118,8 @@
 
         init(
             ssl: OpaquePointer,
-            readBIO: UnsafeMutablePointer<BIO>,
-            writeBIO: UnsafeMutablePointer<BIO>,
+            readBIO: OpaquePointer,
+            writeBIO: OpaquePointer,
             connectionID: TransportConnectionID
         ) {
             unsafe self.ssl = ssl
@@ -149,7 +149,7 @@
         /// first call; later calls continue the handshake after each BIO pump.
         mutating func acceptHandshake() -> Outcome {
             clearThreadErrorQueue()
-            let result = unsafe CHTTPBoringSSL_SSL_accept(ssl)
+            let result = unsafe SSL_accept(ssl)
             guard result != 1 else {
                 return .produced(1)
             }
@@ -194,7 +194,7 @@
             // octets, and does not escape this closure.
             let count = unsafe plaintext.read(ceiling: max(1, ceiling)) { raw in
                 let room = Int32(clamping: raw.count)
-                return unsafe Int(CHTTPBoringSSL_SSL_read(ssl, raw.baseAddress, room))
+                return unsafe Int(SSL_read(ssl, raw.baseAddress, room))
             }
             guard count <= 0 else {
                 // `sink` is the caller's accumulator, never this engine's storage, so the append
@@ -219,7 +219,7 @@
             // SE-0458 (ADR 0009): unsafe by the closure's pointer parameter; the pointer is used only
             // for the duration of the call and does not escape.
             let written = bytes.withUnsafeBytes { raw -> Int32 in
-                unsafe CHTTPBoringSSL_SSL_write(
+                unsafe SSL_write(
                     ssl,
                     raw.baseAddress?.advanced(by: offset),
                     Int32(clamping: raw.count - offset)
@@ -235,7 +235,7 @@
 
         /// Whether any ciphertext is still owed to the socket, staged or queued in ``writeBIO``.
         func hasUnsentCiphertext() -> Bool {
-            unsafe (!staged.isEmpty || CHTTPBoringSSL_BIO_ctrl_pending(writeBIO) > 0)
+            unsafe (!staged.isEmpty || BIO_ctrl_pending(writeBIO) > 0)
         }
 
         /// Advances the outbound pump by one step, returning `false` once nothing is owed.
@@ -282,7 +282,7 @@
             let produced = Int32(clamping: count)
             inbound.received(count)
                 .withUnsafeBytes { raw in
-                    _ = unsafe CHTTPBoringSSL_BIO_write(readBIO, raw.baseAddress, produced)
+                    _ = unsafe BIO_write(readBIO, raw.baseAddress, produced)
                 }
             return true
         }
@@ -297,7 +297,7 @@
                 return
             }
             isReleased = true
-            unsafe CHTTPBoringSSL_SSL_free(ssl)
+            unsafe SSL_free(ssl)
         }
 
         // MARK: - Internals
@@ -309,7 +309,7 @@
         /// that sends a small response holds a small one (CWE-400 — idle residency set by demonstrated
         /// need, not by the worst case).
         private mutating func stage() {
-            let pending = unsafe CHTTPBoringSSL_BIO_ctrl_pending(writeBIO)
+            let pending = unsafe BIO_ctrl_pending(writeBIO)
             guard pending > 0 else {
                 return
             }
@@ -321,7 +321,7 @@
             // `raw.count` octets into storage sized on the line above, and nothing escapes.
             let moved = outbound.withUnsafeMutableBytes { raw in
                 unsafe Int(
-                    CHTTPBoringSSL_BIO_read(writeBIO, raw.baseAddress, Int32(clamping: raw.count))
+                    BIO_read(writeBIO, raw.baseAddress, Int32(clamping: raw.count))
                 )
             }
             staged = 0 ..< max(0, moved)
@@ -351,7 +351,7 @@
         /// NOT clear the queue for you. The test pins the premise so the day it stops holding is a red
         /// build rather than a 1-in-12 mystery.
         private func clearThreadErrorQueue() {
-            CHTTPBoringSSL_ERR_clear_error()
+            ERR_clear_error()
         }
 
         /// Classifies a non-positive `SSL_*` result through `SSL_get_error`.
@@ -367,7 +367,7 @@
         /// (`ssl_reset_error_state`, `ssl_lib.cc:79`). Every retryable outcome returns before the
         /// capture, so the ordinary path drains nothing and allocates nothing.
         private func classify(_ result: Int32, in call: StaticString) -> Outcome {
-            switch unsafe CHTTPBoringSSL_SSL_get_error(ssl, result) {
+            switch unsafe SSL_get_error(ssl, result) {
                 case SSL_ERROR_WANT_READ:
                     .wantRead
                 case SSL_ERROR_WANT_WRITE:

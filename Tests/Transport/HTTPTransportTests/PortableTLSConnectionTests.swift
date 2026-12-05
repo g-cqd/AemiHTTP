@@ -62,27 +62,27 @@
 
             // Client side: a raw libssl peer that handshakes, sends "ping", and records the echo it reads.
             let clientContext = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method()))
+                SSL_CTX_new(TLS_client_method()))
             // Trust the dev self-signed leaf (test only).
-            CHTTPBoringSSL_SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
+            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
             // `SSL` access is confined to the single background closure below, so the non-Sendable
             // `OpaquePointer` is safe to hand it — `nonisolated(unsafe)` states that invariant.
-            nonisolated(unsafe) let clientSSL = try #require(CHTTPBoringSSL_SSL_new(clientContext))
-            CHTTPBoringSSL_SSL_set_fd(clientSSL, clientDescriptor)
+            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
+            SSL_set_fd(clientSSL, clientDescriptor)
             let echoed = AsyncEventProbe<[UInt8]>()
             DispatchQueue.global()
                 .async {
-                    guard CHTTPBoringSSL_SSL_connect(clientSSL) == 1 else {
+                    guard SSL_connect(clientSSL) == 1 else {
                         return
                     }
                     let ping = [UInt8]("ping".utf8)
                     _ = ping.withUnsafeBytes {
-                        CHTTPBoringSSL_SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
+                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
                     }
                     var buffer = [UInt8](repeating: 0, count: 64)
                     let count = buffer.withUnsafeMutableBytes {
-                        CHTTPBoringSSL_SSL_read(clientSSL, $0.baseAddress, Int32($0.count))
+                        SSL_read(clientSSL, $0.baseAddress, Int32($0.count))
                     }
                     if count > 0 {
                         buffer.removeLast(buffer.count - Int(count))
@@ -90,8 +90,8 @@
                     }
                 }
             defer {
-                CHTTPBoringSSL_SSL_free(clientSSL)
-                CHTTPBoringSSL_SSL_CTX_free(clientContext)
+                SSL_free(clientSSL)
+                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 
@@ -138,20 +138,20 @@
 
             // Client side: handshake, then go silent — the server's next receive parks indefinitely.
             let clientContext = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method()))
-            CHTTPBoringSSL_SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
+                SSL_CTX_new(TLS_client_method()))
+            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
             // `SSL` access is confined to the single background closure below (see the echo test).
-            nonisolated(unsafe) let clientSSL = try #require(CHTTPBoringSSL_SSL_new(clientContext))
-            CHTTPBoringSSL_SSL_set_fd(clientSSL, clientDescriptor)
+            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
+            SSL_set_fd(clientSSL, clientDescriptor)
             DispatchQueue.global()
                 .async {
-                    _ = CHTTPBoringSSL_SSL_connect(clientSSL)
+                    _ = SSL_connect(clientSSL)
                     // Say nothing: the point is a receive parked behind an idle peer.
                 }
             defer {
-                CHTTPBoringSSL_SSL_free(clientSSL)
-                CHTTPBoringSSL_SSL_CTX_free(clientContext)
+                SSL_free(clientSSL)
+                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 

@@ -25,7 +25,7 @@
         /// Builds the server `SSL_CTX` from `tls` — the default identity plus, when ``sniIdentities``
         /// is non-empty, a per-server-name context and an SNI selection callback (RFC 6066 §3).
         ///
-        /// The caller owns the returned (default) context and must `CHTTPBoringSSL_SSL_CTX_free` it once no live `SSL`
+        /// The caller owns the returned (default) context and must `SSL_CTX_free` it once no live `SSL`
         /// references it; freeing it also releases the SNI registry and its per-name contexts.
         static func serverContext(_ tls: TransportTLS) throws -> OpaquePointer {
             let context = try unsafe makeContext(identity: .from(tls), tls: tls)
@@ -46,12 +46,12 @@
                         unsafe CHTTPBoringSSLShims_add_sni_context(context, $0, perName)
                     }
                     // The registry retains its own reference to `perName`.
-                    unsafe CHTTPBoringSSL_SSL_CTX_free(perName)
+                    unsafe SSL_CTX_free(perName)
                 }
                 return unsafe context
             }
             catch {
-                unsafe CHTTPBoringSSL_SSL_CTX_free(context)
+                unsafe SSL_CTX_free(context)
                 throw error
             }
         }
@@ -80,7 +80,7 @@
             identity: IdentitySource, tls: TransportTLS
         ) throws -> OpaquePointer {
             guard
-                let context = unsafe CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_server_method())
+                let context = unsafe SSL_CTX_new(TLS_server_method())
             else {
                 throw TransportError.tlsConfigurationFailed("SSL_CTX_new returned nil")
             }
@@ -103,7 +103,7 @@
                 return unsafe context
             }
             catch {
-                unsafe CHTTPBoringSSL_SSL_CTX_free(context)
+                unsafe SSL_CTX_free(context)
                 throw error
             }
         }
@@ -151,7 +151,7 @@
         static func negotiatedApplicationProtocol(of ssl: OpaquePointer) -> String? {
             var data: UnsafePointer<UInt8>?
             var length: UInt32 = 0
-            unsafe CHTTPBoringSSL_SSL_get0_alpn_selected(ssl, &data, &length)
+            unsafe SSL_get0_alpn_selected(ssl, &data, &length)
             guard let data = unsafe data, length > 0 else {
                 return nil
             }

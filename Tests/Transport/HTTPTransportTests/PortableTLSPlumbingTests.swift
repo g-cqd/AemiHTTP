@@ -29,8 +29,8 @@
         @Test("the CHTTPBoringSSLShims shim links libssl and its macro wrappers are callable")
         func shimLinksAndImports() throws {
             let context = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_server_method()))
-            defer { CHTTPBoringSSL_SSL_CTX_free(context) }
+                SSL_CTX_new(TLS_server_method()))
+            defer { SSL_CTX_free(context) }
             #expect(CHTTPBoringSSLShims_set_min_proto_version(context, Int32(TLS1_3_VERSION)) == 1)
             #expect(CHTTPBoringSSLShims_set_max_proto_version(context, Int32(TLS1_3_VERSION)) == 1)
         }
@@ -40,8 +40,8 @@
             let identity = try DevTLSIdentity.selfSigned()
 
             let server = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_server_method()))
-            defer { CHTTPBoringSSL_SSL_CTX_free(server) }
+                SSL_CTX_new(TLS_server_method()))
+            defer { SSL_CTX_free(server) }
             #expect(CHTTPBoringSSLShims_set_min_proto_version(server, Int32(TLS1_3_VERSION)) == 1)
             #expect(CHTTPBoringSSLShims_set_max_proto_version(server, Int32(TLS1_3_VERSION)) == 1)
             let loaded = identity.pkcs12.withUnsafeBufferPointer { buffer in
@@ -53,31 +53,31 @@
             CHTTPBoringSSLShims_set_alpn_select_h2(server)
 
             let client = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method()))
-            defer { CHTTPBoringSSL_SSL_CTX_free(client) }
+                SSL_CTX_new(TLS_client_method()))
+            defer { SSL_CTX_free(client) }
             #expect(CHTTPBoringSSLShims_set_min_proto_version(client, Int32(TLS1_3_VERSION)) == 1)
             // The test trusts the dev self-signed leaf, so the client skips chain verification.
-            CHTTPBoringSSL_SSL_CTX_set_verify(client, SSL_VERIFY_NONE, nil)
+            SSL_CTX_set_verify(client, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(client) == 0)  // OpenSSL: 0 == success here
 
-            let serverSSL = try #require(CHTTPBoringSSL_SSL_new(server))
-            defer { CHTTPBoringSSL_SSL_free(serverSSL) }
-            let clientSSL = try #require(CHTTPBoringSSL_SSL_new(client))
-            defer { CHTTPBoringSSL_SSL_free(clientSSL) }
+            let serverSSL = try #require(SSL_new(server))
+            defer { SSL_free(serverSSL) }
+            let clientSSL = try #require(SSL_new(client))
+            defer { SSL_free(clientSSL) }
             // `SSL_set_bio` takes ownership of both BIOs, so `SSL_free` releases them — no separate frees.
             // `BIO_new` is imported non-optional (never returns nil), so it needs no `#require`.
-            let serverRead = CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem())
-            let serverWrite = CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem())
-            CHTTPBoringSSL_SSL_set_bio(serverSSL, serverRead, serverWrite)
-            let clientRead = CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem())
-            let clientWrite = CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem())
-            CHTTPBoringSSL_SSL_set_bio(clientSSL, clientRead, clientWrite)
-            CHTTPBoringSSL_SSL_set_accept_state(serverSSL)
-            CHTTPBoringSSL_SSL_set_connect_state(clientSSL)
+            let serverRead = BIO_new(BIO_s_mem())
+            let serverWrite = BIO_new(BIO_s_mem())
+            SSL_set_bio(serverSSL, serverRead, serverWrite)
+            let clientRead = BIO_new(BIO_s_mem())
+            let clientWrite = BIO_new(BIO_s_mem())
+            SSL_set_bio(clientSSL, clientRead, clientWrite)
+            SSL_set_accept_state(serverSSL)
+            SSL_set_connect_state(clientSSL)
 
             #expect(CHTTPBoringSSLShims_handshake(serverSSL, clientSSL) == 1)
 
-            #expect(String(cString: CHTTPBoringSSL_SSL_get_version(serverSSL)) == "TLSv1.3")
+            #expect(String(cString: SSL_get_version(serverSSL)) == "TLSv1.3")
             #expect(Self.negotiatedALPN(of: serverSSL) == "h2")
             #expect(Self.negotiatedALPN(of: clientSSL) == "h2")
         }
@@ -92,33 +92,33 @@
             )
             // The production entry point: the server context built straight from PEM (RFC 7468).
             let server = try OpenSSLTLS.serverContext(tls)
-            defer { CHTTPBoringSSL_SSL_CTX_free(server) }
+            defer { SSL_CTX_free(server) }
 
             let client = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method()))
-            defer { CHTTPBoringSSL_SSL_CTX_free(client) }
-            CHTTPBoringSSL_SSL_CTX_set_verify(client, SSL_VERIFY_NONE, nil)
+                SSL_CTX_new(TLS_client_method()))
+            defer { SSL_CTX_free(client) }
+            SSL_CTX_set_verify(client, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(client) == 0)
 
-            let serverSSL = try #require(CHTTPBoringSSL_SSL_new(server))
-            defer { CHTTPBoringSSL_SSL_free(serverSSL) }
-            let clientSSL = try #require(CHTTPBoringSSL_SSL_new(client))
-            defer { CHTTPBoringSSL_SSL_free(clientSSL) }
-            CHTTPBoringSSL_SSL_set_bio(
+            let serverSSL = try #require(SSL_new(server))
+            defer { SSL_free(serverSSL) }
+            let clientSSL = try #require(SSL_new(client))
+            defer { SSL_free(clientSSL) }
+            SSL_set_bio(
                 serverSSL,
-                CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()),
-                CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem())
+                BIO_new(BIO_s_mem()),
+                BIO_new(BIO_s_mem())
             )
-            CHTTPBoringSSL_SSL_set_bio(
+            SSL_set_bio(
                 clientSSL,
-                CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()),
-                CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem())
+                BIO_new(BIO_s_mem()),
+                BIO_new(BIO_s_mem())
             )
-            CHTTPBoringSSL_SSL_set_accept_state(serverSSL)
-            CHTTPBoringSSL_SSL_set_connect_state(clientSSL)
+            SSL_set_accept_state(serverSSL)
+            SSL_set_connect_state(clientSSL)
 
             #expect(CHTTPBoringSSLShims_handshake(serverSSL, clientSSL) == 1)
-            #expect(String(cString: CHTTPBoringSSL_SSL_get_version(serverSSL)) == "TLSv1.3")
+            #expect(String(cString: SSL_get_version(serverSSL)) == "TLSv1.3")
         }
 
         @Test("a malformed PEM identity fails closed at context build")
@@ -153,7 +153,7 @@
         private static func negotiatedALPN(of ssl: OpaquePointer) -> String? {
             var data: UnsafePointer<UInt8>?
             var length: UInt32 = 0
-            CHTTPBoringSSL_SSL_get0_alpn_selected(ssl, &data, &length)
+            SSL_get0_alpn_selected(ssl, &data, &length)
             guard let data, length > 0 else {
                 return nil
             }

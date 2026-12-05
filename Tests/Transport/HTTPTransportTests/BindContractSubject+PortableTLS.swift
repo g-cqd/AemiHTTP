@@ -66,15 +66,15 @@
                 return false
             }
             defer {
-                CHTTPBoringSSL_SSL_free(client.ssl)
-                CHTTPBoringSSL_SSL_CTX_free(client.context)
+                SSL_free(client.ssl)
+                SSL_CTX_free(client.context)
             }
-            guard CHTTPBoringSSL_SSL_connect(client.ssl) == 1 else {
+            guard SSL_connect(client.ssl) == 1 else {
                 return false
             }
             let payload = [UInt8]("ping".utf8)
             let wrote = payload.withUnsafeBytes { raw in
-                CHTTPBoringSSL_SSL_write(client.ssl, raw.baseAddress, Int32(raw.count))
+                SSL_write(client.ssl, raw.baseAddress, Int32(raw.count))
             }
             guard wrote == Int32(payload.count) else {
                 return false

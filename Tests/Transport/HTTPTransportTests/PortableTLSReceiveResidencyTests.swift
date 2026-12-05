@@ -56,7 +56,7 @@
         func anOrdinaryRequestHoldsOnlyTheFloor() async throws {
             let identity = try DevTLSIdentity.selfSigned()
             let serverContext = try OpenSSLTLS.serverContext(identity)
-            defer { CHTTPBoringSSL_SSL_CTX_free(serverContext) }
+            defer { SSL_CTX_free(serverContext) }
 
             var descriptors = [Int32](repeating: 0, count: 2)
             let paired = descriptors.withUnsafeMutableBufferPointer { buffer in
@@ -71,10 +71,10 @@
             let clientDescriptor = descriptors[1]
 
             POSIXSocket.setNonBlocking(serverDescriptor)
-            let serverSSL = try #require(CHTTPBoringSSL_SSL_new(serverContext))
-            let readBIO = try #require(CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()))
-            let writeBIO = try #require(CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()))
-            CHTTPBoringSSL_SSL_set_bio(serverSSL, readBIO, writeBIO)
+            let serverSSL = try #require(SSL_new(serverContext))
+            let readBIO = try #require(BIO_new(BIO_s_mem()))
+            let writeBIO = try #require(BIO_new(BIO_s_mem()))
+            SSL_set_bio(serverSSL, readBIO, writeBIO)
             let loop = try TLSEventLoop()
             loop.start()
             defer { loop.stop() }
@@ -95,26 +95,26 @@
 
             // Client side: a raw libssl peer that handshakes and writes one ordinary request head.
             let clientContext = try #require(
-                CHTTPBoringSSL_SSL_CTX_new(CHTTPBoringSSL_TLS_client_method()))
-            CHTTPBoringSSL_SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
+                SSL_CTX_new(TLS_client_method()))
+            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
             #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
             // `SSL` access is confined to the single background closure below, so the non-Sendable
             // `OpaquePointer` is safe to hand it — `nonisolated(unsafe)` states that invariant.
-            nonisolated(unsafe) let clientSSL = try #require(CHTTPBoringSSL_SSL_new(clientContext))
-            CHTTPBoringSSL_SSL_set_fd(clientSSL, clientDescriptor)
+            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
+            SSL_set_fd(clientSSL, clientDescriptor)
             let head = Self.requestHead
             DispatchQueue.global()
                 .async {
-                    guard CHTTPBoringSSL_SSL_connect(clientSSL) == 1 else {
+                    guard SSL_connect(clientSSL) == 1 else {
                         return
                     }
                     _ = head.withUnsafeBytes {
-                        CHTTPBoringSSL_SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
+                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
                     }
                 }
             defer {
-                CHTTPBoringSSL_SSL_free(clientSSL)
-                CHTTPBoringSSL_SSL_CTX_free(clientContext)
+                SSL_free(clientSSL)
+                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 
@@ -158,7 +158,7 @@
         func constructionAllocatesNoPumpBuffer() throws {
             let identity = try DevTLSIdentity.selfSigned()
             let serverContext = try OpenSSLTLS.serverContext(identity)
-            defer { CHTTPBoringSSL_SSL_CTX_free(serverContext) }
+            defer { SSL_CTX_free(serverContext) }
             let loop = try TLSEventLoop()
             loop.start()
             defer { loop.stop() }
@@ -202,13 +202,13 @@
         private static func makeSession(
             _ context: OpaquePointer
         ) throws -> (
-            ssl: OpaquePointer, readBIO: UnsafeMutablePointer<BIO>,
-            writeBIO: UnsafeMutablePointer<BIO>
+            ssl: OpaquePointer, readBIO: OpaquePointer,
+            writeBIO: OpaquePointer
         ) {
-            let ssl = try #require(CHTTPBoringSSL_SSL_new(context))
-            let readBIO = try #require(CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()))
-            let writeBIO = try #require(CHTTPBoringSSL_BIO_new(CHTTPBoringSSL_BIO_s_mem()))
-            CHTTPBoringSSL_SSL_set_bio(ssl, readBIO, writeBIO)
+            let ssl = try #require(SSL_new(context))
+            let readBIO = try #require(BIO_new(BIO_s_mem()))
+            let writeBIO = try #require(BIO_new(BIO_s_mem()))
+            SSL_set_bio(ssl, readBIO, writeBIO)
             return (ssl, readBIO, writeBIO)
         }
 

@@ -35,7 +35,7 @@ BORINGSSL_LINE="$(cat "$SRC/hash.txt")"
 echo "==> staging + re-namespacing CNIOBoringSSL -> CHTTPBoringSSL"
 rm -rf "$DST"
 mkdir -p "$DST"
-cp -R "$SRC/" "$DST/"
+cp -R "$SRC/." "$DST/"
 
 # 1. file CONTENTS
 find "$DST" -type f \( -name '*.h' -o -name '*.cc' -o -name '*.c' -o -name '*.S' \
