@@ -6,7 +6,7 @@
 //  `AsyncGate`, `ThreadGate`, `ConstrainedStack`, `DepthSweep`, `SeededRNG`, `Seed`,
 //  `TestClock`, `AsyncEventProbe`, `TaskProviderSpy`, `ByteMutator`, `deallocationProbe`, etc.)
 //  while keeping HTTP-specific test doubles (`DribblingConnection`, `HangingConnection`,
-//  `SynthesizedUploadConnection`, `SharedDevTLSIdentity`, `RealNetworkPermits`, `Oracles`)
+//  `SynthesizedUploadConnection`, `SharedDevTLSIdentity`, `RealNetworkPermits`)
 //  locally in `HTTPTestSupport`.
 //
 
