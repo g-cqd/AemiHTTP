@@ -3,7 +3,8 @@
 //  HTTPCore
 //
 //  Transport policy governing where HTTP credentials may travel and RFC 6890 non-globally-reachable
-//  inward address classification. Foundation-free.
+//  inward IP-literal classification (including IPv4-mapped, IPv4-compatible, NAT64, and site-local).
+//  Foundation-free.
 //
 
 /// Transport policy governing where HTTP credentials may travel and RFC 6890 inward-address classification.
@@ -31,8 +32,11 @@ public enum HTTPEndpointPolicy {
         }
     }
 
-    /// Returns `true` when `host` is `localhost`, `*.localhost`, or an IPv4/IPv6 literal in a non-globally-reachable
-    /// RFC 6890 range (loopback, private, link-local, CGNAT, documentation, multicast, unspecified, ULA, IPv4-mapped).
+    /// Returns `true` when `host` is an IPv4 or IPv6 literal (with optional `[…]` brackets and `%zone`)
+    /// in a non-globally-reachable RFC 6890 range: loopback, private, link-local, site-local, CGNAT,
+    /// documentation, multicast, unspecified, ULA, IPv4-mapped, IPv4-compatible, or NAT64 (`64:ff9b::/96`).
+    ///
+    /// Hostnames such as `"localhost"` or `"example.com"` return `false` (callers handle DNS names separately).
     public static func isInwardAddress(_ host: String) -> Bool {
         var trimmed = host.lowercased()
         if trimmed.hasPrefix("["), trimmed.hasSuffix("]") {
@@ -41,8 +45,6 @@ public enum HTTPEndpointPolicy {
         if let pct = trimmed.firstIndex(of: "%") {
             trimmed = String(trimmed[..<pct])
         }
-        while trimmed.hasSuffix(".") { trimmed.removeLast() }
-        if trimmed == "localhost" || trimmed.hasSuffix(".localhost") { return true }
         if let v4 = parseIPv4(trimmed) { return isInwardIPv4(v4) }
         if let v6 = parseIPv6(trimmed) { return isInwardIPv6(v6) }
         return false
@@ -66,19 +68,28 @@ public enum HTTPEndpointPolicy {
     }
 
     private static func isInwardIPv6(_ bytes: [UInt8]) -> Bool {
-        let allZero15 = bytes[0 ..< 15].allSatisfy { $0 == 0 }
-        if allZero15 && (bytes[15] == 0 || bytes[15] == 1) { return true }  // :: and ::1
+        let embeddedV4 =
+            (UInt32(bytes[12]) << 24) | (UInt32(bytes[13]) << 16) | (UInt32(bytes[14]) << 8)
+            | UInt32(bytes[15])
+        // Unspecified ::, loopback ::1, and deprecated IPv4-compatible ::w.x.y.z
+        if bytes[0 ..< 12].allSatisfy({ $0 == 0 }) {
+            if embeddedV4 <= 1 { return true }
+            return isInwardIPv4(embeddedV4)
+        }
         // IPv4-mapped ::ffff:0:0/96
         if bytes[0 ..< 10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
-            let v4 =
-                (UInt32(bytes[12]) << 24) | (UInt32(bytes[13]) << 16) | (UInt32(bytes[14]) << 8)
-                | UInt32(bytes[15])
-            return isInwardIPv4(v4)
+            return isInwardIPv4(embeddedV4)
+        }
+        // Well-known NAT64 prefix 64:ff9b::/96 (RFC 6052) and local-use 64:ff9b:1::/48 (RFC 8215)
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B {
+            if bytes[4 ..< 12].allSatisfy({ $0 == 0 }) { return isInwardIPv4(embeddedV4) }
+            if bytes[4] == 0x00 && bytes[5] == 0x01 { return true }
         }
         // Unique local fc00::/7
         if (bytes[0] & 0xFE) == 0xFC { return true }
-        // Link-local fe80::/10
+        // Link-local fe80::/10 and deprecated site-local fec0::/10
         if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }
+        if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0xC0 { return true }
         // Multicast ff00::/8
         if bytes[0] == 0xFF { return true }
         // Documentation 2001:db8::/32

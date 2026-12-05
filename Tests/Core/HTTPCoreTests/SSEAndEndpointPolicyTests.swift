@@ -73,21 +73,21 @@ struct SSEAndEndpointPolicyTests {
     }
 
     @Test
-    func `HTTPEndpointPolicy classifies RFC 6890 non-global IP literals and localhost`() {
-        #expect(HTTPEndpointPolicy.isInwardAddress("localhost"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("sub.localhost"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("127.0.0.1"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("10.0.0.1"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("169.254.169.254"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("100.64.0.1"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("192.168.1.1"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("172.16.0.1"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("::1"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("[fe80::1]"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("fc00::1"))
-        #expect(HTTPEndpointPolicy.isInwardAddress("::ffff:127.0.0.1"))
-        #expect(!HTTPEndpointPolicy.isInwardAddress("8.8.8.8"))
-        #expect(!HTTPEndpointPolicy.isInwardAddress("2606:4700:4700::1111"))
-        #expect(!HTTPEndpointPolicy.isInwardAddress("api.example.com"))
+    func
+        `HTTPEndpointPolicy classifies RFC 6890 non-global IP literals (incl. NAT64, site-local, IPv4-compatible)`()
+    {
+        for literal in [
+            "127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "192.168.1.1", "172.16.0.1",
+            "::1", "[fe80::1]", "fe80::1%en0", "fec0::1", "fc00::1", "::ffff:127.0.0.1",
+            "64:ff9b::a9fe:a9fe", "::127.0.0.1", "2001:db8::1", "[0:0:0:0:0:ffff:169.254.169.254]"
+        ] {
+            #expect(HTTPEndpointPolicy.isInwardAddress(literal), "\(literal)")
+        }
+        for pub in [
+            "8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8", "64:ff9b::808:808", "localhost",
+            "api.example.com", ""
+        ] {
+            #expect(!HTTPEndpointPolicy.isInwardAddress(pub), "\(pub)")
+        }
     }
 }
