@@ -1,6 +1,6 @@
 # AemiHTTP
 
-A from-scratch, **SwiftNIO-free** HTTP/1.1, HTTP/2, and HTTP/3 server & client library for Apple platforms and Linux, written in Swift 6. On Apple platforms it runs directly on **Network.framework**; on Linux it runs on an **`epoll`** backbone with a portable TLS path (HTTP/3 is Apple-only).
+A from-scratch, **SwiftNIO-free** HTTP/1.1, HTTP/2, and HTTP/3 server and HTTP/1.1 (+ TLS 1.3) client library for Apple platforms and Linux, written in Swift 6. On Apple platforms it runs directly on **Network.framework**; on Linux it runs on an **`epoll`** backbone with a portable TLS path (HTTP/3 is Apple-only).
 
 ## Quick Start
 
