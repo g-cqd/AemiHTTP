@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup · Install Swift
-        uses: g-cqd/swift-ci/setup-swift@abf9590af675cbc5f9ac7e1f7a85bb8729d6870a # swift-ci abf9590
+        uses: g-cqd/swift-ci/setup-swift@b53fa36a3673a39aa0c83359c1bbec84a0d1ef32 # swift-ci b53fa36
         with:
           swift-version: "6.4.1"
 
