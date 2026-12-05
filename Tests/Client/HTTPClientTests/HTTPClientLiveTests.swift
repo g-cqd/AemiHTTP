@@ -71,4 +71,19 @@ struct HTTPClientLiveTests {
             #expect(okCount == urls.count)
         }
     }
+
+    #if canImport(Network)
+        @Test("fetches cloudflare.com over HTTP/3 + QUIC (NetworkConnection<QUIC>)")
+        func http3LiveCloudflare() async throws {
+            var config = HTTPClientConfiguration()
+            config.preferredProtocols = [.http3]
+            let client = HTTPClient(configuration: config)
+            defer { Task { await client.shutdown() } }
+
+            let response = try await client.get("https://cloudflare.com/cdn-cgi/trace")
+            #expect(response.status == .ok)
+            let body = String(decoding: response.body, as: UTF8.self)
+            #expect(body.contains("http=http/3"))
+        }
+    #endif
 }
