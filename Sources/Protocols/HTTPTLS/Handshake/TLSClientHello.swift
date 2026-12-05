@@ -48,6 +48,7 @@ struct TLSClientHello: Sendable, Equatable {
     var cookie: [UInt8]?
     /// `record_size_limit` (RFC 8449) — the peer's receive limit, noted and honored outbound.
     var recordSizeLimit: Int?
+    var quicTransportParameters: [UInt8]?
 
     /// The §4.2.9 `psk_dhe_ke(1)` mode octet — the only mode this server accepts.
     static let pskDheKeMode: UInt8 = 1

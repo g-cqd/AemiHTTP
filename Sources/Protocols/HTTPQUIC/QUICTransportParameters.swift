@@ -5,7 +5,7 @@
 //  RFC 9000 §18 — QUIC transport parameters encoded inside TLS extension `0x0039`.
 //
 
-public import HTTPCore
+internal import HTTPCore
 
 /// QUIC v1 transport parameters (RFC 9000 §18.2).
 public struct QUICTransportParameters: Sendable, Equatable {

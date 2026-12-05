@@ -20,7 +20,7 @@ try await server.listen(host: "127.0.0.1", port: 8080)
 
 - **Protocols:** HTTP/1.1 (RFC 9112), HTTP/2 (RFC 9113, HPACK, priorities, flood defenses), HTTP/3 / QUIC (RFC 9114, QPACK, WebSocket over H3 / RFC 9220).
 - **Server & middleware:** Result-builder routing DSL, compression, caching, sessions, CORS, rate limiting, `problem+json`, timeouts, route-scoped WebSocket broadcast hub, streaming request/response bodies, mutual TLS, zero-copy `sendfile(2)` static files, and hot certificate/responder reload.
-- **Modular products:** `AemiHTTP` (umbrella), `HTTPCore`, `HTTPClientSeam`, `HTTPClient` (HTTP/1.1, HTTP/2 ALPN multiplexing, HTTP/3 + `Alt-Svc`), `HTTPServer`, `HTTP1`, `HTTP2`, `HTTP3`, `HTTPQUIC` (RFC 9000/9001 portable QUIC v1), `HTTPTLS`, `HTTPTransport`, `HTTPTestSupport`.
+- **Modular products:** `AemiHTTP` (umbrella), `HTTPCore`, `HTTPClientSeam`, `HTTPClient` (HTTP/1.1, HTTP/2 ALPN multiplexing, HTTP/3 + `Alt-Svc`), `HTTPServer` (HTTP/1.1, HTTP/2, HTTP/3), `HTTP1`, `HTTP2`, `HTTP3`, `HTTPQUIC` (RFC 9000/9001/9002 portable QUIC v1 client & server), `HTTPTLS`, `HTTPTransport`, `HTTPTestSupport`.
 
 ## Why
 

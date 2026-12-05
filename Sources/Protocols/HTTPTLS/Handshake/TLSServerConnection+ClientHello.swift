@@ -198,6 +198,7 @@ extension TLSServerConnection {
         _ hello: TLSClientHello
     ) throws(TLSHandshakeError) {
         clientServerName = hello.serverName
+        peerQUICTransportParameters = hello.quicTransportParameters
         if !configuration.alpnProtocols.isEmpty, let offered = hello.alpnProtocols {
             guard let chosen = configuration.alpnProtocols.first(where: offered.contains)
             else {

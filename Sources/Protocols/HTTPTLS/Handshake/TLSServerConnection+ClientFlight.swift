@@ -95,11 +95,13 @@ extension TLSServerConnection {
         }
         running.append(message.raw)
         record.earlyDataSkipBudget = nil  // §4.2.10: the second flight has begun
-        do {
-            try record.installReadKeys(suite: suite, trafficSecret: applicationSecret)
-        }
-        catch {
-            throw .record(error)
+        if configuration.quicTransportParameters == nil {
+            do {
+                try record.installReadKeys(suite: suite, trafficSecret: applicationSecret)
+            }
+            catch {
+                throw .record(error)
+            }
         }
         resumptionMaster = try? ladder.resumptionMasterSecret(
             transcriptHash: running.currentHash  // §7.1: CH..client Finished

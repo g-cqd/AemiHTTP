@@ -63,6 +63,11 @@ public struct TLSServerConfiguration: Sendable {
     /// Off by default (the RFC 8448 §3 trace shape); CCS TOLERANCE on receive is
     /// unconditional (§5).
     public var middleboxCompatibilityMode = false
+    /// Optional encoded QUIC transport parameters (RFC 9001 §8.2, extension `0x0039`).
+    /// When non-nil, `TLSServerConnection` operates in QUIC-TLS mode: embeds `0x0039` in
+    /// `EncryptedExtensions`, emits raw CRYPTO flights tagged by encryption level, and exposes
+    /// handshake/application secrets for QUIC packet protection.
+    public var quicTransportParameters: [UInt8]?
     /// The §4.2.7 EncryptedExtensions `supported_groups` hint (empty = not sent).
     public var supportedGroupsHint: [TLSNamedGroup] = []
     /// Our RFC 8449 `record_size_limit` answer, echoed only when the client offers it too.

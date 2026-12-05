@@ -5,7 +5,7 @@
 //  RFC 9000 §19 — QUIC v1 wire frame encoder and decoder.
 //
 
-public import HTTPCore
+internal import HTTPCore
 
 /// A decoded or outbound QUIC v1 frame (RFC 9000 §19).
 /// One additional gap/range entry in a QUIC ACK frame (RFC 9000 §19.3.1).

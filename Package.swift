@@ -336,6 +336,8 @@ let package = Package(
                 "HTTPCore",
                 "HTTPTLS",
                 "HTTPTLSRSA",
+                "HTTPTransport",
+                .target(name: "CEpoll", condition: .when(platforms: [.linux])),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "_CryptoExtras", package: "swift-crypto")
             ],
@@ -404,7 +406,7 @@ let package = Package(
         .testTarget(
             name: "HTTPClientTests",
             dependencies: [
-                "HTTPClient", "HTTPCore", "HTTPTLS", "HTTPTransport", "HTTPServer",
+                "HTTPClient", "HTTPCore", "HTTPTLS", "HTTPQUIC", "HTTPTransport", "HTTPServer",
                 "HTTPTestSupport",
                 "HTTPZstd", "HTTPDeflate",
                 .product(name: "Crypto", package: "swift-crypto"),

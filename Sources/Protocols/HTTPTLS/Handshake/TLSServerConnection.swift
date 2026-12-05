@@ -67,6 +67,15 @@ public struct TLSServerConnection: Sendable {
     var clientServerName: String?
     /// The peer's RFC 8449 record-size limit, when negotiated.
     var peerRecordSizeLimit: Int?
+    /// Client's raw `quic_transport_parameters` (RFC 9001 §8.2) once ClientHello arrives.
+    public internal(set) var peerQUICTransportParameters: [UInt8]?
+    /// Outbound raw TLS handshake messages keyed by QUIC encryption level (`0=Initial`, `2=Handshake`).
+    var quicOutboundFlights: [(level: Int, bytes: [UInt8])] = []
+    /// Derived TLS 1.3 secrets for QUIC packet protection (RFC 9001 §5).
+    public internal(set) var quicHandshakeSecrets:
+        (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
+    public internal(set) var quicApplicationSecrets:
+        (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
     /// Whether the handshake resumed via PSK (§4.2.11).
     var resumed = false
     /// The §4.2.11 `selected_identity` echoed in the ServerHello, when resuming.
@@ -364,6 +373,33 @@ public struct TLSServerConnection: Sendable {
         }
         catch {
             throw .record(error)
+        }
+    }
+}
+
+extension TLSServerConnection {
+    /// Drains queued raw TLS handshake bytes (without TLS record framing) tagged with QUIC encryption
+    /// level (`0` = Initial, `2` = Handshake) for transmission in QUIC `CRYPTO` frames (RFC 9001 §4).
+    public mutating func drainQUICHandshakeFlights() -> [(level: Int, bytes: [UInt8])] {
+        var out: [(level: Int, bytes: [UInt8])] = []
+        swap(&out, &quicOutboundFlights)
+        return out
+    }
+
+    /// Feeds raw TLS handshake bytes received inside a QUIC `CRYPTO` frame (RFC 9001 §4.1.3).
+    public mutating func receiveQUICCrypto(
+        _ bytes: [UInt8]
+    ) async throws(TLSHandshakeError) -> [TLSServerEvent] {
+        guard state != .closed else {
+            throw .connectionClosed
+        }
+        var events: [TLSServerEvent] = []
+        do {
+            try await handle(.handshake(bytes), into: &events)
+            return events
+        }
+        catch {
+            throw fail(error)
         }
     }
 }

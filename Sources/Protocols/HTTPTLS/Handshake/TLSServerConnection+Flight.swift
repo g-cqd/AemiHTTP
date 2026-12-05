@@ -148,7 +148,12 @@ extension TLSServerConnection {
         )
         pending.running.append(finished)
         pending.flight += finished
-        try emit(handshake: pending.flight)  // one send — §5.1 coalescing, trace-exact
+        if configuration.quicTransportParameters != nil {
+            quicOutboundFlights.append((level: 2, bytes: pending.flight))
+        }
+        else {
+            try emit(handshake: pending.flight)  // one send — §5.1 coalescing, trace-exact
+        }
         try promoteToApplicationKeys(
             suite: pending.suite, ladder: &pending.ladder, running: pending.running
         )
@@ -213,8 +218,13 @@ extension TLSServerConnection {
             keyExchange: serverShare
         )
         running.append(serverHello)
-        try emit(handshake: serverHello)  // plaintext epoch — §5.1
-        emitCompatibilityCCSIfNeeded()  // D.4, before any write keys exist
+        if configuration.quicTransportParameters != nil {
+            quicOutboundFlights.append((level: 0, bytes: serverHello))
+        }
+        else {
+            try emit(handshake: serverHello)  // plaintext epoch — §5.1
+            emitCompatibilityCCSIfNeeded()  // D.4, before any write keys exist
+        }
         do {
             try ladder.deriveHandshakeSecret(ecdhe: sharedSecret)
         }
@@ -228,12 +238,17 @@ extension TLSServerConnection {
         let serverSecret = try derive("s hs traffic") { () throws(TLSKeyScheduleError) in
             try ladder.serverHandshakeTrafficSecret(transcriptHash: helloHash)
         }
-        do {
-            try record.installWriteKeys(suite: suite, trafficSecret: serverSecret)
-            try record.installReadKeys(suite: suite, trafficSecret: clientSecret)
+        if configuration.quicTransportParameters != nil {
+            quicHandshakeSecrets = (suite: suite, client: clientSecret, server: serverSecret)
         }
-        catch {
-            throw .record(error)
+        else {
+            do {
+                try record.installWriteKeys(suite: suite, trafficSecret: serverSecret)
+                try record.installReadKeys(suite: suite, trafficSecret: clientSecret)
+            }
+            catch {
+                throw .record(error)
+            }
         }
         clientHandshakeSecret = clientSecret
         if hello.offeredEarlyData {
@@ -263,7 +278,8 @@ extension TLSServerConnection {
             supportedGroupsHint: configuration.supportedGroupsHint,
             recordSizeLimit: hello.recordSizeLimit == nil ? nil : configuration.recordSizeLimit,
             acknowledgeServerName: hello.serverName != nil,
-            alpnProtocol: selectedAlpn
+            alpnProtocol: selectedAlpn,
+            quicTransportParameters: configuration.quicTransportParameters
         )
         running.append(flight)
         if !resumed, configuration.clientAuthentication.requestsCertificate {
@@ -346,11 +362,16 @@ extension TLSServerConnection {
         exporterSecret = try derive("exp master") { () throws(TLSKeyScheduleError) in
             try ladder.exporterMasterSecret(transcriptHash: finishedHash)
         }
-        do {
-            try record.installWriteKeys(suite: suite, trafficSecret: serverSecret)
+        if configuration.quicTransportParameters != nil, let clientApp = clientApplicationSecret {
+            quicApplicationSecrets = (suite: suite, client: clientApp, server: serverSecret)
         }
-        catch {
-            throw .record(error)
+        else {
+            do {
+                try record.installWriteKeys(suite: suite, trafficSecret: serverSecret)
+            }
+            catch {
+                throw .record(error)
+            }
         }
     }
 

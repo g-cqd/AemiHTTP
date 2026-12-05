@@ -31,6 +31,9 @@ extension TLSClientHello {
                 try parseAlpn(&reader)
             case .recordSizeLimit:
                 recordSizeLimit = Int(try reader.u16("record_size_limit"))  // RFC 8449 §4
+            case .quicTransportParameters:
+                quicTransportParameters = Array(
+                    try reader.slice(reader.remaining, "quic_transport_parameters"))
             default:
                 try applyKeyExchangeExtension(type, reader: &reader)
                 return  // end checks live with the second dispatch half

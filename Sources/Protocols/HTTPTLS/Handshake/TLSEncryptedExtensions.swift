@@ -26,7 +26,8 @@ enum TLSEncryptedExtensionsEncoder {
         supportedGroupsHint: [TLSNamedGroup],
         recordSizeLimit: Int?,
         acknowledgeServerName: Bool,
-        alpnProtocol: String?
+        alpnProtocol: String?,
+        quicTransportParameters: [UInt8]? = nil
     ) -> [UInt8] {
         TLSHandshakeBuilder.message(.encryptedExtensions) { message in
             message.vector16 { extensions in
@@ -54,6 +55,11 @@ enum TLSEncryptedExtensionsEncoder {
                         body.vector16 { list in
                             list.vector8 { $0.raw(alpnProtocol.utf8) }  // RFC 7301 §3.2
                         }
+                    }
+                }
+                if let quicTransportParameters {
+                    extensions.extensionField(.quicTransportParameters) { body in
+                        body.raw(quicTransportParameters)
                     }
                 }
             }

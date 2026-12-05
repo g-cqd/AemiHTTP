@@ -35,6 +35,7 @@ public struct QUICPacketProtection: Sendable {
     public let keyBytes: [UInt8]
     public let ivBytes: [UInt8]
     public let hpBytes: [UInt8]
+    private let trafficSecret: SymmetricKey
     private let aeadKey: SymmetricKey
     private let hpKey: SymmetricKey
 
@@ -48,11 +49,105 @@ public struct QUICPacketProtection: Sendable {
         let iv = suite.hash.expandLabel(trafficSecret, label: "quic iv", context: [], length: ivLen)
         let hp = suite.hash.expandLabel(
             trafficSecret, label: "quic hp", context: [], length: keyLen)
+        self.trafficSecret = trafficSecret
         self.aeadKey = k
         self.hpKey = hp
         self.keyBytes = unsafe k.withUnsafeBytes { Array($0) }
         self.ivBytes = unsafe iv.withUnsafeBytes { Array($0) }
         self.hpBytes = unsafe hp.withUnsafeBytes { Array($0) }
+    }
+
+    private init(
+        suite: TLSCipherSuite,
+        trafficSecret: SymmetricKey,
+        aeadKey: SymmetricKey,
+        ivBytes: [UInt8],
+        hpKey: SymmetricKey,
+        hpBytes: [UInt8]
+    ) {
+        self.suite = suite
+        self.trafficSecret = trafficSecret
+        self.aeadKey = aeadKey
+        self.hpKey = hpKey
+        self.keyBytes = unsafe aeadKey.withUnsafeBytes { Array($0) }
+        self.ivBytes = ivBytes
+        self.hpBytes = hpBytes
+    }
+
+    /// RFC 9001 §6.1 Key Update: derives `secret_{n+1} = HKDF-Expand-Label(secret_n, "quic ku", "", Hash.length)`
+    /// and fresh AEAD key + IV while preserving the header-protection key unchanged.
+    public func updatedKeyPhase() -> QUICPacketProtection {
+        let nextSecret = suite.hash.expandLabel(
+            trafficSecret,
+            label: "quic ku",
+            context: [],
+            length: suite.hash.digestByteCount
+        )
+        let nextKey = suite.hash.expandLabel(
+            nextSecret, label: "quic key", context: [], length: suite.keyLength)
+        let nextIV = suite.hash.expandLabel(
+            nextSecret, label: "quic iv", context: [], length: suite.ivLength)
+        let nextIVBytes = unsafe nextIV.withUnsafeBytes { Array($0) }
+        return QUICPacketProtection(
+            suite: suite,
+            trafficSecret: nextSecret,
+            aeadKey: nextKey,
+            ivBytes: nextIVBytes,
+            hpKey: hpKey,
+            hpBytes: hpBytes
+        )
+    }
+
+    /// RFC 9001 §5.8 fixed Retry Integrity Tag key (`be0c690b9f66575a1d766b54e368c84e`) & nonce (`461599d35d632bf2239825bb`).
+    private static let retryKeyBytes: [UInt8] = [
+        0xBE, 0x0C, 0x69, 0x0B, 0x9F, 0x66, 0x57, 0x5A,
+        0x1D, 0x76, 0x6B, 0x54, 0xE3, 0x68, 0xC8, 0x4E
+    ]
+    private static let retryNonceBytes: [UInt8] = [
+        0x46, 0x15, 0x99, 0xD3, 0x5D, 0x63, 0x2B, 0xF2,
+        0x23, 0x98, 0x25, 0xBB
+    ]
+
+    /// Computes the 16-byte RFC 9001 §5.8 Retry Integrity Tag (AES-128-GCM with empty plaintext and
+    /// Retry Pseudo-Packet = `ODCID Length (1) || ODCID || retryPacketWithoutTag` as AAD).
+    public static func retryIntegrityTag(
+        originalDestinationConnectionID: [UInt8],
+        retryPacketWithoutTag: [UInt8]
+    ) throws(QUICProtocolError) -> [UInt8] {
+        var pseudo: [UInt8] = [UInt8(originalDestinationConnectionID.count)]
+        pseudo.append(contentsOf: originalDestinationConnectionID)
+        pseudo.append(contentsOf: retryPacketWithoutTag)
+        do {
+            let box = try AES.GCM.seal(
+                [UInt8](),
+                using: SymmetricKey(data: retryKeyBytes),
+                nonce: AES.GCM.Nonce(data: retryNonceBytes),
+                authenticating: pseudo
+            )
+            return Array(box.tag)
+        }
+        catch {
+            throw .decryptionFailed
+        }
+    }
+
+    /// Constant-time verification of a received QUIC v1 Retry packet's 16-byte integrity tag (RFC 9001 §5.8).
+    public static func verifyRetryPacket(
+        _ fullRetryPacket: [UInt8],
+        originalDestinationConnectionID: [UInt8]
+    ) -> Bool {
+        guard fullRetryPacket.count > 16 else { return false }
+        let body = Array(fullRetryPacket.dropLast(16))
+        let tag = Array(fullRetryPacket.suffix(16))
+        guard
+            let expected = try? retryIntegrityTag(
+                originalDestinationConnectionID: originalDestinationConnectionID,
+                retryPacketWithoutTag: body
+            )
+        else { return false }
+        var diff: UInt8 = 0
+        for i in 0 ..< 16 { diff |= expected[i] ^ tag[i] }
+        return diff == 0
     }
 
     /// Derives the RFC 9001 §5.2 Initial client and server packet protectors for `destinationConnectionID`.
