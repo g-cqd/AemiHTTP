@@ -46,7 +46,9 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
 
     private let state = Mutex(State())
 
+    /// Actual UDP port bound once started (resolves ephemeral port `0`).
     public var boundPort: UInt16 { state.withLock { $0.boundPort } }
+    /// Bound UDP endpoint metadata once started.
     public var boundEndpoint: BindEndpoint? { state.withLock { $0.boundEndpoint } }
 
     /// Creates a portable QUIC v1 server listener bound to `host:port` using `identity` and `alpnProtocols` (default `["h3"]`).
@@ -75,6 +77,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
         self.alpnProtocols = alpnProtocols
     }
 
+    /// Binds the UDP socket and begins accepting QUIC v1 connections.
     public func start(
         admission: ConnectionAdmission?
     ) async throws -> AsyncStream<any QUICConnection> {
@@ -103,7 +106,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                 var addrLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
                 let n: Int = buf.withUnsafeMutableBytes { raw in
                     guard let base = raw.baseAddress else { return -1 }
-                    return unsafe withUnsafeMutablePointer(to: &storage) { ptr in
+                    return withUnsafeMutablePointer(to: &storage) { ptr in
                         unsafe ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                             #if canImport(Darwin)
                                 return unsafe Darwin.recvfrom(fd, base, raw.count, 0, sa, &addrLen)
@@ -115,7 +118,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                 }
                 guard n > 0 else { continue }
                 let dgram = Array(buf.prefix(n))
-                let peerBytes: [UInt8] = unsafe withUnsafeBytes(of: &storage) {
+                let peerBytes: [UInt8] = withUnsafeBytes(of: &storage) {
                     Array($0.prefix(Int(addrLen)))
                 }
                 let key = PeerKey(addrBytes: peerBytes)
@@ -180,6 +183,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
         return stream
     }
 
+    /// Stops accepting datagrams and closes the bound UDP socket and active sessions.
     public func shutdown() async {
         let (fd, sessions, cont, task) = state.withLock {
             st -> (
@@ -249,18 +253,18 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
 
         var bound = sockaddr_storage()
         var boundLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
-        _ = unsafe withUnsafeMutablePointer(to: &bound) { ptr in
+        _ = withUnsafeMutablePointer(to: &bound) { ptr in
             unsafe ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                 unsafe getsockname(sock, sa, &boundLen)
             }
         }
         let realizedPort: UInt16
         if bound.ss_family == sa_family_t(AF_INET) {
-            let sin = unsafe withUnsafeBytes(of: &bound) { $0.load(as: sockaddr_in.self) }
+            let sin = withUnsafeBytes(of: &bound) { unsafe $0.load(as: sockaddr_in.self) }
             realizedPort = UInt16(bigEndian: sin.sin_port)
         }
         else {
-            let sin6 = unsafe withUnsafeBytes(of: &bound) { $0.load(as: sockaddr_in6.self) }
+            let sin6 = withUnsafeBytes(of: &bound) { unsafe $0.load(as: sockaddr_in6.self) }
             realizedPort = UInt16(bigEndian: sin6.sin6_port)
         }
         return (sock, realizedPort)
@@ -290,18 +294,18 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
         var hostBuf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         var port: UInt16 = 0
         if copy.ss_family == sa_family_t(AF_INET) {
-            let sin = unsafe withUnsafeBytes(of: &copy) { $0.load(as: sockaddr_in.self) }
+            let sin = withUnsafeBytes(of: &copy) { unsafe $0.load(as: sockaddr_in.self) }
             port = UInt16(bigEndian: sin.sin_port)
             var addr = sin.sin_addr
             _ = unsafe inet_ntop(AF_INET, &addr, &hostBuf, socklen_t(hostBuf.count))
         }
         else {
-            let sin6 = unsafe withUnsafeBytes(of: &copy) { $0.load(as: sockaddr_in6.self) }
+            let sin6 = withUnsafeBytes(of: &copy) { unsafe $0.load(as: sockaddr_in6.self) }
             port = UInt16(bigEndian: sin6.sin6_port)
             var addr = sin6.sin6_addr
             _ = unsafe inet_ntop(AF_INET6, &addr, &hostBuf, socklen_t(hostBuf.count))
         }
-        let host = unsafe hostBuf.withUnsafeBufferPointer { buf in
+        let host = hostBuf.withUnsafeBufferPointer { buf in
             let len = buf.firstIndex(of: 0) ?? buf.count
             return String(decoding: buf.prefix(len).map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }

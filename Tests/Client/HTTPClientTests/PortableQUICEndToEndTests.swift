@@ -59,7 +59,8 @@ struct PortableQUICEndToEndTests {
                 #if os(Linux)
                     return TransportConfiguration(host: "127.0.0.1", port: 0, backbone: .posixEpoll)
                 #else
-                    return TransportConfiguration(host: "127.0.0.1", port: 0, backbone: .networkFramework)
+                    return TransportConfiguration(
+                        host: "127.0.0.1", port: 0, backbone: .networkFramework)
                 #endif
             }()
         )

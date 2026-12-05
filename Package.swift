@@ -33,7 +33,9 @@ let strictMemorySafeTargets: Set<String> = [
     "HTTPZstd",
     "HTTPTLS",
     "HTTPTLSRSA",
-    "HTTPClient"
+    "HTTPClient",
+    "HTTPDemos",
+    "ah-demo"
 ]
 
 #if os(Linux)
@@ -113,7 +115,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        revision: "c78245d7034063405df05b510c055435d3349bca"
+        revision: "1ceab41abd9cb0d94e0a24b37ec7368da73fa5da"
     )
 }
 
@@ -146,7 +148,8 @@ let package = Package(
         .library(name: "HTTPObservability", targets: ["HTTPObservability"]),
         .library(name: "HTTPAuth", targets: ["HTTPAuth"]),
         .executable(name: "httpd-example", targets: ["httpd-example"]),
-        .executable(name: "ah", targets: ["ah"])
+        .executable(name: "ah", targets: ["ah"]),
+        .executable(name: "ah-demo", targets: ["ah-demo"])
     ],
     traits: [
         .trait(name: "Brotli", description: "The RFC 7932 br coding over libbrotli (non-Apple).")
@@ -154,7 +157,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/g-cqd/AemiJSON.git",
-            revision: "b84651921105bd24c3e9b820f7641c8bc351706b"
+            revision: "14e5bec9fc7a6357f3742128c0345c16ac82b90e"
         ),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.8.1"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.16.2"),
@@ -444,6 +447,54 @@ let package = Package(
             dependencies: ["HTTPCore", "HTTPServer", "HTTPTransport", "WebSocket"],
             path: "Sources/Examples/httpd-example"
         ),
+        .target(
+            name: "HTTPDemos",
+            dependencies: [
+                "HTTPCore",
+                "HTTPConcurrency",
+                "HTTPServer",
+                "HTTPAuth",
+                "HTTPObservability",
+                "HTTPProxy",
+                "HTTPTransport",
+                "WebSocket",
+                .product(name: "AemiJSON", package: "AemiJSON"),
+                .product(name: "Crypto", package: "swift-crypto")
+            ],
+            path: "Sources/Examples/HTTPDemos"
+        ),
+        .executableTarget(
+            name: "ah-demo",
+            dependencies: [
+                "HTTPDemos",
+                "HTTPCore",
+                "HTTPAuth",
+                "HTTPObservability",
+                "HTTPProxy",
+                "HTTPServer",
+                "HTTPTransport",
+                .product(name: "Crypto", package: "swift-crypto")
+            ],
+            path: "Sources/Examples/ah-demo"
+        ),
+        .testTarget(
+            name: "HTTPDemosTests",
+            dependencies: [
+                "HTTPDemos",
+                "HTTPClient",
+                "HTTPCore",
+                "HTTPServer",
+                "HTTPAuth",
+                "HTTPObservability",
+                "HTTPProxy",
+                "HTTPTransport",
+                "HTTPTestSupport",
+                "WebSocket",
+                .product(name: "AemiJSON", package: "AemiJSON"),
+                .product(name: "Crypto", package: "swift-crypto")
+            ],
+            path: "Tests/Examples/HTTPDemosTests"
+        ),
         .executableTarget(
             name: "ah",
             dependencies: [
@@ -485,7 +536,7 @@ let package = Package(
         .target(
             name: "HTTPProxy",
             dependencies: [
-                "HTTPCore", "HTTPServer", "HTTPClient", "HTTPTransport",
+                "HTTPCore", "HTTPConcurrency", "HTTPServer", "HTTPClient", "HTTPTransport",
                 .product(name: "AemiProcess", package: "Aemi")
             ],
             path: "Sources/HTTPProxy"
@@ -493,7 +544,8 @@ let package = Package(
         .testTarget(
             name: "HTTPProxyTests",
             dependencies: [
-                "HTTPProxy", "HTTPServer", "HTTPClient", "HTTPCore", "HTTPTransport",
+                "HTTPProxy", "HTTPServer", "HTTPClient", "HTTPCore", "HTTPConcurrency",
+                "HTTPTransport", "HTTPTestSupport",
                 .product(name: "AemiProcess", package: "Aemi")
             ],
             path: "Tests/Server/HTTPProxyTests"

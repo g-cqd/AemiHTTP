@@ -30,6 +30,7 @@
         internal import Glibc
     #endif
     internal import Dispatch
+    public import HTTPConcurrency
     internal import Synchronization
 
     /// Closes a raw socket descriptor, qualified per platform (resolves from `Darwin` on Apple /
@@ -80,6 +81,7 @@
         )
         private let state = Mutex<State>(State())
         private let connectionIDs = ConnectionIDAllocator()
+        private let taskProvider: any TaskProvider
         /// Round-robin cursor distributing accepted connections across the loops.
         private let nextLoop = Atomic<Int>(0)
         /// Parks the blocking accept thread while the admission gate is saturated (audit F8).
@@ -112,8 +114,12 @@
         }
 
         /// Creates a portable TLS transport for `configuration` (which must carry a TLS identity).
-        public init(configuration: TransportConfiguration) {
+        public init(
+            configuration: TransportConfiguration,
+            taskProvider: any TaskProvider = LiveTaskProvider()
+        ) {
             self.configuration = configuration
+            self.taskProvider = taskProvider
         }
 
         deinit {
@@ -192,8 +198,9 @@
                 $0.isRunning = true
                 $0.gate = AcceptGate(admission: admission)
             }
+            let provider = taskProvider
             continuation.onTermination = { [weak self] _ in
-                Task { await self?.shutdown() }
+                provider.task { await self?.shutdown() }
             }
             // Unpark the blocking accept thread once the gate's live count falls back to its
             // hysteresis watermark.
@@ -416,12 +423,19 @@
             )
             // Drive the handshake inline on the connection's loop; surface only on success — a failed
             // handshake (ALPN no-overlap / ALPACA refusal) is torn down, never yielded.
-            Task {
+            let handshakeTimeout = Duration.seconds(10)
+            taskProvider.task {
                 await withTaskExecutorPreference(loop) {
+                    let deadlineTask = taskProvider.task {
+                        try? await Task.sleep(for: handshakeTimeout)
+                        await connection.close()
+                    }
                     do {
                         try await connection.performHandshake()
+                        deadlineTask.cancel()
                     }
                     catch {
+                        deadlineTask.cancel()
                         await connection.close()
                         return
                     }

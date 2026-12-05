@@ -11,7 +11,6 @@
 //
 
 internal import Darwin
-
 import Foundation
 import HTTPCore
 import HTTPTestSupport

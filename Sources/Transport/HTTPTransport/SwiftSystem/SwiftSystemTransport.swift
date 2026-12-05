@@ -18,7 +18,7 @@
 //
 
 internal import Darwin
-internal import Dispatch
+public import HTTPConcurrency
 internal import Synchronization
 internal import SystemPackage
 
@@ -35,9 +35,8 @@ public final class SwiftSystemTransport: ServerTransport {
     private let connectionIDs = ConnectionIDAllocator()
     /// Round-robin cursor distributing accepted connections across the loops.
     private let nextLoop = Atomic<Int>(0)
-    /// A side queue used only to re-arm accept after fd exhaustion, so the backoff delay never runs on an
-    /// event loop (which also drives every connection's I/O) — audit F-EMFILE.
-    private let backoffQueue = DispatchQueue(label: "http.transport.swift-system.accept-backoff")
+    /// Spawns accept-rearm and shutdown tasks off the event loop via `AemiRuntime.TaskProvider`.
+    private let taskProvider: any TaskProvider
 
     private struct State {
         var loops: [KqueueEventLoop] = []
@@ -59,8 +58,12 @@ public final class SwiftSystemTransport: ServerTransport {
     }
 
     /// Creates a swift-system transport for `configuration`.
-    public init(configuration: TransportConfiguration) {
+    public init(
+        configuration: TransportConfiguration,
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) {
         self.configuration = configuration
+        self.taskProvider = taskProvider
     }
 
     deinit {
@@ -117,8 +120,9 @@ public final class SwiftSystemTransport: ServerTransport {
             $0.continuation = continuation
             $0.gate = AcceptGate(admission: admission)
         }
+        let provider = taskProvider
         continuation.onTermination = { [weak self] _ in
-            Task { await self?.shutdown() }
+            provider.task { await self?.shutdown() }
         }
         // An immutable snapshot: `loops` is a var (built incrementally above) and the resume closure
         // runs concurrently on the side queue, so capturing the var there is a data-race smell.
@@ -249,7 +253,13 @@ public final class SwiftSystemTransport: ServerTransport {
         // A refused connection is closed here, on the accept loop: it was never registered with any
         // kqueue, so a direct `close(2)` cannot race a readiness handler.
         let closeRefused: (Int32) -> Void = { close($0) }
-        drain: while true {
+        // The fairness quantum (PERF-1, matching POSIXKqueueTransport/POSIXEpollTransport): bound
+        // each accept turn to `ReactorQuantum.acceptBatch` so an accept burst cannot starve live
+        // sockets on `loops[0]`. Re-arming immediately picks up any remaining backlog on the next
+        // readiness turn.
+        var batch = 0
+        drain: while batch < ReactorQuantum.acceptBatch {
+            batch += 1
             var address = sockaddr_storage()
             var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
             let clientFD = withUnsafeMutablePointer(to: &address) { pointer in
@@ -323,15 +333,14 @@ public final class SwiftSystemTransport: ServerTransport {
         )
     }
 
-    /// Re-arms accept from the gate's hysteresis resume, on ``backoffQueue`` so the `kevent`
-    /// registration never occupies an event loop.
+    /// Re-arms accept from the gate's hysteresis resume off the event loop via Swift Concurrency.
     private func scheduleAcceptRearm(
         listenFD: Int32,
         acceptLoop: KqueueEventLoop,
         loops: [KqueueEventLoop],
         continuation: AsyncStream<any TransportConnection>.Continuation
     ) {
-        backoffQueue.async { [weak self] in
+        POSIXAcceptScheduling.scheduleRearm(using: taskProvider) { [weak self] in
             guard let self, state.withLock(\.isRunning) else {
                 return
             }
@@ -347,8 +356,7 @@ public final class SwiftSystemTransport: ServerTransport {
         loops: [KqueueEventLoop],
         continuation: AsyncStream<any TransportConnection>.Continuation
     ) {
-        let delay = DispatchTimeInterval.milliseconds(POSIXSocket.acceptBackoffMilliseconds)
-        backoffQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+        POSIXAcceptScheduling.scheduleBackoff(using: taskProvider) { [weak self] in
             guard let self, state.withLock(\.isRunning) else {
                 return
             }

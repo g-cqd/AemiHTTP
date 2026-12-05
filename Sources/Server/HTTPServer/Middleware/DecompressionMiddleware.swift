@@ -28,7 +28,7 @@ public import HTTPCore
 /// This middleware bounds *its own* output, which is the only thing that can: a wire-body limit such
 /// as ``BodyLimitMiddleware`` measured the coded octets and says nothing about what a decoder expands
 /// them into.
-public struct DecompressionMiddleware: HTTPMiddleware {
+public struct DecompressionMiddleware: ConditionalAsyncMiddleware {
     /// The content codings this middleware decodes; any other is passed through untouched. `br` needs a
     /// Brotli decoder — Apple's Compression on Darwin, the opt-in libbrotli shim on Linux — so it is only
     /// claimed where one is present (else a `br` body passes through, rather than being wrongly rejected).
@@ -69,6 +69,12 @@ public struct DecompressionMiddleware: HTTPMiddleware {
         self.maxCodings = maxCodings
     }
 
+    /// Returns `true` only when `Content-Encoding` is present (avoiding an async frame on all
+    /// uncoded requests).
+    public func requiresAsyncHandling(for request: HTTPRequest) -> Bool {
+        request.headerFields.contains(.contentEncoding)
+    }
+
     /// Decompresses a coded body under the caps, rewrites `Content-Encoding` to whatever remains, and
     /// passes the decoded body on; forwards a body it will not decode untouched.
     public func respond(
@@ -77,8 +83,6 @@ public struct DecompressionMiddleware: HTTPMiddleware {
         context: RequestContext,
         next: any HTTPResponder
     ) async -> ServerResponse {
-        // The header first, always: a request this middleware will not decode must reach the
-        // responder exactly as it arrived, streaming and all.
         guard let field = request.headerFields[.contentEncoding] else {
             return await next.respond(to: request, body: body, context: context)
         }

@@ -25,7 +25,6 @@
 
 import Darwin
 internal import Dispatch
-
 import HTTPTestSupport
 import Testing
 

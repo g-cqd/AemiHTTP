@@ -13,6 +13,12 @@
 
 public import HTTPCore
 
+#if canImport(Darwin)
+    internal import Darwin
+#elseif canImport(Glibc)
+    internal import Glibc
+#endif
+
 /// Middleware that records a metric for every response via an injected ``HTTPMetrics`` sink.
 public struct MetricsMiddleware<C: Clock>: HTTPMiddleware where C.Duration == Duration {
     private let metrics: any HTTPMetrics
@@ -39,6 +45,16 @@ public struct MetricsMiddleware<C: Clock>: HTTPMiddleware where C.Duration == Du
     ) async -> ServerResponse {
         let start = clock.now
         let response = await next.respond(to: request, body: body, context: context)
+        record(request: request, context: context, status: response.head.status, start: start)
+        return response
+    }
+
+    private func record(
+        request: HTTPRequest,
+        context: RequestContext,
+        status: HTTPStatus,
+        start: C.Instant
+    ) {
         let label =
             context.routePattern
             ?? unmatchedLabel
@@ -46,10 +62,9 @@ public struct MetricsMiddleware<C: Clock>: HTTPMiddleware where C.Duration == Du
         metrics.record(
             method: request.method,
             path: label,
-            status: response.head.status,
+            status: status,
             duration: start.duration(to: clock.now)
         )
-        return response
     }
 
     /// Strips query and fragment so raw query parameters never enter metric labels.
@@ -70,5 +85,44 @@ extension MetricsMiddleware where C == ContinuousClock {
     /// Creates the middleware timing against the real ``ContinuousClock`` (the production default).
     public init(_ metrics: any HTTPMetrics, unmatchedLabel: String? = nil) {
         self.init(metrics, clock: ContinuousClock(), unmatchedLabel: unmatchedLabel)
+    }
+}
+
+extension MetricsMiddleware: SyncObservingMiddleware where C == ContinuousClock {
+    /// Captures the monotonic nanosecond timestamp before invoking the inner chain.
+    public func beginObservation(request _: HTTPRequest, context _: RequestContext) -> UInt64 {
+        Self.monotonicNanos()
+    }
+
+    /// Records the request metric synchronously on unwind.
+    public func endObservation(
+        token: UInt64,
+        request: HTTPRequest,
+        context: RequestContext,
+        response: ServerResponse
+    ) {
+        let elapsed = Self.monotonicNanos() &- token
+        let label =
+            context.routePattern
+            ?? unmatchedLabel
+            ?? Self.pathOnly(request.path)
+        metrics.record(
+            method: request.method,
+            path: label,
+            status: response.head.status,
+            duration: .nanoseconds(Int64(bitPattern: elapsed))
+        )
+    }
+
+    private static func monotonicNanos() -> UInt64 {
+        #if canImport(Darwin)
+            return clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        #elseif canImport(Glibc)
+            var ts = timespec()
+            _ = unsafe clock_gettime(CLOCK_MONOTONIC, &ts)
+            return UInt64(ts.tv_sec) &* 1_000_000_000 &+ UInt64(ts.tv_nsec)
+        #else
+            return 0
+        #endif
     }
 }

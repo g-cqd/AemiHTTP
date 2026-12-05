@@ -13,7 +13,8 @@
 public import HTTPCore
 
 /// Serves `Range: bytes=…` as `206 Partial Content` — single or `multipart/byteranges` (RFC 9110 §14).
-public struct RangeMiddleware: HTTPMiddleware {
+public struct RangeMiddleware: ResponseDecoratingMiddleware {
+    private static let acceptRangesBytesField = HTTPField(name: .acceptRanges, value: "bytes")
     /// The most byte-ranges one request may ask for before the Range is ignored — a small cap bounds the
     /// response amplification a flood of overlapping ranges could cause (CVE-2011-3192 / CWE-400).
     private static let maxRanges = 8
@@ -23,31 +24,32 @@ public struct RangeMiddleware: HTTPMiddleware {
         // Stateless; nothing to configure.
     }
 
-    /// Delegates, advertises `Accept-Ranges`, honors `If-Range`, and serves `206`/`416` for a
-    /// satisfiable / unsatisfiable byte-range request.
-    public func respond(
-        to request: HTTPRequest,
-        body: RequestBody,
-        context: RequestContext,
-        next: any HTTPResponder
-    ) async -> ServerResponse {
-        var response = await next.respond(to: request, body: body, context: context)
-        // Only a successful, bodied GET is range-able (HEAD shares GET's header section but carries no
-        // body to slice; a partial of an error or empty body is meaningless).
+    /// Advertises `Accept-Ranges`, honors `If-Range`, and slices `206`/`416` byte ranges.
+    public func decorateResponse(
+        _ response: inout ServerResponse,
+        request: HTTPRequest,
+        context _: RequestContext
+    ) {
         guard request.method == .get, response.head.status == .ok, !response.body.isEmpty else {
-            return response
+            return
         }
-        _ = response.head.headerFields.setValue("bytes", for: .acceptRanges)
+        if !response.head.headerFields.contains(.acceptRanges),
+            let field = Self.acceptRangesBytesField
+        {
+            response.head.headerFields.append(field)
+        }
+        else {
+            _ = response.head.headerFields.setValue("bytes", for: .acceptRanges)
+        }
         guard let header = request.headerFields[.range] else {
-            return response  // a normal 200 that now advertises range support
+            return
         }
-        // If-Range: serve the range only if the client's validator still matches (§13.1.5); otherwise
-        // serve the full current representation.
         if let ifRange = request.headerFields[.ifRange], !ifRangeMatches(ifRange, response) {
-            return response
+            return
         }
         let total = response.body.count
-        return Self.isMultiRange(header)
+        response =
+            Self.isMultiRange(header)
             ? multiRange(header, response, total: total)
             : singleRange(header, response, total: total)
     }

@@ -1,3 +1,7 @@
+internal import AemiRuntime
+internal import HTTPClient
+internal import HTTPCore
+
 //
 //  ActiveHealthProber.swift
 //  HTTPProxy
@@ -7,9 +11,6 @@
 //  healthy (clearing passive ejection immediately), while transport errors or `4xx`/`5xx` mark it
 //  unhealthy until a subsequent probe succeeds.
 //
-
-internal import HTTPClient
-internal import HTTPCore
 
 /// Runs periodic health sweeps against an ``UpstreamPoolState``.
 enum ActiveHealthProber {
@@ -41,8 +42,32 @@ enum ActiveHealthProber {
         client: HTTPClient,
         check: ActiveHealthCheck
     ) async {
+        var detectors: [ProxyUpstream: PhiAccrualDetector] = [:]
         while !Task.isCancelled {
-            await probeOnce(pool: pool, client: client, check: check)
+            let upstreams = pool.allUpstreams()
+            await withTaskGroup(of: (ProxyUpstream, Bool).self) { group in
+                for upstream in upstreams {
+                    group.addTask {
+                        let ok = await probeSingle(upstream: upstream, client: client, check: check)
+                        return (upstream, ok)
+                    }
+                }
+                for await (upstream, ok) in group {
+                    var detector = detectors[upstream] ?? PhiAccrualDetector(threshold: 8.0)
+                    if ok {
+                        let now = LiveClock.monotonicNanoseconds()
+                        detector.heartbeat(at: now)
+                        pool.markActiveHealth(upstream, healthy: true)
+                    }
+                    else {
+                        // Accrual check: mark unhealthy when phi crosses threshold OR on consecutive failure
+                        pool.markActiveHealth(
+                            upstream,
+                            healthy: detector.isAvailable(at: LiveClock.monotonicNanoseconds()))
+                    }
+                    detectors[upstream] = detector
+                }
+            }
             do {
                 try await Task.sleep(for: check.interval)
             }

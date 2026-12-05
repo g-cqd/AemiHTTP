@@ -18,8 +18,8 @@
 
 #if canImport(Glibc)
 
-    internal import Dispatch
     internal import Glibc
+    public import HTTPConcurrency
     internal import Synchronization
 
     /// The BSD-sockets + hand-rolled `epoll(7)` transport backbone (Linux), sharded across N event loops.
@@ -36,9 +36,8 @@
         private let connectionIDs = ConnectionIDAllocator()
         /// Round-robin cursor distributing accepted connections across the loops.
         private let nextLoop = Atomic<Int>(0)
-        /// A side queue used only to re-arm accept after fd exhaustion, so the backoff delay never runs on
-        /// an event loop (which also drives every connection's I/O) — audit F-EMFILE.
-        private let backoffQueue = DispatchQueue(label: "http.transport.epoll.accept-backoff")
+        /// Spawns accept-rearm and shutdown tasks off the event loop via `AemiRuntime.TaskProvider`.
+        private let taskProvider: any TaskProvider
 
         private struct State {
             /// One loop per shard; each is a dedicated thread serving its assigned connections.
@@ -62,8 +61,12 @@
         }
 
         /// Creates an epoll transport for `configuration`.
-        public init(configuration: TransportConfiguration) {
+        public init(
+            configuration: TransportConfiguration,
+            taskProvider: any TaskProvider = LiveTaskProvider()
+        ) {
             self.configuration = configuration
+            self.taskProvider = taskProvider
         }
 
         deinit {
@@ -99,7 +102,10 @@
                     ?? Self.defaultLoopCount(for: configuration.performanceProfile)
             )
             let listener: (descriptor: Int32, port: UInt16)
-            if configuration.backbone == .unixDomainSocket {
+            if let inheritedFD = configuration.inheritedListenFD {
+                listener = try POSIXFDTransfer.adoptListenSocket(inheritedFD)
+            }
+            else if configuration.backbone == .unixDomainSocket {
                 guard let path = configuration.unixSocketPath else {
                     throw TransportError.bindFailed(
                         "the .unixDomainSocket backbone requires "
@@ -140,8 +146,9 @@
                 $0.continuation = continuation
                 $0.gate = AcceptGate(admission: admission)
             }
+            let provider = taskProvider
             continuation.onTermination = { [weak self] _ in
-                Task { await self?.shutdown() }
+                provider.task { await self?.shutdown() }
             }
             // An immutable snapshot: `loops` is a var (built incrementally above) and the resume
             // closure runs concurrently on the side queue, so capturing the var there is a race smell.
@@ -355,15 +362,14 @@
             )
         }
 
-        /// Re-arms accept from the gate's hysteresis resume, on ``backoffQueue`` so the `epoll_ctl`
-        /// registration never occupies an event loop.
+        /// Re-arms accept from the gate's hysteresis resume off the event loop via Swift Concurrency.
         private func scheduleAcceptRearm(
             listenFD: Int32,
             acceptLoop: EpollEventLoop,
             loops: [EpollEventLoop],
             continuation: AsyncStream<any TransportConnection>.Continuation
         ) {
-            backoffQueue.async { [weak self] in
+            POSIXAcceptScheduling.scheduleRearm(using: taskProvider) { [weak self] in
                 guard let self, state.withLock(\.isRunning) else {
                     return
                 }
@@ -376,16 +382,14 @@
             }
         }
 
-        /// Re-arms accept after the fd-exhaustion backoff, scheduled on ``backoffQueue`` so the wait never
-        /// occupies an event loop.
+        /// Re-arms accept after the fd-exhaustion backoff via `Task.sleep` (no GCD queue).
         private func scheduleAcceptBackoff(
             listenFD: Int32,
             acceptLoop: EpollEventLoop,
             loops: [EpollEventLoop],
             continuation: AsyncStream<any TransportConnection>.Continuation
         ) {
-            let delay = DispatchTimeInterval.milliseconds(POSIXSocket.acceptBackoffMilliseconds)
-            backoffQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            POSIXAcceptScheduling.scheduleBackoff(using: taskProvider) { [weak self] in
                 guard let self, state.withLock(\.isRunning) else {
                     return
                 }

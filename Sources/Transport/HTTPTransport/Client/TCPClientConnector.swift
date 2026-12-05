@@ -15,7 +15,7 @@
 //  over IPv4 (RFC 791) / IPv6 (RFC 4291).
 //
 
-internal import Dispatch
+internal import HTTPConcurrency
 internal import Synchronization
 
 #if canImport(Darwin)
@@ -55,10 +55,9 @@ public enum TCPClientConnector {
     }()
     private static let nextLoop = Atomic<Int>(0)
     private static let nextID = Atomic<UInt64>(1 << 62)
-    private static let resolverQueue = DispatchQueue(
-        label: "http.transport.client.resolver",
-        attributes: .concurrent
-    )
+    /// Bounded offload pool for blocking `getaddrinfo(3)` DNS lookups (`AemiRuntime.BlockingOffloadPool`),
+    /// replacing an unbounded concurrent GCD queue with bounded worker threads and cancellation support.
+    private static let resolverPool = BlockingOffloadPool(width: 4, maxDepth: 256)
 
     /// Connects to `host:port`, racing candidate addresses with RFC 8305 Happy Eyeballs v2
     /// (`250 ms` connection attempt delay) so a blackholed IPv6 or IPv4 address never stalls the
@@ -115,7 +114,7 @@ public enum TCPClientConnector {
 
     /// RFC 8305 §5 Happy Eyeballs v2 staggered race: candidate `i` starts after `250 ms * i`
     /// (capped at 6 candidates) so candidate `0` gets a clean 250 ms head start, and if it stalls
-    /// (e.g. blackholed IPv6), candidate `1` (the alternate address family via ``interleaveFamilies(_:)``)
+    /// (for example, blackholed IPv6), candidate `1` (the alternate address family via ``interleaveFamilies(_:)``)
     /// wins immediately; all losing tasks are cancelled and any late-winning fds are closed cleanly.
     private static func raceCandidates(
         _ candidates: [Candidate],
@@ -183,12 +182,11 @@ public enum TCPClientConnector {
         }
     }
 
-    /// Resolves `host` with `getaddrinfo` on a dedicated queue (it blocks; never on the cooperative pool).
+    /// Resolves `host` with `getaddrinfo(3)` on ``resolverPool`` (blocking work off the
+    /// cooperative pool, bounded thread width, cancellation-aware).
     static func resolve(host: String, port: UInt16) async throws -> [Candidate] {
-        try await withCheckedThrowingContinuation { continuation in
-            resolverQueue.async {
-                continuation.resume(with: resolveBlocking(host: host, port: port))
-            }
+        try await resolverPool.run {
+            try resolveBlocking(host: host, port: port).get()
         }
     }
 

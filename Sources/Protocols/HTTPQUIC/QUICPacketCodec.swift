@@ -27,9 +27,10 @@ public enum QUICDecodedPacket: Sendable, Equatable {
 
 /// Encodes and decodes protected QUIC v1 packets (RFC 9000 §17, RFC 9001 §5.4).
 public enum QUICPacketCodec {
+    /// QUIC version 1 wire identifier (`0x00000001`).
     public static let version1: UInt32 = 0x0000_0001
 
-    /// Encodes a protected QUIC v1 Initial packet (padded to `minimumDatagramSize`, e.g. 1200 bytes per RFC 9000 §14.1).
+    /// Encodes a protected QUIC v1 Initial packet (padded to `minimumDatagramSize`, such as 1200 bytes per RFC 9000 §14.1).
     public static func encodeInitial(
         dcid: [UInt8],
         scid: [UInt8],

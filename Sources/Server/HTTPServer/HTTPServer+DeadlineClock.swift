@@ -23,6 +23,23 @@ extension HTTPServer {
         epoch.duration(to: clock.now) + budget
     }
 
+    /// A deadline key for `budget`, quantized downward to a 50 ms grid for multi-second budgets.
+    ///
+    /// Cohorts of idle connections share a single watchdog wakeup in O(1) without scanning the
+    /// wheel heap under lock. Rounding down preserves the hard-deadline guarantee; short budgets
+    /// (< 1 s) remain exact.
+    func coalescedDeadlineKey(after budget: Duration) -> Duration {
+        let raw = deadlineKey(after: budget)
+        guard budget >= .seconds(1) else {
+            return raw
+        }
+        let quantum: Int64 = 50_000_000  // 50 ms in nanoseconds
+        let nanos =
+            raw.components.seconds &* 1_000_000_000
+            &+ raw.components.attoseconds / 1_000_000_000
+        return nanos >= quantum ? .nanoseconds((nanos / quantum) * quantum) : raw
+    }
+
     /// The wheel key for "now" — what the watchdog fires against.
     var deadlineNow: Duration { epoch.duration(to: clock.now) }
 

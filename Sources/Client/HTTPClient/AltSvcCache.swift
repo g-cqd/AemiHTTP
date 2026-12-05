@@ -15,6 +15,7 @@ struct AltSvcEntry: Sendable, Equatable {
 
 /// Parses RFC 7838 `Alt-Svc` header values and tracks per-origin HTTP/3 endpoints + UDP failure cooldowns.
 struct AltSvcCache: Sendable {
+    static let maxEntries = 1_024
     private var entries: [HTTPOrigin: AltSvcEntry] = [:]
     private var negativeUntil: [HTTPOrigin: ContinuousClock.Instant] = [:]
 
@@ -57,6 +58,15 @@ struct AltSvcCache: Sendable {
                 entries.removeValue(forKey: origin)
             }
             else {
+                if entries[origin] == nil, entries.count >= Self.maxEntries {
+                    entries = entries.filter { now < $0.value.expiresAt }
+                    if entries.count >= Self.maxEntries,
+                        let oldest = entries.min(by: { $0.value.expiresAt < $1.value.expiresAt })?
+                            .key
+                    {
+                        entries.removeValue(forKey: oldest)
+                    }
+                }
                 entries[origin] = AltSvcEntry(
                     host: resolvedHost,
                     port: port,
@@ -89,6 +99,14 @@ struct AltSvcCache: Sendable {
         cooldown: Duration = .seconds(300),
         now: ContinuousClock.Instant = .now
     ) {
+        if negativeUntil[origin] == nil, negativeUntil.count >= Self.maxEntries {
+            negativeUntil = negativeUntil.filter { now < $0.value }
+            if negativeUntil.count >= Self.maxEntries,
+                let oldest = negativeUntil.min(by: { $0.value < $1.value })?.key
+            {
+                negativeUntil.removeValue(forKey: oldest)
+            }
+        }
         negativeUntil[origin] = now.advanced(by: cooldown)
     }
 

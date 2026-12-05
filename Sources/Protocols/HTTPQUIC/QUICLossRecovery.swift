@@ -11,12 +11,18 @@
 
 /// A tracked in-flight packet stored until acknowledged or declared lost (RFC 9002 §A.1).
 public struct QUICSentPacket: Sendable {
+    /// Monotonic packet number within its encryption space.
     public let packetNumber: UInt64
+    /// Monotonic timestamp when the packet was sent.
     public let timeSent: ContinuousClock.Instant
+    /// Wire size of the packet in bytes.
     public let sentBytes: Int
+    /// Whether this packet counts as ack-eliciting (RFC 9002 §2).
     public let ackEliciting: Bool
+    /// Retransmittable frames carried in this packet.
     public let frames: [QUICFrame]
 
+    /// Creates a tracked sent-packet record.
     public init(
         packetNumber: UInt64,
         timeSent: ContinuousClock.Instant,
@@ -42,28 +48,42 @@ public struct QUICAckOutcome: Sendable {
 
 /// RFC 9002 Loss Detection and NewReno Congestion Controller (pure sans-I/O state machine).
 public struct QUICLossRecovery: Sendable {
+    /// RFC 9002 §6.1.1 packet reordering threshold (`3`).
     public static let kPacketThreshold: UInt64 = 3
+    /// RFC 9002 §6.1.2 timer granularity (`1 ms`).
     public static let kGranularity: Duration = .milliseconds(1)
+    /// RFC 9002 §6.2.2 initial RTT estimate (`333 ms`).
     public static let kInitialRTT: Duration = .milliseconds(333)
+    /// RFC 9002 §7.2 maximum datagram size (`1200` bytes).
     public static let maxDatagramSize = 1_200
 
+    /// Smoothed round-trip time estimate.
     public private(set) var smoothedRTT: Duration = kInitialRTT
+    /// Round-trip time variance estimate.
     public private(set) var rttVar: Duration = .milliseconds(166)
+    /// Most recently sampled round-trip time.
     public private(set) var latestRTT: Duration = kInitialRTT
+    /// Minimum observed round-trip time across the connection.
     public private(set) var minRTT: Duration?
+    /// Consecutive Probe Timeout expirations since last acknowledged data.
     public private(set) var ptoCount: Int = 0
+    /// Peer's advertised `max_ack_delay`.
     public let maxAckDelay: Duration
 
-    // RFC 9002 §7.2 NewReno congestion control variables
+    /// Minimum congestion window (`2 * maxDatagramSize`).
     public let minimumWindow: Int
+    /// Current NewReno congestion window in bytes.
     public private(set) var congestionWindow: Int
+    /// NewReno slow-start threshold in bytes.
     public private(set) var ssthresh: Int = Int.max
+    /// Total ack-eliciting bytes currently in flight.
     public private(set) var bytesInFlight: Int = 0
     private var congestionRecoveryStartTime: ContinuousClock.Instant?
 
     private var sentPackets: [QUICPacketSpace: [UInt64: QUICSentPacket]] = [:]
     private var largestAcked: [QUICPacketSpace: UInt64] = [:]
 
+    /// Creates a fresh RFC 9002 loss-recovery and congestion-control state machine.
     public init(maxAckDelay: Duration = .milliseconds(25)) {
         self.maxAckDelay = maxAckDelay
         let minW = 2 * Self.maxDatagramSize
@@ -107,8 +127,12 @@ public struct QUICLossRecovery: Sendable {
         extraRanges: [QUICACKRange],
         now: ContinuousClock.Instant = .now
     ) -> QUICAckOutcome {
-        let prevLargest = largestAcked[space]
-        if prevLargest == nil || incomingLargest > prevLargest! {
+        if let prevLargest = largestAcked[space] {
+            if incomingLargest > prevLargest {
+                largestAcked[space] = incomingLargest
+            }
+        }
+        else {
             largestAcked[space] = incomingLargest
         }
 
@@ -164,7 +188,7 @@ public struct QUICLossRecovery: Sendable {
         return QUICAckOutcome(lostFrames: retransmittable, newlyAckedBytes: ackedBytes)
     }
 
-    /// Detects packets lost solely by time threshold (e.g. from a periodic timer tick, RFC 9002 §6.1.2).
+    /// Detects packets lost solely by time threshold (for example, from a periodic timer tick, RFC 9002 §6.1.2).
     public mutating func detectTimeLostFrames(
         space: QUICPacketSpace,
         now: ContinuousClock.Instant = .now
@@ -190,7 +214,7 @@ public struct QUICLossRecovery: Sendable {
         ptoCount += 1
     }
 
-    /// Drops tracking for a discarded number space (e.g. Initial once Handshake completes, RFC 9002 §A.11).
+    /// Drops tracking for a discarded number space (for example, Initial once Handshake completes, RFC 9002 §A.11).
     public mutating func discardSpace(_ space: QUICPacketSpace) {
         if let dropped = sentPackets.removeValue(forKey: space) {
             for pkt in dropped.values where pkt.ackEliciting {

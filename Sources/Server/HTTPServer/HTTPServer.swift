@@ -10,7 +10,7 @@
 internal import AemiKernel
 internal import HTTP1
 internal import HTTP2
-internal import HTTPConcurrency
+public import HTTPConcurrency
 public import HTTPCore
 public import HTTPTransport
 internal import Synchronization
@@ -33,6 +33,12 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// the graceful old/new split falls out with no drain, and no request can straddle two generations
     /// (audit CR-F12).
     let snapshot: Mutex<ResponderSnapshot>
+    /// RCU-style release/acquire generation stamp matching the current snapshot generation.
+    ///
+    /// Grounded in McKenney & Slingwine (PDCS 1998): readers compare their per-connection cached
+    /// snapshot generation against this single acquire atomic load in the common no-reload case,
+    /// eliminating two global `Mutex` acquisitions per HTTP/1.1 request.
+    let snapshotVersion = Atomic<UInt64>(0)
     let limits: HTTPLimits
 
     /// Where application handlers run relative to this connection's I/O reactor (audit CR-F7).
@@ -75,11 +81,36 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// reference exists to build the gate from ``limits``, to hand it to the transport, and to charge
     /// connections from an ungated backbone (the in-memory fakes) on dequeue.
     let admission: ConnectionAdmission
+    let taskProvider: any TaskProvider
 
-    /// In-flight connections being served, keyed by id, registered/unregistered around ``serve(_:)``.
+    /// In-flight connections being served, sharded via `AemiRuntime.ShardedMutex` so concurrent
+    /// accepts and closes across event loops do not contend on a single global lock.
     ///
-    /// ``shutdown(within:)`` force-closes any that have not drained by the deadline.
-    let activeConnections = Mutex<[TransportConnectionID: any TransportConnection]>([:])
+    /// ``shutdown(within:)`` snapshots across shards and force-closes any stragglers past the deadline.
+    let activeConnections = ShardedMutex<[TransportConnectionID: any TransportConnection]>(
+        shards: 16
+    ) { _ in [:] }
+
+    /// Shared per-shard `DeadlineWheel`s (`AemiRuntime.DeadlineWheel`) driving connection idle/Slowloris
+    /// deadlines while ``run()`` is active.
+    ///
+    /// Sharing a small power-of-two array of wheels across all connections replaces the per-connection
+    /// `DeadlineWheel` + watchdog task + nested `parkWatchdog` task group (~4 tasks per idle socket)
+    /// with one slot handle per connection, cutting idle RSS from ~22.7 KB to ~8.9 KB/conn and letting
+    /// 50 ms quantized deadlines coalesce wakeups across cohorts of idle connections.
+    let deadlineWheels: [DeadlineWheel]
+
+    /// True while ``run()`` is driving background watchdog tasks for ``deadlineWheels``.
+    ///
+    /// Direct ``serve(_:)`` calls (used in unit tests without ``run()``) observe `false` and fall back
+    /// to an inline per-connection watchdog so deterministic tests remain self-contained.
+    let sharedWatchdogsActive = Atomic<Bool>(false)
+
+    /// Number of shared deadline wheel shards owned by this server (test seam).
+    var deadlineWheelShardCount: Int { deadlineWheels.count }
+
+    /// Whether every shared deadline wheel shard currently has zero armed timers (test seam).
+    var deadlineWheelsAreEmpty: Bool { deadlineWheels.allSatisfy(\.isEmpty) }
 
     /// In-flight QUIC connections being served, keyed by a monotonic handle id (audit addendum P0.5).
     ///
@@ -112,7 +143,8 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
         quicTransport: (any QUICServerTransport)? = nil,
         limits: HTTPLimits = .default,
         handlerExecution: HandlerExecutionPolicy = .inline,
-        clock: C
+        clock: C,
+        taskProvider: any TaskProvider = LiveTaskProvider()
     ) {
         self.transport = transport
         self.quicTransport = quicTransport
@@ -127,6 +159,8 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
         }
         self.clock = clock
         self.epoch = clock.now
+        self.taskProvider = taskProvider
+        self.deadlineWheels = (0 ..< 16).map { _ in DeadlineWheel() }
         self.admission = ConnectionAdmission(
             capacity: ConnectionAdmission.Capacity(
                 total: limits.maxConnections,
@@ -146,6 +180,21 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// HTTP/3 (RFC 9114), and `Alt-Svc` (RFC 7838) is advertised on the h1/h2 responses.
     public func run() async throws {
         let connections = try await transport.start(admission: admission)
+        // Drive the shared sharded DeadlineWheels on the cooperative pool for the lifetime of
+        // `run()` (cancelled once all connection tasks finish), so connections need no per-connection
+        // watchdog tasks or nested TaskGroups.
+        let watchdogs = deadlineWheels.map { wheel in
+            taskProvider.task(role: .observation, priority: .userInitiated) { [self] in
+                await runDeadlineWatchdog(wheel)
+            }
+        }
+        sharedWatchdogsActive.store(true, ordering: .releasing)
+        defer {
+            sharedWatchdogsActive.store(false, ordering: .releasing)
+            for watchdog in watchdogs {
+                watchdog.cancel()
+            }
+        }
         await withDiscardingTaskGroup { group in
             if quicTransport != nil {
                 group.addTask(priority: .userInitiated) { await self.runHTTP3() }
@@ -168,7 +217,9 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// this call uses the new one. Safe to call from any task while the server is running.
     public func reloadResponder(_ responder: any HTTPResponder) {
         snapshot.withLock { current in
-            current = ResponderSnapshot(responder, generation: current.generation &+ 1)
+            let nextGeneration = current.generation &+ 1
+            current = ResponderSnapshot(responder, generation: nextGeneration)
+            snapshotVersion.store(nextGeneration, ordering: .releasing)
         }
     }
 
@@ -181,6 +232,23 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// complete afterward, and no request can mix two generations (audit CR-F12). Centralized here so
     /// the protocol-engine dispatch files need not import the synchronization primitive.
     var currentSnapshot: ResponderSnapshot { snapshot.withLock(\.self) }
+
+    /// The latest published responder generation, read via a single acquire load (lock-free).
+    var snapshotGeneration: UInt64 { snapshotVersion.load(ordering: .acquiring) }
+
+    /// Refreshes `cached` from `snapshot` only when `reloadResponder(_:)` has published a newer
+    /// generation since `cached` was captured.
+    ///
+    /// Returns `true` if `cached` was updated. In the steady state (no reload in flight), this is a
+    /// single acquire atomic load with zero lock acquisitions or cache-line ping-pong across cores.
+    @discardableResult
+    func refreshSnapshotIfNeeded(_ cached: inout ResponderSnapshot) -> Bool {
+        guard snapshotVersion.load(ordering: .acquiring) != cached.generation else {
+            return false
+        }
+        cached = snapshot.withLock(\.self)
+        return true
+    }
 
     /// The ``RequestBody`` to hand a responder for `request`: an incremental ``RequestBody/stream(_:)``
     /// when the matched route opted in (Phase 1.4), else the buffered bytes.
@@ -242,8 +310,8 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// seen the connection is committed to HTTP/2 even if the *full* preface then proves invalid (so
     /// the engine can answer with GOAWAY rather than mis-routing to HTTP/1).
     func serve(_ connection: any TransportConnection) async {
-        activeConnections.withLock { $0[connection.id] = connection }
-        defer { activeConnections.withLock { $0[connection.id] = nil } }
+        activeConnections.withLock(forKey: connection.id) { $0[connection.id] = connection }
+        defer { activeConnections.withLock(forKey: connection.id) { $0[connection.id] = nil } }
         // One cancellation handler covers the connection's whole serve loop (audit CC4): cancelling the
         // serve task closes the fd once via `cancel()`, which unblocks whatever read/write is parked in a
         // continuation right now — instead of registering a task-status record on every receive/send the
@@ -310,13 +378,15 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
                 var pendingOutput = self.connectionBufferPool.take()
                 defer { self.connectionBufferPool.recycle(pendingOutput) }
                 var bufferStart = 0
+                var cachedSnapshot = self.currentSnapshot
                 while await self.serveOne(
                     connection,
                     deadline: deadline,
                     buffer: &buffer,
                     start: &bufferStart,
                     responseBuffer: &responseBuffer,
-                    pendingOutput: &pendingOutput
+                    pendingOutput: &pendingOutput,
+                    cachedSnapshot: &cachedSnapshot
                 ) {
                     // Loop until serveOne returns false (close); the work is the call itself.
                 }
@@ -343,7 +413,8 @@ extension HTTPServer where C == ContinuousClock {
         responder: any HTTPResponder,
         quicTransport: (any QUICServerTransport)? = nil,
         limits: HTTPLimits = .default,
-        handlerExecution: HandlerExecutionPolicy = .inline
+        handlerExecution: HandlerExecutionPolicy = .inline,
+        taskProvider: any TaskProvider = LiveTaskProvider()
     ) {
         self.init(
             transport: transport,
@@ -351,7 +422,8 @@ extension HTTPServer where C == ContinuousClock {
             quicTransport: quicTransport,
             limits: limits,
             handlerExecution: handlerExecution,
-            clock: ContinuousClock()
+            clock: ContinuousClock(),
+            taskProvider: taskProvider
         )
     }
 }

@@ -37,8 +37,14 @@ public struct SanitizedRequest: Sendable {
     /// The mutation is guarded per field, so a request carrying none of them — every ordinary request —
     /// triggers no copy-on-write of the field storage and the strip costs one lookup per name.
     public init(_ request: HTTPRequest) {
+        // Single-instruction combined Bloom filter reject (Bloom, CACM 1970): if none of the
+        // server-asserted bits are set in `presenceMask`, zero fields can match and no loop runs.
+        guard request.headerFields.presenceMask & HTTPFieldName.serverAssertedMask != 0 else {
+            self.request = request
+            return
+        }
         var request = request
-        for name in HTTPFieldName.serverAsserted where request.headerFields[name] != nil {
+        for name in HTTPFieldName.serverAsserted where request.headerFields.contains(name) {
             request.headerFields.removeAll(named: name)
         }
         self.request = request

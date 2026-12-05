@@ -2,56 +2,43 @@
 //  MiddlewarePipeline.swift
 //  HTTPServer
 //
-//  Compile-time strongly-typed middleware composition using Swift parameter packs. Unlike
-//  `MiddlewareChain([any HTTPMiddleware])`, every layer's concrete type is known to the optimizer
-//  so the full stack specializes without existential boxing or runtime witness dispatch.
+//  Compile-time strongly-typed middleware composition backed by flattened ``CompiledPipeline``
+//  execution: collapses consecutive synchronous/conditional-async middlewares into a single
+//  zero-allocation pre/post loop around one `await` into the terminal responder and caches the
+//  innermost ``RouteResolver`` directly (O(1) `match`, 8-byte reference size).
 //
 
-public import HTTPCore
-
-/// Composes one concrete ``HTTPMiddleware`` directly around one concrete ``HTTPResponder``,
-/// preserving full static typing and ``RouteResolver`` forwarding.
-public struct LayeredResponder<Layer: HTTPMiddleware, Next: HTTPResponder>: HTTPResponder,
-    RouteResolver
+/// Composes one concrete ``HTTPMiddleware`` around ``HTTPResponder``, flattening nested chains
+/// into a single compiled pipeline and caching the innermost ``RouteResolver`` directly.
+public final class LayeredResponder<Layer: HTTPMiddleware, Next: HTTPResponder>:
+    PipelineIntrospectable
 {
     @usableFromInline
     let layer: Layer
     @usableFromInline
     let next: Next
-    private let resolver: (any RouteResolver)?
+    @usableFromInline
+    let compiledPipeline: CompiledPipeline
 
     /// Wraps `next` with `layer`.
     public init(_ layer: Layer, wrapping next: Next) {
         self.layer = layer
         self.next = next
-        self.resolver = next as? (any RouteResolver)
+        self.compiledPipeline = CompiledPipeline(
+            prepending: [CompiledStage.compile(layer)],
+            to: next
+        )
     }
 
-    /// Runs `layer` around `next`.
-    @inlinable
-    public func respond(
-        to request: HTTPRequest,
-        body: RequestBody,
-        context: RequestContext
-    ) async -> ServerResponse {
-        await layer.respond(to: request, body: body, context: context, next: next)
-    }
-
-    /// Forwards head-time route matching directly to the resolved inner router.
-    public func match(method: HTTPMethod, path: String, isUpgrade: Bool) -> RouteMatch? {
-        resolver?.match(method: method, path: path, isUpgrade: isUpgrade)
-    }
-
-    /// Whether the wrapped responder declares any WebSocket route.
-    public var hasWebSocketRoutes: Bool {
-        resolver?.hasWebSocketRoutes ?? false
+    deinit {
+        // No teardown beyond ARC.
     }
 }
 
 extension HTTPResponder {
     /// Statically wraps `self` with `middleware` without type-erasing either side.
     ///
-    /// Chain calls outward-in for a fully specialized, zero-existential middleware stack:
+    /// Chain calls outward-in for a flattened, zero-async-overhead middleware stack:
     /// ```swift
     /// let app = router
     ///     .layered(with: CompressionMiddleware())

@@ -1,3 +1,8 @@
+internal import HTTP3
+internal import HTTPCore
+internal import HTTPTransport
+internal import Synchronization
+
 //
 //  HTTP3ClientDriver.swift
 //  HTTPClient
@@ -8,10 +13,6 @@
 //  streams (SETTINGS, GOAWAY) in the background, and allocates one QUIC bidirectional stream per
 //  concurrent HTTP request with zero head-of-line blocking between streams.
 //
-
-internal import HTTP3
-internal import HTTPCore
-internal import HTTPTransport
 
 /// A multiplexed, concurrently shared HTTP/3 connection over a ``QUICConnection``.
 actor HTTP3ClientDriver: MultiplexedClientDriver {
@@ -32,6 +33,16 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
     private var streams: [QUICStreamID: StreamState] = [:]
     private var inboundTask: Task<Void, Never>?
     private var isClosed = false
+    private let fastCanOpen = Atomic<Bool>(true)
+    private let fastActiveCount = Atomic<Int>(0)
+
+    nonisolated var canOpenStreamFast: Bool { fastCanOpen.load(ordering: .relaxed) }
+    nonisolated var hasActiveStreamsFast: Bool { fastActiveCount.load(ordering: .relaxed) > 0 }
+
+    private func syncFastFlags() {
+        fastCanOpen.store(!isClosed && engine.canOpenStream, ordering: .relaxed)
+        fastActiveCount.store(streams.count, ordering: .relaxed)
+    }
     private var terminalError: any Error = HTTPClientError.connectionClosed
 
     init(origin: HTTPOrigin, quic: any QUICConnection, limits: HTTPLimits) {
@@ -140,6 +151,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
                 catch { await self.cancelStream(streamID) }
             }
         }
+        syncFastFlags()
         return (streamID, head, channel)
     }
 
@@ -157,6 +169,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
     func close() async {
         guard !isClosed else { return }
         isClosed = true
+        syncFastFlags()
         inboundTask?.cancel()
         engine.beginShutdown()
         try? await drainActions()
@@ -214,6 +227,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
             catch {
                 failAllStreams(with: error)
                 isClosed = true
+                syncFastFlags()
                 await quic.close(errorCode: HTTP3ErrorCode.h3GeneralProtocolError.rawValue)
                 return
             }
@@ -283,6 +297,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
 
     private func handleTransportClosed() {
         isClosed = true
+        syncFastFlags()
         failAllStreams(with: HTTPClientError.connectionClosed)
     }
 
@@ -290,6 +305,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         terminalError = error
         let pending = streams
         streams.removeAll()
+        syncFastFlags()
         for (_, state) in pending {
             state.headContinuation?.resume(throwing: error)
             state.channel.finish(throwing: error)

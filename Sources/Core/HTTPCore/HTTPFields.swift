@@ -107,6 +107,7 @@ public struct HTTPFields: Sendable, Equatable {
     }
 
     /// Whether any field line named `name` is present.
+    @inlinable
     public func contains(_ name: HTTPFieldName) -> Bool {
         guard presenceMask & Self.maskBit(for: name) != 0 else {
             return false
@@ -115,6 +116,7 @@ public struct HTTPFields: Sendable, Equatable {
     }
 
     /// Appends a field line, preserving order and any existing lines of the same name.
+    @inlinable
     public mutating func append(_ field: HTTPField) {
         storage.append(field)
         presenceMask |= Self.maskBit(for: field.name)

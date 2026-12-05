@@ -13,6 +13,7 @@
 
 internal import Darwin
 internal import Dispatch
+public import HTTPConcurrency
 internal import Synchronization
 
 /// The BSD-sockets + GCD `DispatchSource`/`DispatchIO` transport backbone.
@@ -37,6 +38,7 @@ public final class POSIXDispatchTransport: ServerTransport {
     )
     private let state = Mutex<State>(State())
     private let connectionIDs = ConnectionIDAllocator()
+    private let taskProvider: any TaskProvider
     /// Whether the read source is currently suspended for admission saturation.
     ///
     /// `DispatchSource` **traps** on an unbalanced `resume()`, so suspend/resume must be strictly 1:1;
@@ -73,8 +75,12 @@ public final class POSIXDispatchTransport: ServerTransport {
     }
 
     /// Creates a Dispatch transport for `configuration`.
-    public init(configuration: TransportConfiguration) {
+    public init(
+        configuration: TransportConfiguration,
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) {
         self.configuration = configuration
+        self.taskProvider = taskProvider
     }
 
     deinit {
@@ -128,8 +134,9 @@ public final class POSIXDispatchTransport: ServerTransport {
             $0.continuation = continuation
             $0.gate = AcceptGate(admission: admission)
         }
+        let provider = taskProvider
         continuation.onTermination = { [weak self] _ in
-            Task { await self?.shutdown() }
+            provider.task { await self?.shutdown() }
         }
         // Resume the read source once the gate's live count falls back to its hysteresis watermark.
         // Hopped onto `acceptQueue` so it is serialized *after* the accept handler that suspended —

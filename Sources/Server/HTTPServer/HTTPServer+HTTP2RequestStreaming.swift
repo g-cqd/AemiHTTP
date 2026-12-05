@@ -19,6 +19,7 @@
 //
 
 internal import HTTP2
+internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
 
@@ -41,7 +42,7 @@ extension HTTPServer {
         _ event: HTTP2Connection.Event,
         state: inout HTTP2ConnectionState,
         connection: any TransportConnection,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        into continuation: any HTTP2WakeupSink
     ) async {
         switch event {
             case .request(let streamID, let inbound, let body):
@@ -118,9 +119,9 @@ extension HTTPServer {
         plan: DispatchPlan,
         connection: any TransportConnection,
         tasks: HTTP2StreamTasks,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        into continuation: any HTTP2WakeupSink
     ) {
-        let work = Task { [self] in
+        let work = taskProvider.task { [self] in
             // Two spelled-out calls rather than one closure handed to a helper: an async closure
             // capturing the four request values costs a context box per request, and this is the
             // 200k-rps path. Measured — that box is the whole difference between +1 malloc and zero.
@@ -133,7 +134,7 @@ extension HTTPServer {
             else {
                 response = await respond(to: request, body: body, context: context, following: plan)
             }
-            continuation.yield(.requestReady(streamID, response))
+            continuation.enqueue(.requestReady(streamID, response))
         }
         tasks.register(work, for: streamID)
     }
@@ -230,16 +231,16 @@ extension HTTPServer {
         plan: DispatchPlan,
         reporting consumption: inout [HTTP2StreamID: HTTP2ConsumptionSignal],
         tasks: HTTP2StreamTasks,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        into continuation: any HTTP2WakeupSink
     ) -> HTTP2StreamingRequest {
         let channel = makeHTTP2GatedChannel()
-        let signal = HTTP2ConsumptionSignal { continuation.yield(.consumed(streamID)) }
+        let signal = HTTP2ConsumptionSignal { continuation.enqueue(.consumed(streamID)) }
         consumption[streamID] = signal
         // The ingress seam (audit CR-F13) — the sanitized request is what the handler task captures.
         let (request, context) = RequestContext.ingress(
             inbound, over: connection, matching: plan.match
         )
-        let work = Task { [self] in
+        let work = taskProvider.task { [self] in
             // Seam 4 of 6 (audit CR-F7). `plan` carries this request's generation (CR-F12), so the
             // responder is still the one its HEADERS resolved; the policy only decides which executor
             // runs it. Consumption signalling and the `.requestReady` yield are unaffected — both are
@@ -255,7 +256,7 @@ extension HTTPServer {
                 context: context,
                 following: plan
             )
-            continuation.yield(.requestReady(streamID, response))
+            continuation.enqueue(.requestReady(streamID, response))
         }
         tasks.register(work, for: streamID)
         return HTTP2StreamingRequest(channel: channel, signal: signal)
@@ -295,7 +296,8 @@ extension HTTPServer {
             highWatermark: window,
             lowWatermark: window / 2,
             maxQueuedChunks: max(limits.maxQueuedInboundChunks, window / 4_096 + 2),
-            coalescingBelow: 4 * 1_024
+            coalescingBelow: 4 * 1_024,
+            taskProvider: taskProvider
         )
     }
 }

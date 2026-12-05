@@ -9,6 +9,8 @@
 //  different backbone.
 //
 
+public import HTTPConcurrency
+
 /// Creates the ``ServerTransport`` selected by a ``TransportConfiguration``.
 public enum TransportFactory {
     /// Instantiates the backbone named by `configuration.backbone`.
@@ -17,23 +19,24 @@ public enum TransportFactory {
     /// graph — a platform-gated backbone off its platform, or ``TransportBackbone/portableTLS``
     /// without the `HTTP_PORTABLE_TLS` build — rather than trapping or silently degrading.
     public static func make(
-        _ configuration: TransportConfiguration
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider = LiveTaskProvider()
     ) throws(TransportError) -> any ServerTransport {
         switch configuration.backbone {
             case .networkFramework:
-                try makeNetworkFramework(configuration)
+                try makeNetworkFramework(configuration, taskProvider: taskProvider)
             case .portableTLS:
-                try makePortableTLS(configuration)
+                try makePortableTLS(configuration, taskProvider: taskProvider)
             case .posixKqueue:
-                try makePOSIXKqueue(configuration)
+                try makePOSIXKqueue(configuration, taskProvider: taskProvider)
             case .posixEpoll:
-                try makePOSIXEpoll(configuration)
+                try makePOSIXEpoll(configuration, taskProvider: taskProvider)
             case .posixDispatch:
-                try makePOSIXDispatch(configuration)
+                try makePOSIXDispatch(configuration, taskProvider: taskProvider)
             case .swiftSystem:
-                try makeSwiftSystem(configuration)
+                try makeSwiftSystem(configuration, taskProvider: taskProvider)
             case .unixDomainSocket:
-                try makeUnixDomainSocket(configuration)
+                try makeUnixDomainSocket(configuration, taskProvider: taskProvider)
             case .fake:
                 FakeTransport()
         }
@@ -45,84 +48,71 @@ public enum TransportFactory {
     /// Requires ``TransportConfiguration/unixSocketPath`` (checked at `start()`, where binding
     /// happens).
     private static func makeUnixDomainSocket(
-        _ configuration: TransportConfiguration
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(Darwin)
-            return POSIXKqueueTransport(configuration: configuration)
+            return POSIXKqueueTransport(configuration: configuration, taskProvider: taskProvider)
         #elseif canImport(Glibc)
-            return POSIXEpollTransport(configuration: configuration)
+            return POSIXEpollTransport(configuration: configuration, taskProvider: taskProvider)
         #else
             throw .unsupported("the .unixDomainSocket backbone requires a POSIX platform")
         #endif
     }
 
-    /// The Network.framework backbone (the only h3/QUIC path) — available only on Apple platforms.
-    ///
-    /// Excluded from the Linux build graph (no Network.framework); selecting it off Apple platforms
-    /// is a configuration error — thrown, not trapped.
     private static func makeNetworkFramework(
-        _ configuration: TransportConfiguration
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(Network)
-            return NetworkFrameworkTransport(configuration: configuration)
+            return NetworkFrameworkTransport(
+                configuration: configuration,
+                taskProvider: taskProvider
+            )
         #else
             throw .unsupported("the .networkFramework backbone requires Apple's Network.framework")
         #endif
     }
 
-    /// The BSD-sockets + `kqueue(2)` backbone — available only on Darwin (Linux uses `.posixEpoll`).
-    ///
-    /// Excluded from the Linux build graph; selecting it off Darwin is a configuration error —
-    /// thrown, not trapped, and never a silent degrade to another backbone.
     private static func makePOSIXKqueue(
-        _ configuration: TransportConfiguration
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(Darwin)
-            return POSIXKqueueTransport(configuration: configuration)
+            return POSIXKqueueTransport(configuration: configuration, taskProvider: taskProvider)
         #else
             throw .unsupported("the .posixKqueue backbone is Darwin-only (Linux uses .posixEpoll)")
         #endif
     }
 
-    /// The BSD-sockets + Dispatch-sources backbone — available only on Darwin (Linux uses `.posixEpoll`).
-    ///
-    /// Excluded from the Linux build graph; selecting it off Darwin is a configuration error —
-    /// thrown, not trapped, and never a silent degrade to another backbone.
     private static func makePOSIXDispatch(
-        _ configuration: TransportConfiguration
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(Darwin)
-            return POSIXDispatchTransport(configuration: configuration)
+            return POSIXDispatchTransport(configuration: configuration, taskProvider: taskProvider)
         #else
             throw .unsupported("the .posixDispatch backbone is Darwin-only (use .posixEpoll)")
         #endif
     }
 
-    /// The swift-system file-descriptor backbone — available only on Darwin (Linux uses `.posixEpoll`).
-    ///
-    /// Excluded from the Linux build graph; selecting it off Darwin is a configuration error —
-    /// thrown, not trapped, and never a silent degrade to another backbone.
     private static func makeSwiftSystem(
-        _ configuration: TransportConfiguration
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(Darwin)
-            return SwiftSystemTransport(configuration: configuration)
+            return SwiftSystemTransport(configuration: configuration, taskProvider: taskProvider)
         #else
             throw .unsupported("the .swiftSystem backbone is Darwin-only (Linux uses .posixEpoll)")
         #endif
     }
 
-    /// The portable TLS backbone (ADR 0004), available only in the opt-in builds — the
-    /// HTTPTLS engine under `HTTP_PORTABLE_TLS`, the legacy BoringSSL engine under the
-    /// temporary `HTTP_BORINGSSL_TLS` A/B gate (Phase 3d).
-    ///
-    /// Selecting ``TransportBackbone/portableTLS`` without either build is a configuration
-    /// error — thrown, not trapped.
     private static func makePortableTLS(
-        _ configuration: TransportConfiguration
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(CHTTPBoringSSLShims) || HTTP_PORTABLE_TLS_SWIFT
-            return PortableTLSTransport(configuration: configuration)
+            return PortableTLSTransport(configuration: configuration, taskProvider: taskProvider)
         #else
             throw .unsupported(
                 "the .portableTLS backbone requires building with HTTP_PORTABLE_TLS (ADR 0004)"
@@ -136,10 +126,11 @@ public enum TransportFactory {
     /// Linux is a configuration error — thrown, not trapped. Verified on Linux (Swift 6.5-dev /
     /// Ubuntu noble); see ``EpollEventLoop``.
     private static func makePOSIXEpoll(
-        _ configuration: TransportConfiguration
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(Glibc)
-            return POSIXEpollTransport(configuration: configuration)
+            return POSIXEpollTransport(configuration: configuration, taskProvider: taskProvider)
         #else
             throw .unsupported("the .posixEpoll backbone is Linux-only (requires Glibc)")
         #endif

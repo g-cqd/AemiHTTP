@@ -19,6 +19,8 @@ protocol MultiplexedClientDriver: Actor {
     associatedtype StreamID: Sendable, Hashable
     var canOpenStream: Bool { get }
     var activeStreams: Int { get }
+    nonisolated var canOpenStreamFast: Bool { get }
+    nonisolated var hasActiveStreamsFast: Bool { get }
     func startStream(
         request: HTTPRequest,
         body: HTTPClientBody
@@ -83,17 +85,19 @@ extension MultiplexedClientDriver {
 }
 
 /// Filters live multiplexed drivers and picks the first one with stream capacity.
-func selectReadyDriver<D: MultiplexedClientDriver>(
+///
+/// Uses per-driver atomic capacity flags for lock-free, zero-actor-hop selection.
+func selectReadyDriverFast<D: MultiplexedClientDriver>(
     from drivers: [D]
-) async -> (chosen: D?, live: [D]) {
+) -> (chosen: D?, live: [D]) {
     var live: [D] = []
     var chosen: D?
     for driver in drivers {
-        if await driver.canOpenStream {
+        if driver.canOpenStreamFast {
             live.append(driver)
             if chosen == nil { chosen = driver }
         }
-        else if await driver.activeStreams > 0 {
+        else if driver.hasActiveStreamsFast {
             live.append(driver)
         }
     }

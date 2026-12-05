@@ -13,6 +13,7 @@
 //
 
 internal import Foundation
+public import HTTPConcurrency
 public import HTTPCore
 
 /// An RFC 9111 shared cache: serves a fresh (or briefly stale) stored `GET` and stores a response.
@@ -32,15 +33,15 @@ public struct CacheMiddleware: HTTPMiddleware {
     ///   - revalidationDeadline: how long one background refresh may run. Cooperative — see
     ///     ``RevalidationSupervisor`` for the precise contract.
     ///   - now: wall-clock seconds; injectable so a test can drive freshness deterministically.
-    ///   - spawn: detaches a background refresh from the served response. Defaults to an unstructured
-    ///     `Task`; a test injects one it can deterministically settle.
+    ///   - spawn: detaches a background refresh from the served response. Defaults to
+    ///     `LiveTaskProvider`; prefer the `taskProvider:` initializer in tests.
     public init(
         maxBytes: Int = 16 * 1_024 * 1_024,
         maxConcurrentRevalidations: Int = 16,
         revalidationDeadline: Duration = .seconds(10),
         now: @escaping @Sendable () -> Int = Self.wallClockSeconds,
         spawn: @escaping @Sendable (@escaping @Sendable () async -> Void) -> Void = { work in
-            Task { await work() }
+            LiveTaskProvider().task { await work() }
         }
     ) {
         self.cache = ResponseCache(maxBytes: maxBytes)
@@ -50,6 +51,25 @@ public struct CacheMiddleware: HTTPMiddleware {
             deadline: revalidationDeadline,
             spawn: spawn
         )
+    }
+
+    /// Creates the cache bounded to `maxBytes`, routing background `stale-while-revalidate`
+    /// refreshes through an injected `TaskProvider` (testable via `TaskProviderSpy`).
+    public init(
+        maxBytes: Int = 16 * 1_024 * 1_024,
+        maxConcurrentRevalidations: Int = 16,
+        revalidationDeadline: Duration = .seconds(10),
+        now: @escaping @Sendable () -> Int = Self.wallClockSeconds,
+        taskProvider: any TaskProvider
+    ) {
+        self.init(
+            maxBytes: maxBytes,
+            maxConcurrentRevalidations: maxConcurrentRevalidations,
+            revalidationDeadline: revalidationDeadline,
+            now: now
+        ) { work in
+            taskProvider.task { await work() }
+        }
     }
 
     /// The accounted size of the stored responses, in bytes — never above the configured `maxBytes`.

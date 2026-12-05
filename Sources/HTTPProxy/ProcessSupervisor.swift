@@ -8,6 +8,7 @@
 //
 
 public import AemiProcess
+internal import AemiRuntime
 
 /// Typealias exposing ``AemiProcess/ProcessSupervisor`` directly from `HTTPProxy`.
 public typealias ProcessSupervisor = AemiProcess.ProcessSupervisor
@@ -39,7 +40,13 @@ extension ServiceStack.ProcessSpec {
             basePort: basePort,
             restartBackoffSeconds: restartBackoffSeconds,
             maxRestartBackoffSeconds: maxRestartBackoffSeconds,
-            shutdownGraceSeconds: shutdownGraceSeconds
+            shutdownGraceSeconds: shutdownGraceSeconds,
+            restartIntensity: maxRestarts.map {
+                RestartIntensity(
+                    maxRestarts: $0,
+                    window: .seconds(restartWindowSeconds ?? 60)
+                )
+            }
         )
     }
 }

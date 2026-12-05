@@ -9,6 +9,7 @@
 //
 
 internal import HTTP3
+internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
 
@@ -44,7 +45,7 @@ extension HTTPServer {
         let (request, context) = RequestContext.ingress(
             inbound, over: scope.quic, matching: plan.match
         )
-        let handler = Task { [self] in
+        let handler = taskProvider.task { [self] in
             // Seam 6 of 6 (audit CR-F7). `plan` carries this request's generation (CR-F12). The feed
             // loop below stays on the reactor and keeps sole ownership of `inbox`, `engine.receive`
             // and the routed-event dispatch; only the handler body moves.

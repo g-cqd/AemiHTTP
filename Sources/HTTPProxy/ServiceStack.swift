@@ -13,7 +13,7 @@ internal import HTTPCore
 
 /// Declarative definition of a multi-listener, multi-process HTTP edge stack.
 public struct ServiceStack: Codable, Sendable, Equatable {
-    /// One managed child process supervised by ``ProcessSupervisor`` (e.g. an app backend, MCP server,
+    /// One managed child process supervised by ``ProcessSupervisor`` (for example, an app backend, MCP server,
     /// or worker pool).
     public struct ProcessSpec: Codable, Sendable, Equatable {
         /// Unique logical name within the stack.
@@ -46,6 +46,10 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         public var maxRestartBackoffSeconds: Double
         /// Seconds to wait after `SIGTERM` before sending `SIGKILL`.
         public var shutdownGraceSeconds: Double
+        /// Optional OTP restart intensity ceiling: max restarts within `restartWindowSeconds` before escalation.
+        public var maxRestarts: Int?
+        /// Sliding window in seconds paired with `maxRestarts` (defaults to 60s when `maxRestarts` is set).
+        public var restartWindowSeconds: Double?
 
         /// Creates a new configuration instance.
         public init(
@@ -63,7 +67,9 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             readyTimeoutSeconds: Double = 15,
             restartBackoffSeconds: Double = 0.5,
             maxRestartBackoffSeconds: Double = 30,
-            shutdownGraceSeconds: Double = 5
+            shutdownGraceSeconds: Double = 5,
+            maxRestarts: Int? = nil,
+            restartWindowSeconds: Double? = nil
         ) {
             self.name = name
             self.executable = executable
@@ -80,6 +86,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.restartBackoffSeconds = restartBackoffSeconds
             self.maxRestartBackoffSeconds = maxRestartBackoffSeconds
             self.shutdownGraceSeconds = shutdownGraceSeconds
+            self.maxRestarts = maxRestarts
+            self.restartWindowSeconds = restartWindowSeconds
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -155,7 +163,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         }
     }
 
-    /// Content-negotiated `Accept` media-type route inside a ``SiteSpec`` (e.g. `text/markdown`).
+    /// Content-negotiated `Accept` media-type route inside a ``SiteSpec`` (for example, `text/markdown`).
     public struct AcceptRouteSpec: Codable, Sendable, Equatable {
         /// Media type matched against the incoming `Accept` header.
         public var mediaType: String
@@ -194,7 +202,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
 
     /// Active health-check probe settings for a site's upstreams.
     public struct HealthSpec: Codable, Sendable, Equatable {
-        /// HTTP path probed for upstream health (e.g. `"/healthz"`).
+        /// HTTP path probed for upstream health (for example, `"/healthz"`).
         public var path: String
         /// Seconds between active health-check sweeps.
         public var intervalSeconds: Int
@@ -271,6 +279,12 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         public var headers: [String: String]
         /// Optional active upstream health-probe configuration.
         public var health: HealthSpec?
+        /// Optional in-flight concurrency ceiling for CoDel / Vegas adaptive load shedding.
+        public var maxInflight: Int?
+        /// Enables TCP Vegas AIMD adaptive concurrency control inside load shedding.
+        public var adaptiveConcurrency: Bool
+        /// Handler execution placement (`"inline"`, `"adaptive"`, or `"concurrent"`).
+        public var handlerExecution: String?
 
         /// Creates a new configuration instance.
         public init(
@@ -297,7 +311,10 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             acceptRoutes: [AcceptRouteSpec] = [],
             mimeTypes: [String: String] = [:],
             headers: [String: String] = [:],
-            health: HealthSpec? = nil
+            health: HealthSpec? = nil,
+            maxInflight: Int? = nil,
+            adaptiveConcurrency: Bool = false,
+            handlerExecution: String? = nil
         ) {
             self.name = name
             self.host = host
@@ -323,6 +340,9 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.mimeTypes = mimeTypes
             self.headers = headers
             self.health = health
+            self.maxInflight = maxInflight
+            self.adaptiveConcurrency = adaptiveConcurrency
+            self.handlerExecution = handlerExecution
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -331,6 +351,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             case upstreams, stripPrefix, staticDir, notFoundFile
             case proxyPrefixes, fallbackPrefixes, pathRoutes, acceptRoutes
             case mimeTypes, headers, health
+            case maxInflight, adaptiveConcurrency, handlerExecution
         }
 
         /// Creates a new configuration instance.
@@ -363,6 +384,10 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.mimeTypes = try c.decodeIfPresent([String: String].self, forKey: .mimeTypes) ?? [:]
             self.headers = try c.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
             self.health = try c.decodeIfPresent(HealthSpec.self, forKey: .health)
+            self.maxInflight = try c.decodeIfPresent(Int.self, forKey: .maxInflight)
+            self.adaptiveConcurrency =
+                try c.decodeIfPresent(Bool.self, forKey: .adaptiveConcurrency) ?? false
+            self.handlerExecution = try c.decodeIfPresent(String.self, forKey: .handlerExecution)
         }
     }
 

@@ -28,14 +28,15 @@ extension HTTPServer where C.Duration == Duration {
         buffer: inout [UInt8],
         start: inout Int,
         responseBuffer: inout [UInt8],
-        pendingOutput: inout [UInt8]
+        pendingOutput: inout [UInt8],
+        cachedSnapshot: inout ResponderSnapshot
     ) async -> Bool {
         reclaim(&buffer, start: &start)
-        // ONE read of the hot-swappable table for this whole exchange (G4a / audit CR-F12): route
-        // resolution, the body limit it yields, the WebSocket dispatch and the responder below all come
-        // from this generation, so a `reloadResponder` landing mid-body cannot pair an old body limit
-        // with a new handler.
-        var plan = DispatchPlan(snapshot: currentSnapshot)
+        // ONE generation for this whole exchange (G4a / audit CR-F12): `assemble` refreshes
+        // `cachedSnapshot` via a single lock-free acquire load the instant the request head completes,
+        // so a `reloadResponder` landing while the socket was idle takes effect immediately without
+        // taking a global `Mutex` twice per request.
+        var plan = DispatchPlan(snapshot: cachedSnapshot)
         let outcome: ReadOutcome
         do {
             outcome = try await readRequest(
@@ -44,6 +45,7 @@ extension HTTPServer where C.Duration == Duration {
                 into: &buffer,
                 start: start,
                 pendingOutput: &pendingOutput,
+                cachedSnapshot: &cachedSnapshot,
                 following: &plan
             )
         }
@@ -260,6 +262,7 @@ extension HTTPServer where C.Duration == Duration {
         into buffer: inout [UInt8],
         start: Int,
         pendingOutput: inout [UInt8],
+        cachedSnapshot: inout ResponderSnapshot,
         following plan: inout DispatchPlan
     ) async throws -> ReadOutcome {
         var headerDeadline: Duration?
@@ -277,6 +280,7 @@ extension HTTPServer where C.Duration == Duration {
                 scanOffset: &scanOffset,
                 pending: &pending,
                 chunked: &chunked,
+                cachedSnapshot: &cachedSnapshot,
                 following: &plan
             ) {
                 case .request(let framed):
@@ -304,11 +308,7 @@ extension HTTPServer where C.Duration == Duration {
                 return .cleanClose
             }
             let waitBudget = receiveTimeout(buffer, headersParsed: pending != nil, &headerDeadline)
-            // Coalesce multi-second keep-alive / idle waits by up to 50 ms so the watchdog wakes
-            // once for a cohort of idle connections instead of one timer interrupt per socket;
-            // short budgets (< 1 s, including timeout tests) stay exact (leeway: .zero).
-            let leeway: Duration = waitBudget >= .seconds(1) ? .milliseconds(50) : .zero
-            deadline.arm(deadlineKey(after: waitBudget), leeway: leeway)
+            deadline.arm(coalescedDeadlineKey(after: waitBudget))
             let received: Int
             do {
                 // Reads straight into the backbone's reused scratch and appends only the received bytes to
@@ -348,6 +348,7 @@ extension HTTPServer where C.Duration == Duration {
         scanOffset: inout Int,
         pending: inout PendingRequest?,
         chunked: inout ChunkedProgress,
+        cachedSnapshot: inout ResponderSnapshot,
         following plan: inout DispatchPlan
     ) -> AssembleStep {
         if pending == nil {
@@ -356,13 +357,12 @@ extension HTTPServer where C.Duration == Duration {
             }
             switch parseHeadStep(buffer, start: start) {
                 case .parsed(let parsed):
-                    // Refresh `plan` once the request head actually completes on the wire (G4a):
-                    // on a persistent keep-alive connection, `serveOne` parks in `receive` between
-                    // exchanges, so a `reloadResponder(_:)` landing while the connection was idle
-                    // MUST take effect on the very next request arriving over that socket!
-                    // Capturing the fresh snapshot here preserves audit CR-F12: route match, body
-                    // limit, streaming policy, and handler dispatch all come from this one generation.
-                    plan = DispatchPlan(snapshot: currentSnapshot)
+                    // Refresh `cachedSnapshot` via a single lock-free acquire load once the head
+                    // completes on the wire (G4a / RCU generation check): if a `reloadResponder(_:)`
+                    // landed while the keep-alive socket was idle, this immediately takes the new
+                    // generation; otherwise zero mutexes are touched (audit CR-F12).
+                    refreshSnapshotIfNeeded(&cachedSnapshot)
+                    plan = DispatchPlan(snapshot: cachedSnapshot)
                     plan.match = plan.snapshot.resolver?
                         .match(
                             method: parsed.head.request.method,

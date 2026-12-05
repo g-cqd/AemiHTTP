@@ -11,7 +11,7 @@
 public import HTTPCore
 
 /// Applies CORS headers and answers CORS preflights (WHATWG Fetch / RFC 6454).
-public struct CORSMiddleware: HTTPMiddleware {
+public struct CORSMiddleware: SyncGateMiddleware {
     /// Which origins are permitted to read responses cross-origin.
     public enum AllowedOrigin: Sendable {
         /// Any origin (`Access-Control-Allow-Origin: *`). A wildcard is always credential-free: pairing
@@ -39,6 +39,11 @@ public struct CORSMiddleware: HTTPMiddleware {
     private let exposedHeadersHeader: String?
     private let maxAgeHeader: String?
     private let allowCredentials: Bool
+    /// Pre-validated static `Access-Control-Allow-Origin` field for `.any` / `.exact` (avoids
+    /// per-request field-value validation on the common path).
+    private let staticAllowOriginField: HTTPField?
+    private let staticAllowCredentialsField: HTTPField?
+    private let staticExposedHeadersField: HTTPField?
 
     /// Creates the middleware with the origins, methods, and headers to permit cross-origin.
     public init(
@@ -62,25 +67,68 @@ public struct CORSMiddleware: HTTPMiddleware {
             exposedHeaders.isEmpty ? nil : exposedHeaders.joined(separator: ", ")
         self.maxAgeHeader = maxAge.map(String.init)
         self.allowCredentials = allowCredentials
+        switch allowedOrigin {
+            case .any:
+                self.staticAllowOriginField = HTTPField(name: .accessControlAllowOrigin, value: "*")
+                self.staticAllowCredentialsField = nil
+            case .exact(let value):
+                self.staticAllowOriginField = HTTPField(
+                    name: .accessControlAllowOrigin, value: value
+                )
+                self.staticAllowCredentialsField =
+                    allowCredentials
+                    ? HTTPField(name: .accessControlAllowCredentials, value: "true") : nil
+            case .allowList, .predicate:
+                self.staticAllowOriginField = nil
+                self.staticAllowCredentialsField = nil
+        }
+        self.staticExposedHeadersField = self.exposedHeadersHeader.flatMap {
+            HTTPField(name: .accessControlExposeHeaders, value: $0)
+        }
     }
 
-    /// Answers a preflight directly, or decorates the delegated response with CORS headers.
-    public func respond(
-        to request: HTTPRequest,
-        body: RequestBody,
-        context: RequestContext,
-        next: any HTTPResponder
-    ) async -> ServerResponse {
-        let origin = request.headerFields[.origin]
-        // A preflight is an OPTIONS request carrying Access-Control-Request-Method (Fetch §4.8).
-        if request.method == .options, request.headerFields.contains(.accessControlRequestMethod) {
-            var head = HTTPResponse(status: .noContent)
-            decorate(&head, origin: origin, preflight: true)
-            return ServerResponse(head)
+    /// Answers CORS preflight requests synchronously without invoking inner layers.
+    public func shortCircuitResponse(
+        for request: HTTPRequest,
+        context _: RequestContext
+    ) -> ServerResponse? {
+        guard request.method == .options,
+            request.headerFields.contains(.accessControlRequestMethod)
+        else {
+            return nil
         }
-        var response = await next.respond(to: request, body: body, context: context)
-        decorate(&response.head, origin: origin, preflight: false)
-        return response
+        return makePreflight(origin: request.headerFields[.origin])
+    }
+
+    /// Stamps CORS headers synchronously on normal responses.
+    public func decorateResponse(
+        _ response: inout ServerResponse,
+        request: HTTPRequest,
+        context _: RequestContext
+    ) {
+        decorateNormal(&response.head, request: request)
+    }
+
+    private func makePreflight(origin: String?) -> ServerResponse {
+        var head = HTTPResponse(status: .noContent)
+        decorate(&head, origin: origin, preflight: true)
+        return ServerResponse(head)
+    }
+
+    private func decorateNormal(_ head: inout HTTPResponse, request: HTTPRequest) {
+        if let staticAllowOriginField, !head.headerFields.contains(.accessControlAllowOrigin) {
+            head.headerFields.append(staticAllowOriginField)
+            if let staticAllowCredentialsField {
+                head.headerFields.removeAll(named: .accessControlAllowCredentials)
+                head.headerFields.append(staticAllowCredentialsField)
+            }
+            if let staticExposedHeadersField {
+                head.headerFields.removeAll(named: .accessControlExposeHeaders)
+                head.headerFields.append(staticExposedHeadersField)
+            }
+            return
+        }
+        decorate(&head, origin: request.headerFields[.origin], preflight: false)
     }
 
     private func decorate(_ head: inout HTTPResponse, origin: String?, preflight: Bool) {

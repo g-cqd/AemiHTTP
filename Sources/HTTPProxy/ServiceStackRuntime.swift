@@ -13,9 +13,16 @@
 
 public import AemiProcess
 internal import Foundation
+public import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPServer
 internal import HTTPTransport
+
+#if canImport(Darwin)
+    internal import Darwin
+#elseif canImport(Glibc)
+    internal import Glibc
+#endif
 
 /// Runs and live-reloads a multi-site, multi-process ``ServiceStack``.
 public actor ServiceStackRuntime {
@@ -30,6 +37,7 @@ public actor ServiceStackRuntime {
         let transport: any ServerTransport
         let server: HTTPServer<ContinuousClock>
         let serverTask: Task<Void, Never>
+        var healthTargets: [ReverseProxyResponder]
         var healthTasks: [Task<Void, Never>]
     }
 
@@ -37,11 +45,16 @@ public actor ServiceStackRuntime {
     public let supervisor: ProcessSupervisor
     private var sites: [ListenerKey: RunningSite] = [:]
     private let log: @Sendable (String) -> Void
+    private let taskProvider: any TaskProvider
 
-    /// Creates a stack runtime with an optional log sink.
-    public init(log: @escaping @Sendable (String) -> Void = { print($0) }) {
-        self.supervisor = ProcessSupervisor(log: log)
+    /// Creates a stack runtime with an optional log sink and injectable `TaskProvider`.
+    public init(
+        log: @escaping @Sendable (String) -> Void = { print($0) },
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) {
+        self.supervisor = ProcessSupervisor(log: log, taskProvider: taskProvider)
         self.log = log
+        self.taskProvider = taskProvider
     }
 
     /// Starts or live-reloads the stack to match `stack`.
@@ -52,7 +65,7 @@ public actor ServiceStackRuntime {
         // 1. Validate & pre-build ALL sites BEFORE mutating any running server (transactional reload).
         var builtByKey: [ListenerKey: (ServiceStack.SiteSpec, ServiceStackBuilder.BuiltSite)] = [:]
         for spec in stack.sites {
-            let built = try ServiceStackBuilder.buildSite(spec)
+            let built = try ServiceStackBuilder.buildSite(spec, taskProvider: taskProvider)
             builtByKey[ListenerKey(name: spec.name, host: spec.host, port: spec.port)] = (
                 spec, built
             )
@@ -80,6 +93,7 @@ public actor ServiceStackRuntime {
                 for h in existing.healthTasks {
                     h.cancel()
                 }
+                existing.healthTargets = built.healthTargets
                 existing.healthTasks = startHealthTasks(spec: spec, targets: built.healthTargets)
                 existing.spec = spec
                 sites[key] = existing
@@ -99,6 +113,33 @@ public actor ServiceStackRuntime {
             out[running.spec.name] = actual != 0 ? actual : running.spec.port
         }
         return out
+    }
+
+    /// Produces a live ``AdminStatusSnapshot`` of all running sites, upstream pools, and
+    /// supervised child processes (Erlang Observer / `recon` analog).
+    public func statusSnapshot(serviceName: String = "ah-stack") async -> AdminStatusSnapshot {
+        let procStatuses = await supervisor.statuses()
+            .map { s in
+                AdminStatusSnapshot.ProcessSummary(
+                    name: s.name,
+                    index: s.index,
+                    pid: s.pid,
+                    running: s.running,
+                    restarts: s.restarts,
+                    escalated: s.escalated
+                )
+            }
+        var siteMap: [String: [UpstreamHealthSnapshot]] = [:]
+        for running in sites.values {
+            let upstreams = running.healthTargets.flatMap { $0.upstreamSnapshots() }
+            siteMap[running.spec.name] = upstreams
+        }
+        return AdminStatusSnapshot(
+            service: serviceName,
+            pid: getpid(),
+            processes: procStatuses,
+            sites: siteMap
+        )
     }
 
     /// Gracefully drains all HTTP listeners and stops all supervised child processes.
@@ -132,13 +173,21 @@ public actor ServiceStackRuntime {
                 backbone: backbone,
                 eventLoopCount: spec.workers,
                 performanceProfile: spec.maxThroughput ? .maximumThroughput : .balanced
-            )
+            ),
+            taskProvider: taskProvider
         )
         let limits: HTTPLimits = spec.maxThroughput ? .maximumThroughput : .default
-        let server = HTTPServer(transport: transport, responder: built.responder, limits: limits)
+        let policy = Self.parseHandlerExecution(spec.handlerExecution)
+        let server = HTTPServer(
+            transport: transport,
+            responder: built.responder,
+            limits: limits,
+            handlerExecution: policy,
+            taskProvider: taskProvider
+        )
         let siteName = spec.name
         let logger = log
-        let serverTask = Task {
+        let serverTask = taskProvider.task(role: .observation) {
             do {
                 try await server.run()
             }
@@ -152,6 +201,7 @@ public actor ServiceStackRuntime {
             transport: transport,
             server: server,
             serverTask: serverTask,
+            healthTargets: built.healthTargets,
             healthTasks: healthTasks
         )
         log("ah stack: listening site '\(spec.name)' on http://\(spec.host):\(spec.port)")
@@ -170,7 +220,18 @@ public actor ServiceStackRuntime {
             timeout: .seconds(max(1, health.timeoutSeconds))
         )
         return targets.map { proxy in
-            Task { await proxy.runHealthChecks(check) }
+            taskProvider.task(role: .observation) { await proxy.runHealthChecks(check) }
+        }
+    }
+
+    private static func parseHandlerExecution(_ raw: String?) -> HandlerExecutionPolicy {
+        switch raw?.lowercased() {
+            case "concurrent":
+                return .concurrent
+            case "adaptive":
+                return .adaptive(threshold: .milliseconds(1))
+            default:
+                return .inline
         }
     }
 }

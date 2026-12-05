@@ -44,6 +44,8 @@
 //
 
 /// A lossless, byte-watermarked FIFO from a transport producer to an application consumer.
+internal import HTTPConcurrency
+
 actor BoundedByteChannel {
     /// What a send did — and, for a ticketed caller, whether it owes the consumer a ticket.
     enum SendOutcome: Sendable, Equatable {
@@ -96,6 +98,7 @@ actor BoundedByteChannel {
     private var consumerWaiter: CheckedContinuation<Item, Never>?
     private var producerParkObservers: [CheckedContinuation<Void, Never>] = []
     private var consumerParkObservers: [CheckedContinuation<Void, Never>] = []
+    private let taskProvider: any TaskProvider
 
     /// Suspends until a producer is parked in `send(_:)`, or returns immediately if terminated.
     ///
@@ -124,13 +127,21 @@ actor BoundedByteChannel {
     ///   - lowWatermark: queued octets at or below which it resumes. Clamped below `highWatermark`.
     ///   - maxQueuedChunks: the hard chunk cap. Clamped to at least 1.
     ///   - coalescingBelow: merge into a tail chunk smaller than this; 0 disables.
-    init(highWatermark: Int, lowWatermark: Int, maxQueuedChunks: Int, coalescingBelow: Int = 0) {
+    ///   - taskProvider: spawns cancellation-bridge tasks.
+    init(
+        highWatermark: Int,
+        lowWatermark: Int,
+        maxQueuedChunks: Int,
+        coalescingBelow: Int = 0,
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) {
         let high = max(1, highWatermark)
         self.highWatermark = high
         self.lowWatermark = min(max(0, lowWatermark), high - 1)
         let chunks = max(1, maxQueuedChunks)
         self.maxQueuedChunks = chunks
         self.coalescingBelow = max(0, coalescingBelow)
+        self.taskProvider = taskProvider
         ring = ContiguousArray(repeating: nil, count: chunks)
     }
 
@@ -233,7 +244,7 @@ actor BoundedByteChannel {
                 }
             }
         } onCancel: {
-            Task { await self.resumeConsumerOnCancel() }
+            taskProvider.task { await self.resumeConsumerOnCancel() }
         }
     }
 
@@ -330,7 +341,7 @@ actor BoundedByteChannel {
                 }
             }
         } onCancel: {
-            Task { await self.resumeProducerOnCancel() }
+            taskProvider.task { await self.resumeProducerOnCancel() }
         }
     }
 

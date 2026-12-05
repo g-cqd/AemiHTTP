@@ -30,6 +30,7 @@ struct CLIOptions: Sendable {
         var accessLog = true
         var rateLimitPerSecond: Int?
         var workers: Int?
+        var processes: Int?
         var maxThroughput = true
     }
 
@@ -77,6 +78,12 @@ struct CLIOptions: Sendable {
         var configPath: String
         var watch = true
         var validateOnly = false
+        var adminSocketPath: String?
+    }
+
+    struct InspectConfig: Sendable {
+        var socketPath: String
+        var action: String
     }
 
     enum Command: Sendable {
@@ -84,6 +91,7 @@ struct CLIOptions: Sendable {
         case serve(ServeConfig)
         case proxy(ProxyConfig)
         case stack(StackConfig)
+        case inspect(InspectConfig)
     }
 
     let command: Command
@@ -92,7 +100,7 @@ struct CLIOptions: Sendable {
     static let usage = [
         "Usage:",
         "  ah serve [dir] [--host 127.0.0.1] [--port 8080] [--spa] [--autoindex] [--live-reload]",
-        "                 [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
+        "                 [--workers N] [--processes N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
         "                 [--no-security-headers] [--quiet]",
         "  ah proxy --to http://host:port[,http://host2:port2] [--strip-prefix /api]",
         "           [--host 127.0.0.1] [--port 8080] [--preserve-host] [--trust-loopback]",
@@ -104,7 +112,8 @@ struct CLIOptions: Sendable {
         "           [--mime pathOrExt=type] [--header 'Name: Value']",
         "           [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
         "           [--no-security-headers] [--quiet]",
-        "  ah stack <stack.json> [--no-watch] [--validate]"
+        "  ah stack <stack.json> [--no-watch] [--validate] [--admin-socket <path>]",
+        "  ah inspect --socket <path> [status|reload|drain]"
     ]
     .joined(separator: "\n")
 
@@ -123,6 +132,8 @@ struct CLIOptions: Sendable {
                 return try parseProxy(rest)
             case "stack":
                 return try parseStack(rest)
+            case "inspect":
+                return try parseInspect(rest)
             default:
                 throw ParseError.message("unknown subcommand '\(first)'")
         }
@@ -139,19 +150,29 @@ struct CLIOptions: Sendable {
         var configPath: String?
         var watch = true
         var validateOnly = false
-        for arg in args {
+        var adminSocket: String?
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
             switch arg {
                 case "--no-watch":
                     watch = false
+                    i += 1
                 case "--watch":
                     watch = true
+                    i += 1
                 case "--validate":
                     validateOnly = true
+                    i += 1
+                case "--admin-socket":
+                    adminSocket = try requireValue(args, after: i, flag: "--admin-socket")
+                    i += 2
                 default:
                     guard !arg.hasPrefix("-") else {
                         throw ParseError.message("unknown flag '\(arg)'")
                     }
                     configPath = arg
+                    i += 1
             }
         }
         guard let configPath else {
@@ -159,8 +180,43 @@ struct CLIOptions: Sendable {
         }
         return Self(
             command: .stack(
-                StackConfig(configPath: configPath, watch: watch, validateOnly: validateOnly)
+                StackConfig(
+                    configPath: configPath,
+                    watch: watch,
+                    validateOnly: validateOnly,
+                    adminSocketPath: adminSocket
+                )
             ),
+            common: CommonConfig()
+        )
+    }
+
+    private static func parseInspect(_ args: [String]) throws -> Self {
+        var socketPath: String?
+        var action = "status"
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--socket" {
+                socketPath = try requireValue(args, after: i, flag: "--socket")
+                i += 2
+            }
+            else if arg.hasPrefix("-") {
+                throw ParseError.message("unknown flag '\(arg)'")
+            }
+            else {
+                action = arg
+                i += 1
+            }
+        }
+        guard let socketPath else {
+            throw ParseError.message("inspect requires --socket <path>")
+        }
+        guard action == "status" || action == "reload" || action == "drain" else {
+            throw ParseError.message("inspect action must be status, reload, or drain")
+        }
+        return Self(
+            command: .inspect(InspectConfig(socketPath: socketPath, action: action)),
             common: CommonConfig()
         )
     }
@@ -279,6 +335,12 @@ struct CLIOptions: Sendable {
                     throw ParseError.message("--workers requires a positive integer")
                 }
                 common.workers = count
+            case "--processes":
+                let raw = try requireValue(args, after: index, flag: "--processes")
+                guard let count = Int(raw), count > 0 else {
+                    throw ParseError.message("--processes requires a positive integer")
+                }
+                common.processes = count
             default:
                 return nil
         }

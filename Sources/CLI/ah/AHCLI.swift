@@ -24,7 +24,15 @@ internal import HTTPTransport
 enum AHCLI {
     static func main() async {
         do {
-            let options = try CLIOptions.parse(Array(CommandLine.arguments.dropFirst()))
+            let rawArgs = Array(CommandLine.arguments.dropFirst())
+            let options = try CLIOptions.parse(rawArgs)
+            if let processCount = options.common.processes,
+                processCount > 1,
+                !PreforkWorkerSupervisor.isWorkerProcess
+            {
+                await runPreforkSupervisor(workerCount: processCount, arguments: rawArgs)
+                return
+            }
             switch options.command {
                 case .help:
                     print(CLIOptions.usage)
@@ -34,6 +42,8 @@ enum AHCLI {
                     try await runProxy(proxy, common: options.common)
                 case .stack(let stack):
                     try await runStack(stack)
+                case .inspect(let inspect):
+                    try runInspect(inspect)
             }
         }
         catch {
@@ -233,6 +243,8 @@ enum AHCLI {
                 host: common.host,
                 port: common.port,
                 backbone: backbone,
+                reusePort: PreforkWorkerSupervisor.isWorkerProcess
+                    || (common.processes ?? 1) > 1,
                 eventLoopCount: common.workers,
                 performanceProfile: common.maxThroughput ? .maximumThroughput : .balanced
             )

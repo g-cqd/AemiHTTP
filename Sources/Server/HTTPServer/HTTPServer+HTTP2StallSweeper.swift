@@ -28,7 +28,7 @@ extension HTTPServer {
     ///
     /// Like every other local watchdog in this design it reports through the mailbox rather than acting
     /// itself, so the engine stays single-owner on the consumer.
-    func runHTTP2StallSweeper(into continuation: AsyncStream<HTTP2Wakeup>.Continuation) async {
+    func runHTTP2StallSweeper(into continuation: any HTTP2WakeupSink) async {
         let interval = limits.bodyConsumptionTimeout / 2
         guard interval > .zero else {
             return  // sweeping disabled
@@ -40,7 +40,7 @@ extension HTTPServer {
             catch {
                 return  // cancelled: the connection is going away
             }
-            continuation.yield(.sweepStalls)
+            continuation.enqueue(.sweepStalls)
         }
     }
 }

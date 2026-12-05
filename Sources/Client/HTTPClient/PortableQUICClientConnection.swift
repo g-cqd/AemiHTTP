@@ -26,14 +26,25 @@ internal import Synchronization
 
 /// Portable POSIX UDP + `HTTPTLS` + `HTTPQUIC` outbound QUIC v1 client dialer (works on Linux & macOS).
 public struct PortableQUICClientDialer: QUICClientDialer {
+    /// Custom TLS trust anchors; `nil` uses the system root bundle.
     public let trustAnchors: TLSTrustAnchors?
+    /// Maximum duration allowed for the QUIC/TLS 1.3 handshake.
     public let handshakeTimeout: Duration
+    /// Optional post-DNS IP address filter enforced before UDP `connect(2)` (SSRF guard).
+    public let addressFilter: (@Sendable (IPAddress) -> Bool)?
 
-    public init(trustAnchors: TLSTrustAnchors? = nil, handshakeTimeout: Duration = .seconds(10)) {
+    /// Creates a portable QUIC v1 client dialer.
+    public init(
+        trustAnchors: TLSTrustAnchors? = nil,
+        handshakeTimeout: Duration = .seconds(10),
+        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
+    ) {
         self.trustAnchors = trustAnchors
         self.handshakeTimeout = handshakeTimeout
+        self.addressFilter = addressFilter
     }
 
+    /// Dials `host:port` over UDP and completes a QUIC v1 / TLS 1.3 handshake.
     public func connect(
         host: String,
         port: UInt16,
@@ -48,7 +59,8 @@ public struct PortableQUICClientDialer: QUICClientDialer {
             host: host,
             port: port,
             alpnProtocols: alpnProtocols,
-            anchors: anchors
+            anchors: anchors,
+            addressFilter: addressFilter
         )
         try await conn.performHandshake(timeout: handshakeTimeout)
         return conn
@@ -113,7 +125,8 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
         host: String,
         port: UInt16,
         alpnProtocols: [String],
-        anchors: TLSTrustAnchors
+        anchors: TLSTrustAnchors,
+        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
     ) throws {
         self.peer = TransportAddress(host: host, port: port)
         self.alpnProtocols = alpnProtocols
@@ -122,7 +135,8 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
         self.inboundUniCont = uniC
 
         // Connect a non-blocking IPv4/IPv6 UDP socket via getaddrinfo
-        self.fd = try Self.openConnectedUDPSocket(host: host, port: port)
+        self.fd = try Self.openConnectedUDPSocket(
+            host: host, port: port, addressFilter: addressFilter)
 
         // Random 8-byte DCID & SCID
         let entropy = TLSSystemEntropy()
@@ -270,7 +284,7 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
             t = nil
         }
         inboundUniCont.finish()
-        _ = Self.DarwinOrGlibcClose(fd)
+        _ = Self.closeDescriptor(fd)
     }
 
     // MARK: - Outbound STREAM & RESET_STREAM
@@ -785,14 +799,16 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
 
     // MARK: - POSIX UDP Socket
 
-    private static func openConnectedUDPSocket(host: String, port: UInt16) throws -> Int32 {
-        var hints = addrinfo()
+    private static func openConnectedUDPSocket(
+        host: String, port: UInt16, addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
+    ) throws -> Int32 {
+        var hints = unsafe addrinfo()
         #if canImport(Darwin)
-            hints.ai_socktype = SOCK_DGRAM
+            unsafe hints.ai_socktype = SOCK_DGRAM
         #else
-            hints.ai_socktype = Int32(SOCK_DGRAM.rawValue)
+            unsafe hints.ai_socktype = Int32(SOCK_DGRAM.rawValue)
         #endif
-        hints.ai_family = AF_UNSPEC
+        unsafe hints.ai_family = AF_UNSPEC
         var result: UnsafeMutablePointer<addrinfo>?
         let status = host.withCString { h in
             String(port)
@@ -804,25 +820,75 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
             throw TransportError.ioFailed("UDP DNS resolution failed for \(host):\(port)")
         }
         defer { unsafe freeaddrinfo(first) }
+        var rejectedByFilter = false
         // Try IPv4 first, then IPv6 (avoids UDP `connect(::1)` silently succeeding against an IPv4-only listener).
         for preferredFamily in [AF_INET, AF_INET6] {
-            var cur: UnsafeMutablePointer<addrinfo>? = first
+            var cur: UnsafeMutablePointer<addrinfo>? = unsafe first
             while let info = unsafe cur {
-                if info.pointee.ai_family == preferredFamily {
+                let family = unsafe info.pointee.ai_family
+                if family == preferredFamily,
+                    let sa = unsafe info.pointee.ai_addr
+                {
+                    let saLen = Int(unsafe info.pointee.ai_addrlen)
+                    if let addressFilter {
+                        guard
+                            let ip = unsafe Self.extractIPAddress(
+                                from: sa, length: saLen, family: family
+                            ),
+                            addressFilter(ip)
+                        else {
+                            rejectedByFilter = true
+                            unsafe cur = info.pointee.ai_next
+                            continue
+                        }
+                    }
                     let sock = socket(
-                        info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
+                        family,
+                        unsafe info.pointee.ai_socktype,
+                        unsafe info.pointee.ai_protocol
+                    )
                     if sock >= 0 {
-                        if unsafe connect(sock, info.pointee.ai_addr, info.pointee.ai_addrlen) == 0
-                        {
+                        if unsafe connect(sock, sa, unsafe info.pointee.ai_addrlen) == 0 {
                             return sock
                         }
-                        _ = Self.DarwinOrGlibcClose(sock)
+                        _ = Self.closeDescriptor(sock)
                     }
                 }
-                cur = unsafe info.pointee.ai_next
+                unsafe cur = info.pointee.ai_next
             }
         }
+        if rejectedByFilter {
+            throw TransportError.ioFailed(
+                "UDP connect \(host):\(port) failed: address refused by policy"
+            )
+        }
         throw TransportError.ioFailed("UDP connect failed for \(host):\(port)")
+    }
+
+    private static func extractIPAddress(
+        from address: UnsafePointer<sockaddr>,
+        length: Int,
+        family: Int32
+    ) -> IPAddress? {
+        if family == AF_INET, length >= MemoryLayout<sockaddr_in>.size {
+            let sin = unsafe UnsafeRawPointer(address).loadUnaligned(as: sockaddr_in.self)
+            return .v4(UInt32(bigEndian: sin.sin_addr.s_addr))
+        }
+        if family == AF_INET6, length >= MemoryLayout<sockaddr_in6>.size {
+            let sin6 = unsafe UnsafeRawPointer(address).loadUnaligned(as: sockaddr_in6.self)
+            var raw = sin6.sin6_addr
+            return withUnsafeBytes(of: &raw) { buf in
+                var high: UInt64 = 0
+                var low: UInt64 = 0
+                for i in 0 ..< 8 { high = (high << 8) | UInt64(unsafe buf[i]) }
+                for i in 8 ..< 16 { low = (low << 8) | UInt64(unsafe buf[i]) }
+                if high == 0, low >> 32 == 0xffff {
+                    return .v4(UInt32(truncatingIfNeeded: low))
+                }
+                return .v6(high: high, low: low)
+            }
+        }
+        return nil
     }
 
     private func sendUDP(_ bytes: [UInt8]) throws {
@@ -855,7 +921,7 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
         return Array(buffer.prefix(n))
     }
 
-    private static func DarwinOrGlibcClose(_ fd: Int32) -> Int32 {
+    private static func closeDescriptor(_ fd: Int32) -> Int32 {
         #if canImport(Darwin)
             return Darwin.close(fd)
         #else

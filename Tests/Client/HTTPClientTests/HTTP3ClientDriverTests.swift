@@ -14,10 +14,6 @@ struct HTTP3ClientDriverTests {
         let direction: QUICStreamDirection
         private let inbound: AsyncStream<(bytes: [UInt8], fin: Bool)>
         private let peerContinuation: AsyncStream<(bytes: [UInt8], fin: Bool)>.Continuation
-        private let iteratorLock = Mutex<AsyncStream<(bytes: [UInt8], fin: Bool)>.AsyncIterator?>(
-            nil)
-        private let chunkQueue = PullChunkChannel()
-        private let finFlag = Mutex(false)
 
         init(
             id: QUICStreamID,
@@ -110,8 +106,9 @@ struct HTTP3ClientDriverTests {
                 return id
             }
             // Background pump delivering client bytes into server HTTP3Connection and pushing replies back
-            Task {
+            Task { [weak self] in
                 for await (bytes, fin) in c2sIn {
+                    guard let self else { return }
                     let actions: [HTTP3Connection.Action] = self.state.withLock { st in
                         guard let events = try? st.engine.receive(sid, bytes, fin: fin) else {
                             return []

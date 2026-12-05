@@ -286,7 +286,7 @@ public struct HTTP2ClientConnection {
                 streams[id] = stream
             }
         }
-        hpackEncoder = HPACKEncoder(maxDynamicTableSize: min(peerSettings.headerTableSize, 4_096))
+        // Note: do NOT reset `hpackEncoder` after streams have already been encoded (would desync HPACK dynamic table with peer!).
         writer.writeFrame(.settings, flags: .ack)
         flushAllStreams()
     }

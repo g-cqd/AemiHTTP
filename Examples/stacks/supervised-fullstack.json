@@ -1,0 +1,42 @@
+{
+  "processes": [
+    {
+      "name": "api-worker",
+      "executable": "/usr/bin/env",
+      "arguments": ["ah-demo", "api"],
+      "environmentPolicy": "scrubbed",
+      "allowedEnvironmentKeys": ["PATH", "AH_DEMO_JWT_SECRET"],
+      "instances": 2,
+      "portEnvVar": "PORT",
+      "basePort": 9101,
+      "readyPath": "/readyz",
+      "readyTimeoutSeconds": 10,
+      "restartBackoffSeconds": 0.5,
+      "maxRestartBackoffSeconds": 15,
+      "shutdownGraceSeconds": 5
+    }
+  ],
+  "sites": [
+    {
+      "name": "public-edge",
+      "host": "127.0.0.1",
+      "port": 8080,
+      "maxThroughput": true,
+      "compress": true,
+      "securityHeaders": true,
+      "rateLimitPerSecond": 1000,
+      "balance": "p2c",
+      "staticDir": "./public",
+      "proxyPrefixes": ["/v1", "/metrics"],
+      "upstreams": [
+        "http://127.0.0.1:9101",
+        "http://127.0.0.1:9102"
+      ],
+      "health": {
+        "path": "/readyz",
+        "intervalSeconds": 5,
+        "timeoutSeconds": 2
+      }
+    }
+  ]
+}

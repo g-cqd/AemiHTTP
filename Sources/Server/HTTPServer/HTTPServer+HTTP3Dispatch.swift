@@ -16,6 +16,7 @@
 //
 
 internal import HTTP3
+internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
 internal import WebSocket
@@ -162,7 +163,9 @@ extension HTTPServer {
                     // feed loop the same inbox shape the serve loop uses (audit REG-2), fed by a
                     // reader task of ours rather than by a `receive()` call inline in the loop.
                     let inbox = HTTP3StreamInbox()
-                    let reader = Task { await Self.pumpHTTP3Inbound(stream, into: inbox) }
+                    let reader = taskProvider.task {
+                        await Self.pumpHTTP3Inbound(stream, into: inbox)
+                    }
                     defer {
                         reader.cancel()
                         inbox.close()

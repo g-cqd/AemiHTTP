@@ -15,6 +15,7 @@
 //  `@available(macOS 26)` modern backbone itself; the package floor stays `macOS(.v15)`.
 //
 
+public import HTTPConcurrency
 public import HTTPCore
 
 /// Creates the ``QUICServerTransport`` backbone appropriate to the running OS (RFC 9114 over QUIC).
@@ -26,11 +27,20 @@ public enum QUICTransportFactory {
     /// the validated default across the support range.
     public static func make(
         _ configuration: TransportConfiguration,
-        limits: HTTPLimits = .default
+        limits: HTTPLimits = .default,
+        taskProvider: any TaskProvider = LiveTaskProvider()
     ) -> any QUICServerTransport {
         if #available(macOS 26, iOS 26, *) {
-            return ModernQUICTransport(configuration: configuration, limits: limits)
+            return ModernQUICTransport(
+                configuration: configuration,
+                limits: limits,
+                taskProvider: taskProvider
+            )
         }
-        return LegacyQUICTransport(configuration: configuration, limits: limits)
+        return LegacyQUICTransport(
+            configuration: configuration,
+            limits: limits,
+            taskProvider: taskProvider
+        )
     }
 }

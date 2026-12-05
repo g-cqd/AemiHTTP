@@ -20,6 +20,7 @@
 //  (RFC 7301) selects "h3" for HTTP/3 (RFC 9114 §3.1). Gated to macOS 26+ via ``QUICTransportFactory``.
 //
 
+public import HTTPConcurrency
 public import HTTPCore
 internal import Network
 internal import Synchronization
@@ -39,6 +40,7 @@ public final class ModernQUICTransport: QUICServerTransport {
     private let listenerBox = Mutex<Network.NetworkListener<Network.QUIC>?>(nil)
     private let runTask = Mutex<Task<Void, Never>?>(nil)
     private let bindState = Mutex<BindState>(BindState())
+    private let taskProvider: any TaskProvider
 
     /// Tracks the listener's progress toward a bound port so ``start(admission:)`` fails closed.
     private struct BindState {
@@ -56,9 +58,14 @@ public final class ModernQUICTransport: QUICServerTransport {
     }
 
     /// Creates a modern QUIC transport for `configuration` (which must carry TLS) and `limits`.
-    public init(configuration: TransportConfiguration, limits: HTTPLimits = .default) {
+    public init(
+        configuration: TransportConfiguration,
+        limits: HTTPLimits = .default,
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) {
         self.configuration = configuration
         self.limits = limits
+        self.taskProvider = taskProvider
     }
 
     deinit {
@@ -146,7 +153,8 @@ public final class ModernQUICTransport: QUICServerTransport {
 
         let (stream, continuation) = AsyncStream<any QUICConnection>.makeStream()
         let advertised = alpn.first
-        let task = Task { [weak self] in
+        let provider = taskProvider
+        let task = provider.task(role: .observation) { [weak self] in
             do {
                 try await listener.run { networkConnection in
                     let peer = Self.peer(of: networkConnection)
@@ -166,7 +174,8 @@ public final class ModernQUICTransport: QUICServerTransport {
                         connection: networkConnection,
                         peer: peer,
                         negotiatedApplicationProtocol: advertised,
-                        admissionTicket: ticket
+                        admissionTicket: ticket,
+                        taskProvider: provider
                     )
                     continuation.yield(connection)
                     await connection.serve()  // blocks until the connection closes

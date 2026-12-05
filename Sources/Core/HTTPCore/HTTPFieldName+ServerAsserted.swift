@@ -30,4 +30,10 @@ extension HTTPFieldName {
     public static let serverAsserted: [HTTPFieldName] = [
         .xRequestID, .xSessionID, .xAuthSubject, .xClientCertSubject
     ]
+
+    /// Combined 64-bit Bloom presence mask of every ``serverAsserted`` field (Bloom, CACM 1970).
+    ///
+    /// Lets ``SanitizedRequest`` prove a request carries zero server-asserted fields in a single
+    /// bitwise AND before iterating ``serverAsserted``.
+    static let serverAssertedMask: UInt64 = serverAsserted.reduce(0) { $0 | $1.presenceBit }
 }

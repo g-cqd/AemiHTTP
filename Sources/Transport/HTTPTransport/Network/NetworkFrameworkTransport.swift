@@ -11,6 +11,7 @@
 //
 
 internal import Foundation
+public import HTTPConcurrency
 internal import Network
 internal import Synchronization
 
@@ -31,6 +32,7 @@ public final class NetworkFrameworkTransport: ServerTransport {
     )
     private let state = Mutex<State>(State())
     private let connectionIDs = ConnectionIDAllocator()
+    private let taskProvider: any TaskProvider
 
     private struct State {
         var listener: NWListener?
@@ -45,7 +47,9 @@ public final class NetworkFrameworkTransport: ServerTransport {
         /// ``reload(tls:)`` rebinds the *same* interface rather than re-deriving it (audit F-05).
         var bindEndpoint: BindEndpoint?
         /// The currently-active TLS identity (`nil` for a cleartext listener), swapped by
-        /// ``reload(tls:)`` (G4b). `makeParameters` reads it so a rebuilt listener picks up the new
+        /// ``reload(tls:)`` (G4b).
+        ///
+        /// `makeParameters` reads it so a rebuilt listener picks up the new
         /// identity; `handleNewConnection` reads it to mark accepted connections secure.
         var tls: TransportTLS?
         /// The inbound-connection stream continuation, captured at ``start()`` so a reloaded listener's
@@ -57,8 +61,12 @@ public final class NetworkFrameworkTransport: ServerTransport {
     }
 
     /// Creates a Network.framework transport for `configuration`.
-    public init(configuration: TransportConfiguration) {
+    public init(
+        configuration: TransportConfiguration,
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) {
         self.configuration = configuration
+        self.taskProvider = taskProvider
     }
 
     deinit {
@@ -111,8 +119,9 @@ public final class NetworkFrameworkTransport: ServerTransport {
         listener.stateUpdateHandler = { [weak self] newState in
             self?.handleStateChange(newState, continuation: continuation)
         }
+        let provider = taskProvider
         continuation.onTermination = { [weak self] _ in
-            Task { await self?.shutdown() }
+            provider.task { await self?.shutdown() }
         }
 
         // Record the initial identity and the stream continuation so ``reload(tls:)`` can rebuild the

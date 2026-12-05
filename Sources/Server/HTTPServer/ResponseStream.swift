@@ -16,7 +16,9 @@ public struct ResponseStream: Sendable {
     /// The body length when known ahead of time; nil streams with chunked framing (HTTP/1.1) instead.
     public let contentLength: Int?
     /// Optional override for the idle timeout while waiting for the producer between chunks
-    /// (issue #4). `nil` inherits `HTTPLimits.idleTimeout`; pass a longer duration (e.g.
+    /// (issue #4).
+    ///
+    /// `nil` inherits `HTTPLimits.idleTimeout`; pass a longer duration (for example,
     /// `.seconds(3600)`) for event-driven push streams (SSE, screen capture) without weakening
     /// global idle timeouts on non-streaming routes.
     public let producerIdleTimeout: Duration?
@@ -37,7 +39,7 @@ public struct ResponseStream: Sendable {
     ///
     /// Returns nil if the body would exceed `maxBytes` or the producer throws, so a stream too large to
     /// buffer (or an unbounded one) fails rather than being silently truncated.
-    func collect(maxBytes: Int) async -> [UInt8]? {
+    public func collect(maxBytes: Int = 16 * 1_024 * 1_024) async -> [UInt8]? {
         let writer = CollectingWriter(cap: maxBytes)
         do {
             try await produce(writer)

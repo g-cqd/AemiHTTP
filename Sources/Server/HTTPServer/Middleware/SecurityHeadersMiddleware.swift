@@ -16,15 +16,17 @@ public import HTTPCore
 /// client authenticated. For pairing mutual TLS (`TransportTLS.clientAuth`, which surfaces the verified
 /// client-cert subject as `X-Client-Cert-Subject`) with the `HTTPAuth` middlewares, see *Mutual TLS +
 /// application authentication* in `docs/Security.md`.
-public struct SecurityHeadersMiddleware: HTTPMiddleware {
+public struct SecurityHeadersMiddleware: ResponseDecoratingMiddleware {
     private let staticFields: [HTTPField]
     private let hstsField: HTTPField?
     private let enforceHTTPSForHSTS: Bool
 
-    /// Creates the middleware. `strictTransportSecurity` is off by default; when configured and
+    /// Creates the middleware.
+    ///
+    /// `strictTransportSecurity` is off by default; when configured and
     /// `enforceHTTPSForHSTS` is `true` (the default), it is stamped only on secure requests
     /// (`context.connection.isSecure` or `request.scheme == "https"`) as RFC 6797 §7.2 requires.
-    /// `extraHeaders` carries additional pre-validated static headers (e.g. `Link`, `Content-Signal`)
+    /// `extraHeaders` carries additional pre-validated static headers (for example, `Link`, `Content-Signal`)
     /// stamped without per-request allocation when absent from the responder's response.
     public init(
         contentTypeOptions: Bool = true,
@@ -63,14 +65,12 @@ public struct SecurityHeadersMiddleware: HTTPMiddleware {
         self.enforceHTTPSForHSTS = enforceHTTPSForHSTS
     }
 
-    /// Delegates, then stamps each pre-validated configured header that the responder did not set.
-    public func respond(
-        to request: HTTPRequest,
-        body: RequestBody,
-        context: RequestContext,
-        next: any HTTPResponder
-    ) async -> ServerResponse {
-        var response = await next.respond(to: request, body: body, context: context)
+    /// Stamps configured security headers synchronously when absent from `response`.
+    public func decorateResponse(
+        _ response: inout ServerResponse,
+        request: HTTPRequest,
+        context: RequestContext
+    ) {
         for field in staticFields where !response.head.headerFields.contains(field.name) {
             response.head.headerFields.append(field)
         }
@@ -80,6 +80,5 @@ public struct SecurityHeadersMiddleware: HTTPMiddleware {
         {
             response.head.headerFields.append(hstsField)
         }
-        return response
     }
 }

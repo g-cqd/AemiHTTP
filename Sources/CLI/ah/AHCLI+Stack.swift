@@ -46,6 +46,23 @@ extension AHCLI {
         let runtime = ServiceStackRuntime()
         try await runtime.apply(initial)
 
+        let adminPlane: AdminControlPlane? = try config.adminSocketPath.map { path in
+            try AdminControlPlane(
+                socketPath: path,
+                statusProvider: { await runtime.statusSnapshot() },
+                onReload: {
+                    let updated = try ServiceStack.load(fromFile: config.configPath)
+                    try await runtime.apply(updated)
+                },
+                onDrain: {
+                    await runtime.shutdown(within: .seconds(5))
+                }
+            )
+        }
+        let adminTask: Task<Void, Never>? = adminPlane.map { plane in
+            Task { try? await plane.run() }
+        }
+
         let reloadStream = makeReloadSignalStream(
             configPath: config.configPath,
             watch: config.watch
@@ -73,7 +90,24 @@ extension AHCLI {
             }
             group.cancelAll()
         }
+        await adminPlane?.shutdown(within: .seconds(1))
+        adminTask?.cancel()
         await runtime.shutdown(within: .seconds(5))
+    }
+
+    static func runInspect(_ config: CLIOptions.InspectConfig) throws {
+        let method = config.action == "status" ? "GET" : "POST"
+        let text = try AdminControlPlane.sendRequest(
+            socketPath: config.socketPath,
+            method: method,
+            path: "/admin/v1/\(config.action)"
+        )
+        if let bodyRange = text.range(of: "\r\n\r\n") {
+            print(text[bodyRange.upperBound...])
+        }
+        else {
+            print(text)
+        }
     }
 
     private static func makeReloadSignalStream(
@@ -136,6 +170,52 @@ extension AHCLI {
                 intBox.cancel()
                 termBox.cancel()
             }
+        }
+    }
+
+    static func runPreforkSupervisor(workerCount: Int, arguments: [String]) async {
+        let executable = CommandLine.arguments.first ?? "/usr/bin/env"
+        let resolvedExecutable =
+            executable.hasPrefix("/")
+            ? executable
+            : URL(fileURLWithPath: executable).standardizedFileURL.path
+        let supervisor = PreforkWorkerSupervisor(
+            executablePath: resolvedExecutable,
+            arguments: arguments,
+            workerCount: workerCount
+        )
+        await supervisor.start()
+        print(
+            "ah supervisor: managing \(workerCount) isolated worker processes (send SIGUSR2 for rolling reload)"
+        )
+
+        let usr2Stream = makeRollingSignalStream()
+        let stopStream = makeShutdownSignalStream()
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await _ in usr2Stream {
+                    print("ah supervisor: SIGUSR2 received — rolling worker replacement…")
+                    await supervisor.rollingReload()
+                    print("ah supervisor: rolling replacement complete")
+                }
+            }
+            for await sig in stopStream {
+                print("ah supervisor: received \(sig), draining workers…")
+                break
+            }
+            group.cancelAll()
+        }
+        await supervisor.stopAll()
+    }
+
+    private static func makeRollingSignalStream() -> AsyncStream<Void> {
+        AsyncStream { continuation in
+            signal(SIGUSR2, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: .global())
+            source.setEventHandler { continuation.yield(()) }
+            source.resume()
+            let box = SignalSourceBox(source)
+            continuation.onTermination = { _ in box.cancel() }
         }
     }
 

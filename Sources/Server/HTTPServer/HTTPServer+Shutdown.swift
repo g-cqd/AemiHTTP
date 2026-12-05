@@ -9,6 +9,7 @@
 //
 
 internal import HTTP2
+internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
 internal import Synchronization
@@ -32,13 +33,13 @@ extension HTTPServer {
         await transport.shutdown()
         await quicTransport?.shutdown()
         await drainHTTP3Connections()  // GOAWAY on each live QUIC connection (RFC 9114 §5.2)
-        let inFlight = activeConnections.withLock { Array($0.values) }
+        let inFlight = activeConnections.withEveryLock { Array($0.values) }.flatMap(\.self)
         guard !inFlight.isEmpty || liveHTTP3ConnectionCount > 0 else {
             return  // nothing in flight — the drain is already complete
         }
         // Give in-flight connections the deadline to drain on their own, then force-close stragglers.
         try? await clock.sleep(until: clock.now.advanced(by: deadline), tolerance: nil)
-        let stragglers = activeConnections.withLock { Array($0.values) }
+        let stragglers = activeConnections.withEveryLock { Array($0.values) }.flatMap(\.self)
         for connection in stragglers {
             await connection.close()
         }

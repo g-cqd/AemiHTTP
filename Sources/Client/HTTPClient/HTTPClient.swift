@@ -1,24 +1,23 @@
-internal import HTTP1
-internal import HTTPConcurrency
-public import HTTPCore
-
 //
 //  HTTPClient.swift
 //  HTTPClient
 //
-//  The outbound HTTP/1.1 client: pooled keep-alive connections over the POSIX transport backbones
-//  (kqueue / epoll) with the in-house TLS 1.3 client (swift-crypto + swift-certificates, no
-//  OpenSSL, no URLSession / FoundationNetworking), RFC 9112 framing, RFC 9110 content decoding
-//  (zstd, gzip, deflate), deadlines, one retry of idempotent requests on stale keep-alive
-//  connections, and policy-filtered redirects.
+//  The outbound HTTP/1.1 + HTTP/2 + HTTP/3 client: pooled connections over POSIX transport
+//  backbones (kqueue / epoll) + QUIC with the in-house TLS 1.3 client, RFC 9112/9113/9114 framing,
+//  RFC 9110 content decoding (zstd, gzip, deflate), deadlines, one retry of idempotent requests on
+//  stale keep-alive connections, and policy-filtered redirects.
 //
+
+internal import HTTP1
+public import HTTPConcurrency
+public import HTTPCore
 
 /// An outbound HTTP/1.1 client with per-origin keep-alive pooling.
 public final class HTTPClient: Sendable {
     /// The client's outbound policy.
     public let configuration: HTTPClientConfiguration
-    private let pool: HTTPConnectionPool
-    private let limits: HTTPLimits
+    let pool: HTTPConnectionPool
+    let limits: HTTPLimits
 
     deinit {
         // Pooled connections close when the pool actor is released; call ``shutdown()`` to close
@@ -26,7 +25,10 @@ public final class HTTPClient: Sendable {
     }
 
     /// Creates a client; connections are opened lazily per origin.
-    public init(configuration: HTTPClientConfiguration = HTTPClientConfiguration()) {
+    public init(
+        configuration: HTTPClientConfiguration = HTTPClientConfiguration(),
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) {
         self.configuration = configuration
         let bodyBound = max(1, configuration.maxResponseBodyBytes)
         let builtLimits = HTTPLimits.default.with { draft in
@@ -34,7 +36,11 @@ public final class HTTPClient: Sendable {
             draft.maxDecompressedBodySize = bodyBound
         }
         self.limits = builtLimits
-        self.pool = HTTPConnectionPool(configuration: configuration, limits: builtLimits)
+        self.pool = HTTPConnectionPool(
+            configuration: configuration,
+            limits: builtLimits,
+            taskProvider: taskProvider
+        )
     }
 
     /// Fetches `url` (`http` / `https`, absolute) with `headers`.
@@ -84,7 +90,6 @@ public final class HTTPClient: Sendable {
         let (headBytes, expectContinue) = try serializeStreamingHead(
             request, body: body, origin: origin
         )
-        let bodyLimits = limits
         let canRetryStale: Bool =
             switch body {
                 case .empty, .bytes:
@@ -98,86 +103,22 @@ public final class HTTPClient: Sendable {
             let acquired = try await withDeadline(configuration.connectTimeout) {
                 try await self.pool.acquire(origin)
             }
-            if case .http3(let driver, let fresh) = acquired {
-                do {
-                    return try await driver.withStreamingResponse(
-                        request: preparedRequest(
-                            request, origin: origin, forBufferedExchange: false),
-                        body: body,
-                        handler
-                    )
-                }
-                catch {
-                    if (error as? HTTPClientError) == .connectionClosed, !fresh, canRetryStale,
-                        attempt == 1
-                    {
-                        continue
-                    }
-                    throw error
-                }
-            }
-            if case .http2(let driver, let fresh) = acquired {
-                do {
-                    return try await driver.withStreamingResponse(
-                        request: preparedRequest(
-                            request, origin: origin, forBufferedExchange: false),
-                        body: body,
-                        handler
-                    )
-                }
-                catch {
-                    if (error as? HTTPClientError) == .connectionClosed, !fresh, canRetryStale,
-                        attempt == 1
-                    {
-                        continue
-                    }
-                    throw error
-                }
-            }
-            guard case .http1(let connection, let fresh) = acquired else {
-                throw HTTPClientError.connectionClosed
-            }
-            let (head, initialReader): (ResponseHead, HTTPClientConnection.BodyReaderState)
             do {
-                (head, initialReader) = try await connection.startStreamingExchange(
+                return try await dispatchStreaming(
+                    acquired: acquired,
+                    request: request,
+                    origin: origin,
                     headBytes: headBytes,
                     body: body,
-                    method: request.method,
                     expectContinue: expectContinue,
-                    limits: bodyLimits
+                    handler: handler
                 )
             }
             catch {
-                connection.abort()
-                await connection.close()
-                await pool.release(connection)
                 let stale = (error as? HTTPClientError) == .connectionClosed
-                if stale, !fresh, canRetryStale, attempt == 1 {
+                if stale, !acquired.isFresh, canRetryStale, attempt == 1 {
                     continue
                 }
-                throw error
-            }
-            do {
-                let stateBox = StreamingReaderBox(initialReader)
-                let response = HTTPClientStreamingResponse(
-                    status: head.response.status,
-                    headerFields: head.response.headerFields
-                ) {
-                    try await stateBox.next(from: connection, limits: bodyLimits)
-                }
-                let result = try await handler(response)
-                let finished = await stateBox.isComplete
-                if !finished {
-                    await connection.markUnreusable()
-                    await connection.close()
-                }
-                await pool.release(connection)
-                return result
-            }
-            catch {
-                connection.abort()
-                await connection.close()
-                await pool.release(connection)
                 throw error
             }
         }
@@ -238,7 +179,7 @@ public final class HTTPClient: Sendable {
             if origin.isSecure, let altSvcName = HTTPFieldName("alt-svc"),
                 let altSvcVal = fields[altSvcName]
             {
-                await pool.observeAltSvc(altSvcVal, for: origin)
+                pool.observeAltSvc(altSvcVal, for: origin)
             }
             // RFC 9110 §15.4: 303 converts any non-HEAD method to GET with body stripped;
             // 301/302/307/308 follow for GET/HEAD, and 307/308 preserve method+body for all methods.
@@ -336,7 +277,7 @@ public final class HTTPClient: Sendable {
 
     /// One exchange on a pooled connection; an idempotent request that finds a reused keep-alive
     /// connection already closed by the server is retried once on a fresh dial (RFC 9112 §9.3.1).
-    private func preparedRequest(
+    func preparedRequest(
         _ request: HTTPRequest,
         origin: HTTPOrigin,
         forBufferedExchange: Bool
@@ -446,78 +387,6 @@ public final class HTTPClient: Sendable {
                     }
             }
         }
-    }
-
-    private func serialize(
-        _ request: HTTPRequest, body: [UInt8], origin: HTTPOrigin
-    ) throws -> [UInt8] {
-        var fields = request.headerFields
-        fields.removeAll(named: .host)
-        if !fields.contains(.userAgent) {
-            _ = fields.append(configuration.userAgent, for: .userAgent)
-        }
-        if configuration.automaticDecompression, !fields.contains(.acceptEncoding) {
-            _ = fields.append(ContentCodings.acceptEncoding, for: .acceptEncoding)
-        }
-        let wire = HTTPRequest(
-            method: request.method,
-            scheme: origin.scheme,
-            authority: origin.hostHeader,
-            path: request.path,
-            headerFields: fields
-        )
-        do {
-            return try RequestSerializer.serialize(wire, body: body)
-        }
-        catch {
-            throw HTTPClientError.invalidRequest("\(error)")
-        }
-    }
-
-    private func serializeStreamingHead(
-        _ request: HTTPRequest, body: HTTPClientBody, origin: HTTPOrigin
-    ) throws -> (bytes: [UInt8], expectContinue: Bool) {
-        var fields = request.headerFields
-        let wireHost = fields[.host] ?? origin.hostHeader
-        fields.removeAll(named: .host)
-        if !fields.contains(.userAgent) {
-            _ = fields.append(configuration.userAgent, for: .userAgent)
-        }
-        let expectContinue =
-            fields[.expect]?.lowercased() == "100-continue"
-        let declaredLength: Int
-        switch body {
-            case .empty:
-                declaredLength = 0
-            case .bytes(let data):
-                declaredLength = data.count
-            case .stream(let contentLength, _):
-                if let contentLength {
-                    fields.removeAll(named: .transferEncoding)
-                    _ = fields.setValue(String(contentLength), for: .contentLength)
-                    declaredLength = contentLength
-                }
-                else {
-                    fields.removeAll(named: .contentLength)
-                    _ = fields.setValue("chunked", for: .transferEncoding)
-                    declaredLength = 0
-                }
-        }
-        let wire = HTTPRequest(
-            method: request.method,
-            scheme: origin.scheme,
-            authority: wireHost,
-            path: request.path,
-            headerFields: fields
-        )
-        var head: [UInt8] = []
-        do {
-            try RequestSerializer.serializeHead(wire, bodyLength: declaredLength, into: &head)
-        }
-        catch {
-            throw HTTPClientError.invalidRequest("\(error)")
-        }
-        return (head, expectContinue)
     }
 }
 

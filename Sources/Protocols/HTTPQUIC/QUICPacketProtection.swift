@@ -31,9 +31,13 @@ public struct QUICPacketProtection: Sendable {
         0x9A, 0xE6, 0xA4, 0xC8, 0x0C, 0xAD, 0xCC, 0xBB, 0x7F, 0x0A
     ]
 
+    /// Negotiated TLS 1.3 cipher suite.
     public let suite: TLSCipherSuite
+    /// Raw AEAD packet protection key bytes (`quic key`).
     public let keyBytes: [UInt8]
+    /// Raw AEAD packet protection IV bytes (`quic iv`).
     public let ivBytes: [UInt8]
+    /// Raw header protection key bytes (`quic hp`).
     public let hpBytes: [UInt8]
     private let trafficSecret: SymmetricKey
     private let aeadKey: SymmetricKey
@@ -249,6 +253,7 @@ public struct QUICPacketProtection: Sendable {
     }
 
     /// Computes the 5-byte RFC 9001 §5.4.3/§5.4.4 header-protection mask from a 16-byte `sample`.
+    ///
     /// Uses AES-CTR with `IV = sample` on 16 zero bytes (mathematically identical to single-block
     /// AES-ECB(hp_key, sample)) or pure RFC 8439 ChaCha20 block function for ChaCha20-Poly1305.
     public func headerProtectionMask(sample: [UInt8]) throws(QUICProtocolError) -> [UInt8] {

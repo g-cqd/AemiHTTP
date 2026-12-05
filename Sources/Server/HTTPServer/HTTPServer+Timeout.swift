@@ -2,7 +2,7 @@
 //  HTTPServer+Timeout.swift
 //  HTTPServer
 //
-//  The server's ONE deadline watchdog shape, driving a connection's ``DeadlineWheel``.
+//  The server's ONE deadline watchdog shape, driving sharded ``DeadlineWheel``s.
 //
 //  Three shapes lived here and in HTTPServer+HTTP3Deadline.swift: `runIdleWatchdog` (the HTTP/1.1
 //  connection-wide budget), `runLocalIdleWatchdog` (the HTTP/2 send budget and each streaming relay's
@@ -15,37 +15,77 @@
 //  ``runDeadlineWatchdog(_:afterLapses:)`` fixes both: it parks with no wakeups at all while the wheel
 //  is empty, and the wheel resumes it whenever an arm moves the minimum earlier.
 //
+//  Connection scaling: when ``HTTPServer/run()`` is active, connections register their handle directly
+//  in one of the server's sharded ``HTTPServer/deadlineWheels`` (driven by a fixed set of background
+//  watchdogs) instead of allocating a per-connection `DeadlineWheel` + watchdog task + nested
+//  `parkWatchdog` task group (~4 tasks per idle socket). On lapse, the shared watchdog cancels the
+//  connection synchronously (`connection.cancel()`) — or, for unleased in-memory test connections whose
+//  `cancel()` is a no-op, cancels the serve task via the fallback path. Direct ``HTTPServer/serve(_:)``
+//  calls without ``run()`` fall back to the self-contained per-connection watchdog.
+//
 
 internal import HTTPConcurrency
 internal import HTTPTransport
+internal import Synchronization
 
 extension HTTPServer {
-    /// Serves one connection with a single background deadline watchdog.
+    /// Serves one connection with idle/Slowloris deadline enforcement.
     ///
-    /// `body` (the whole serve loop) and the watchdog race in one task group; whichever finishes first
-    /// cancels the other. `body` arms/disarms the ``IdleDeadline`` around each receive; when the
-    /// deadline lapses the watchdog returns, and cancelling `body` — a **child task**, so the
-    /// serve-task-level `cancel()` handler never fires — unblocks its parked receive through the
-    /// transport's own per-call cancellation handling (the `TransportConnection` receive contract: a
-    /// cancelled receive tears the connection down and resumes promptly).
+    /// When ``run()`` is driving the server's shared ``deadlineWheels`` AND `connection` is a real
+    /// transport connection (not an ``UnleasedTransportConnection`` in-memory fake whose `cancel()`
+    /// is a no-op), this registers a single handle in `deadlineWheels[shard]` and runs `body` inline
+    /// with **zero** extra tasks or task groups: on lapse, the shared wheel invokes
+    /// `connection.cancel()`, closing the socket synchronously and unblocking any parked receive/send.
     ///
-    /// The wheel handed to `body` is the connection's only one: HTTP/2 registers its send and relay
-    /// deadlines in it (through ``IdleDeadline/wheel``) instead of standing up a watchdog task each,
-    /// so an HTTP/2 connection carrying *n* streaming relays now costs one watchdog rather than
-    /// `2 + n`.
+    /// Otherwise (direct `serve(_:)` without `run()`, or an in-memory fake connection that relies on
+    /// child-task cancellation to unblock an `AsyncGate`), it uses a single Task wrapper over the
+    /// shared wheel or falls back to a self-contained per-connection watchdog.
     func withIdleWatchdog(
-        _: any TransportConnection,
+        _ connection: any TransportConnection,
         _ body: @escaping @Sendable (IdleDeadline) async -> Void
     ) async {
+        if sharedWatchdogsActive.load(ordering: .acquiring) {
+            let shard = Int(connection.id.rawValue & UInt64(deadlineWheels.count - 1))
+            let wheel = deadlineWheels[shard]
+            if connection is any UnleasedTransportConnection {
+                let serveTask = Mutex<Task<Void, Never>?>(nil)
+                let lapsed = Atomic<Bool>(false)
+                let deadline = IdleDeadline(in: wheel, escalation: .keepWatching) {
+                    lapsed.store(true, ordering: .releasing)
+                    connection.cancel()
+                    serveTask.withLock(\.self)?.cancel()
+                }
+                defer { deadline.release() }
+                let task = taskProvider.task {
+                    await body(deadline)
+                }
+                let alreadyLapsed = serveTask.withLock { slot -> Bool in
+                    slot = task
+                    return lapsed.load(ordering: .acquiring)
+                }
+                if alreadyLapsed {
+                    task.cancel()
+                }
+                await withTaskCancellationHandler {
+                    await task.value
+                } onCancel: {
+                    task.cancel()
+                }
+                return
+            }
+            let deadline = IdleDeadline(in: wheel, escalation: .keepWatching) {
+                connection.cancel()
+            }
+            defer { deadline.release() }
+            await body(deadline)
+            return
+        }
+
         let wheel = DeadlineWheel()
-        // The connection-wide budget is the one lapse that ends the connection, so it — and only it —
-        // stops the watchdog, which is what makes `group.next()` return and cancel the serve loop.
         let deadline = IdleDeadline(in: wheel, escalation: .stopWatching)
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await body(deadline) }
             group.addTask { [self] in await runDeadlineWatchdog(wheel) }
-            // First to finish wins (serve ended, or the deadline lapsed); cancel the loser — a parked
-            // receive unblocks via its cancellation handler.
             await group.next()
             group.cancelAll()
         }
@@ -86,9 +126,8 @@ extension HTTPServer {
     /// Suspends until `next` arrives or something earlier is armed.
     ///
     /// The two-child group is the cost of racing a generic `Clock`'s `sleep` — which has no callback
-    /// form — against the wheel's wake signal. It is paid once per timer expiry or early arm on ONE
-    /// task per connection, where the previous design paid one whole watchdog task per *operation*
-    /// plus a poll every `min(headerReadTimeout, idleTimeout, keepAliveTimeout)` while idle.
+    /// form — against the wheel's wake signal. With sharded wheels, this cost is amortized across
+    /// thousands of connections sharing one shard rather than paid per connection.
     private func parkWatchdog(until next: Duration?, on wheel: DeadlineWheel) async {
         guard let next else {
             await wheel.waitForArm(earlierThan: nil)

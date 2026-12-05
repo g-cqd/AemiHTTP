@@ -15,6 +15,7 @@
 //
 
 public import HTTPClient
+public import HTTPConcurrency
 public import HTTPCore
 public import HTTPServer
 public import HTTPTransport
@@ -37,6 +38,7 @@ public struct ReverseProxyResponder: HTTPResponder {
     private let stripPathPrefix: String?
     private let proxyPseudonym: String
     private let trustedProxies: IPPrefixSet
+    private let taskProvider: any TaskProvider
 
     /// Creates a reverse proxy targeting `upstreams` with configurable load balancing and passive
     /// health-check outlier ejection.
@@ -49,7 +51,8 @@ public struct ReverseProxyResponder: HTTPResponder {
         proxyPseudonym: String = "aemi-proxy",
         trustedProxies: IPPrefixSet = .none,
         outlierFailureThreshold: Int = 3,
-        outlierEjectionDuration: Duration = .seconds(15)
+        outlierEjectionDuration: Duration = .seconds(15),
+        taskProvider: any TaskProvider = LiveTaskProvider()
     ) {
         self.pool = UpstreamPoolState(
             upstreams: upstreams,
@@ -67,12 +70,13 @@ public struct ReverseProxyResponder: HTTPResponder {
             config.maxConnectionsPerHost = 64
             config.maxIdleConnectionsPerHost = 64
             config.idleTimeout = .seconds(15)
-            self.client = HTTPClient(configuration: config)
+            self.client = HTTPClient(configuration: config, taskProvider: taskProvider)
         }
         self.hostPolicy = hostPolicy
         self.stripPathPrefix = stripPathPrefix
         self.proxyPseudonym = proxyPseudonym
         self.trustedProxies = trustedProxies
+        self.taskProvider = taskProvider
     }
 
     /// Convenience initializer for a single upstream backend.
@@ -82,7 +86,8 @@ public struct ReverseProxyResponder: HTTPResponder {
         hostPolicy: HostPolicy = .rewriteToUpstream,
         stripPathPrefix: String? = nil,
         proxyPseudonym: String = "aemi-proxy",
-        trustedProxies: IPPrefixSet = .none
+        trustedProxies: IPPrefixSet = .none,
+        taskProvider: any TaskProvider = LiveTaskProvider()
     ) {
         self.init(
             upstreams: [upstream],
@@ -91,13 +96,38 @@ public struct ReverseProxyResponder: HTTPResponder {
             hostPolicy: hostPolicy,
             stripPathPrefix: stripPathPrefix,
             proxyPseudonym: proxyPseudonym,
-            trustedProxies: trustedProxies
+            trustedProxies: trustedProxies,
+            taskProvider: taskProvider
         )
     }
 
     /// Atomically swaps the upstream pool at runtime without restarting listeners (reactive updates).
     public func updateUpstreams(_ upstreams: [ProxyUpstream]) {
         pool.replace(with: upstreams)
+    }
+
+    /// Returns a live diagnostic snapshot of every configured upstream backend.
+    public func upstreamSnapshots() -> [UpstreamHealthSnapshot] {
+        pool.snapshots()
+    }
+
+    /// Consumes a dynamic upstream-discovery stream (DNS SRV, Kubernetes Endpoints, or future SWIM
+    /// cluster membership), atomically swapping the upstream pool on each emitted update until the
+    /// stream ends or the task is cancelled.
+    public func runDiscovery<S: AsyncSequence>(
+        _ stream: S
+    ) async where S.Element == [ProxyUpstream] {
+        do {
+            for try await upstreams in stream {
+                if Task.isCancelled {
+                    break
+                }
+                pool.replace(with: upstreams)
+            }
+        }
+        catch {
+            // Keep the last known-good upstream set intact if discovery errors out.
+        }
     }
 
     /// Runs a single active health-probe sweep across all upstreams immediately.
@@ -128,10 +158,11 @@ public struct ReverseProxyResponder: HTTPResponder {
         let outboundBody = makeOutboundBody(from: body, request: request)
 
         do {
-            let (head, chunks) = try await forwardExchange(outbound, body: outboundBody)
-            let isServerError = head.status.code >= 502 && head.status.code <= 504
-            pool.release(upstream, failed: isServerError)
-            return buildServerResponse(head: head, chunks: chunks)
+            return try await forwardStreaming(
+                outbound,
+                body: outboundBody,
+                upstream: upstream
+            )
         }
         catch {
             pool.release(upstream, failed: true)
@@ -235,8 +266,9 @@ public struct ReverseProxyResponder: HTTPResponder {
                 return bytes.isEmpty ? .empty : .bytes(bytes)
             case .stream(let requestStream):
                 let declaredLength = request.headerFields[.contentLength].flatMap(Int.init)
+                let provider = taskProvider
                 let asyncStream = AsyncThrowingStream<[UInt8], any Error> { continuation in
-                    let task = Task {
+                    let task = provider.task {
                         for await chunk in requestStream {
                             continuation.yield(chunk)
                         }
@@ -248,18 +280,79 @@ public struct ReverseProxyResponder: HTTPResponder {
         }
     }
 
-    private func forwardExchange(
-        _ request: HTTPRequest, body: HTTPClientBody
-    ) async throws -> (HTTPResponse, [UInt8]) {
-        try await client.withResponse(request, body: body) { response in
-            var responseFields = HopByHopHeaders.stripping(from: response.headerFields)
-            _ = responseFields.append("1.1 \(proxyPseudonym)", for: .via)
-            let bytes = try await response.collect()
-            return (HTTPResponse(status: response.status, headerFields: responseFields), bytes)
-        }
-    }
+    /// Streams upstream response headers immediately and pipes body chunks incrementally into
+    /// `ResponseStream` without buffering the whole payload in memory (supports SSE and large downloads).
+    private func forwardStreaming(
+        _ request: HTTPRequest,
+        body: HTTPClientBody,
+        upstream: ProxyUpstream
+    ) async throws -> ServerResponse {
+        let clientRef = client
+        let poolRef = pool
+        let pseudonym = proxyPseudonym
+        let (chunkStream, chunkCont) = AsyncThrowingStream<[UInt8], any Error>.makeStream()
+        let headReady = Mutex<CheckedContinuation<HTTPResponse, any Error>?>(nil)
+        let headResult = Mutex<Result<HTTPResponse, any Error>?>(nil)
 
-    private func buildServerResponse(head: HTTPResponse, chunks: [UInt8]) -> ServerResponse {
-        ServerResponse(head, body: chunks)
+        let released = Atomic<Bool>(false)
+        let pumpTask = taskProvider.task {
+            do {
+                try await clientRef.withResponse(request, body: body) { response in
+                    var responseFields = HopByHopHeaders.stripping(from: response.headerFields)
+                    _ = responseFields.append("1.1 \(pseudonym)", for: .via)
+                    let head = HTTPResponse(status: response.status, headerFields: responseFields)
+                    let waiter: CheckedContinuation<HTTPResponse, any Error>? = headReady.withLock {
+                        w in
+                        headResult.withLock { $0 = .success(head) }
+                        let c = w
+                        w = nil
+                        return c
+                    }
+                    waiter?.resume(returning: head)
+
+                    while let chunk = try await response.next() {
+                        if !chunk.isEmpty { chunkCont.yield(chunk) }
+                    }
+                    chunkCont.finish()
+                    let isServerError = head.status.code >= 502 && head.status.code <= 504
+                    poolRef.release(upstream, failed: isServerError)
+                    released.store(true, ordering: .relaxed)
+                }
+            }
+            catch {
+                let waiter: CheckedContinuation<HTTPResponse, any Error>? = headReady.withLock {
+                    w in
+                    if headResult.withLock({ $0 == nil }) {
+                        headResult.withLock { $0 = .failure(error) }
+                    }
+                    let c = w
+                    w = nil
+                    return c
+                }
+                waiter?.resume(throwing: error)
+                chunkCont.finish(throwing: error)
+                if !released.load(ordering: .relaxed) {
+                    poolRef.release(upstream, failed: true)
+                }
+            }
+        }
+
+        let head: HTTPResponse = try await withCheckedThrowingContinuation { cont in
+            let existing = headReady.withLock { w -> Result<HTTPResponse, any Error>? in
+                if let res = headResult.withLock({ $0 }) { return res }
+                w = cont
+                return nil
+            }
+            if let existing { cont.resume(with: existing) }
+        }
+
+        let contentLength = head.headerFields[.contentLength].flatMap(Int.init)
+        let responseStream = ResponseStream(contentLength: contentLength) { writer in
+            defer { pumpTask.cancel() }
+            for try await chunk in chunkStream {
+                try await writer.write(chunk)
+            }
+        }
+        return ServerResponse(head, stream: responseStream)
     }
 }

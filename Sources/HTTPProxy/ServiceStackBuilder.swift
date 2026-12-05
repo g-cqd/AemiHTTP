@@ -9,6 +9,7 @@
 //
 
 internal import Foundation
+public import HTTPConcurrency
 internal import HTTPCore
 public import HTTPServer
 internal import HTTPTransport
@@ -81,7 +82,10 @@ public enum ServiceStackBuilder: Sendable {
     }
 
     /// Builds a site's responder chain and health-probe targets from `spec`.
-    public static func buildSite(_ spec: ServiceStack.SiteSpec) throws -> BuiltSite {
+    public static func buildSite(
+        _ spec: ServiceStack.SiteSpec,
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) throws -> BuiltSite {
         let balancing: LoadBalancerPolicy =
             spec.balance.lowercased() == "p2c" ? .powerOfTwoChoices : .roundRobin
         let hostPolicy: ReverseProxyResponder.HostPolicy =
@@ -97,7 +101,8 @@ public enum ServiceStackBuilder: Sendable {
                 balancing: balancing,
                 hostPolicy: hostPolicy,
                 stripPathPrefix: spec.stripPrefix,
-                trustedProxies: trusted
+                trustedProxies: trusted,
+                taskProvider: taskProvider
             )
             primaryProxy = p
             healthTargets.append(p)
@@ -111,7 +116,8 @@ public enum ServiceStackBuilder: Sendable {
             primaryProxy: primaryProxy,
             balancing: balancing,
             hostPolicy: hostPolicy,
-            trusted: trusted
+            trusted: trusted,
+            taskProvider: taskProvider
         )
         let middleware = try buildMiddleware(spec: spec)
         let responder: any HTTPResponder =
@@ -126,7 +132,8 @@ public enum ServiceStackBuilder: Sendable {
         primaryProxy: ReverseProxyResponder?,
         balancing: LoadBalancerPolicy,
         hostPolicy: ReverseProxyResponder.HostPolicy,
-        trusted: IPPrefixSet
+        trusted: IPPrefixSet,
+        taskProvider: any TaskProvider
     ) throws -> any HTTPResponder {
         if let staticDir = spec.staticDir {
             let fallbackProxy =
@@ -135,7 +142,8 @@ public enum ServiceStackBuilder: Sendable {
                     upstreams: [],
                     balancing: balancing,
                     hostPolicy: hostPolicy,
-                    trustedProxies: trusted
+                    trustedProxies: trusted,
+                    taskProvider: taskProvider
                 )
             let pathRoutes = try spec.pathRoutes.map {
                 route -> StaticOrProxyResponder.PrefixRoute in
@@ -148,7 +156,8 @@ public enum ServiceStackBuilder: Sendable {
                         balancing: balancing,
                         hostPolicy: hostPolicy,
                         stripPathPrefix: route.stripPrefix,
-                        trustedProxies: trusted
+                        trustedProxies: trusted,
+                        taskProvider: taskProvider
                     )
                 )
             }
@@ -162,7 +171,8 @@ public enum ServiceStackBuilder: Sendable {
                         upstreams: targets,
                         balancing: balancing,
                         hostPolicy: hostPolicy,
-                        trustedProxies: trusted
+                        trustedProxies: trusted,
+                        taskProvider: taskProvider
                     )
                 )
             }
@@ -204,6 +214,23 @@ public enum ServiceStackBuilder: Sendable {
         }
         if spec.cors {
             list.append(CORSMiddleware())
+        }
+        if spec.maxInflight != nil || spec.adaptiveConcurrency {
+            let maxInflight = max(1, spec.maxInflight ?? 1_024)
+            let vegas =
+                spec.adaptiveConcurrency
+                ? VegasConcurrencyController(
+                    initialLimit: min(64, maxInflight),
+                    minLimit: min(8, maxInflight),
+                    maxLimit: maxInflight
+                )
+                : nil
+            list.append(
+                LoadSheddingMiddleware(
+                    maxInflight: maxInflight,
+                    adaptiveConcurrency: vegas
+                )
+            )
         }
         if let rps = spec.rateLimitPerSecond, rps > 0 {
             list.append(

@@ -11,6 +11,7 @@
 //  which unwinds `inboundStreams` and tears the connection down.
 //
 
+internal import HTTPConcurrency
 internal import Network
 internal import Synchronization
 
@@ -30,17 +31,20 @@ final class ModernQUICConnection: QUICConnection, @unchecked Sendable {
     private let inbound: AsyncStream<any QUICStream>
     private let continuation: AsyncStream<any QUICStream>.Continuation
     private let inboundTask = Mutex<Task<Void, Never>?>(nil)
+    private let taskProvider: any TaskProvider
 
     init(
         connection: Network.NetworkConnection<Network.QUIC>,
         peer: TransportAddress,
         negotiatedApplicationProtocol: String?,
-        admissionTicket: AdmissionTicket? = nil
+        admissionTicket: AdmissionTicket? = nil,
+        taskProvider: any TaskProvider = LiveTaskProvider()
     ) {
         self.connection = connection
         self.peer = peer
         self.negotiatedApplicationProtocol = negotiatedApplicationProtocol
         self.admissionTicket = admissionTicket
+        self.taskProvider = taskProvider
         (self.inbound, self.continuation) = AsyncStream.makeStream()
     }
 
@@ -53,7 +57,7 @@ final class ModernQUICConnection: QUICConnection, @unchecked Sendable {
     /// Blocks until the connection closes (peer-driven) or ``close(errorCode:)`` cancels the inbound
     /// task.
     func serve() async {
-        let task = Task { await self.runInbound() }
+        let task = taskProvider.task(role: .observation) { await self.runInbound() }
         inboundTask.withLock { $0 = task }
         await task.value
     }

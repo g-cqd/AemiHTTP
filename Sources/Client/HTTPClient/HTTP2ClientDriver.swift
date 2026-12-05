@@ -1,3 +1,7 @@
+internal import HTTP2
+internal import HTTPCore
+internal import Synchronization
+
 //
 //  HTTP2ClientDriver.swift
 //  HTTPClient
@@ -8,9 +12,6 @@
 //  EOF / RST_STREAM / GOAWAY to per-stream waiters, while concurrent callers open streams, push
 //  request body chunks, and stream response bodies without head-of-line blocking each other.
 //
-
-internal import HTTP2
-internal import HTTPCore
 
 /// A multiplexed, concurrently shared HTTP/2 connection to one origin.
 actor HTTP2ClientDriver: MultiplexedClientDriver {
@@ -29,7 +30,19 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
     private var streams: [HTTP2StreamID: StreamState] = [:]
     private var pumpTask: Task<Void, Never>?
     private var isClosed = false
+    private let fastCanOpen = Atomic<Bool>(true)
+    private let fastActiveCount = Atomic<Int>(0)
+
+    nonisolated var canOpenStreamFast: Bool { fastCanOpen.load(ordering: .relaxed) }
+    nonisolated var hasActiveStreamsFast: Bool { fastActiveCount.load(ordering: .relaxed) > 0 }
+
+    private func syncFastFlags() {
+        fastCanOpen.store(!isClosed && engine.canOpenStream, ordering: .relaxed)
+        fastActiveCount.store(streams.count, ordering: .relaxed)
+    }
     private var terminalError: any Error = HTTPClientError.connectionClosed
+    private var flushBusy = false
+    private var flushWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(origin: HTTPOrigin, connection: HTTPClientConnection, limits: HTTPLimits) {
         self.origin = origin
@@ -130,6 +143,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
                 catch { await self.cancelStream(streamID) }
             }
         }
+        syncFastFlags()
         return (streamID, head, channel)
     }
 
@@ -146,6 +160,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
     func close() async {
         guard !isClosed else { return }
         isClosed = true
+        syncFastFlags()
         pumpTask?.cancel()
         engine.beginShutdown()
         let bye = engine.outboundBytes()
@@ -166,9 +181,20 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
         try await flushOutbound()
     }
 
+    /// Serializes frame flushing so HTTP/2 stream IDs and HPACK dynamic-table updates always
+    /// reach `connection.write` in strict FIFO encoding order (RFC 9113 §5.1.1 / RFC 7541).
     private func flushOutbound() async throws {
-        let out = engine.outboundBytes()
-        if !out.isEmpty {
+        while flushBusy {
+            await withCheckedContinuation { flushWaiters.append($0) }
+        }
+        flushBusy = true
+        defer {
+            flushBusy = false
+            if !flushWaiters.isEmpty { flushWaiters.removeFirst().resume() }
+        }
+        while true {
+            let out = engine.outboundBytes()
+            if out.isEmpty { return }
             try await connection.write(out)
         }
     }
@@ -184,6 +210,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
                 if !gotMore {
                     failAllStreams(with: HTTPClientError.connectionClosed)
                     isClosed = true
+                    syncFastFlags()
                     await connection.close()
                     return
                 }
@@ -191,6 +218,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
             catch {
                 failAllStreams(with: error)
                 isClosed = true
+                syncFastFlags()
                 await connection.close()
                 return
             }
@@ -253,6 +281,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
         terminalError = error
         let pending = streams
         streams.removeAll()
+        syncFastFlags()
         for (_, state) in pending {
             state.headContinuation?.resume(throwing: error)
             state.channel.finish(throwing: error)

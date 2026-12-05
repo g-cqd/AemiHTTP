@@ -57,7 +57,8 @@ struct SSEAndEndpointPolicyTests {
         for (scheme, host, cred) in allowed {
             #expect(
                 HTTPEndpointPolicy.refusal(scheme: scheme, host: host, carriesCredential: cred)
-                    == nil)
+                    == nil
+            )
         }
         let refused: [(String?, String?, Bool)] = [
             ("http", "api.example.com", true),
@@ -67,7 +68,8 @@ struct SSEAndEndpointPolicyTests {
         for (scheme, host, cred) in refused {
             #expect(
                 HTTPEndpointPolicy.refusal(scheme: scheme, host: host, carriesCredential: cred)
-                    != nil)
+                    != nil
+            )
         }
     }
 

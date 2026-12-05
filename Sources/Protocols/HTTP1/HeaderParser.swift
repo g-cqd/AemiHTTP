@@ -30,9 +30,9 @@ public enum HeaderParser {
         limits: HTTPLimits
     ) throws(HTTP1ParseError) -> HTTPFields {
         var fields = HTTPFields()
-        // Real header sections carry ~10–20 lines; reserve once so the append loop below never pays the
-        // geometric [HTTPField] re-grows (each copying every field). See HTTPFields.reserveCapacity.
-        fields.reserveCapacity(16)
+        // Reserve 8 slots up front (covers minimal & API requests with zero re-grows while halving
+        // per-request heap bytes vs 16; larger browser headers grow once to 16).
+        fields.reserveCapacity(8)
         var totalSize = 0
         while true {
             guard let first = reader.peek() else { throw .incompleteHeaders }
@@ -106,14 +106,19 @@ public enum HeaderParser {
             valueEnd -= 1
         }
 
-        // Validate the name bytes before materializing: an invalid name never allocates a `String`.
+        // Validate BOTH name and value directly on the borrowed `RawSpan` BEFORE materializing
+        // `String`, and construct `HTTPField` via `uncheckedName:value:` so field-value bytes are
+        // validated once instead of twice (Tofte & Talpin 1997 borrowed-view principle).
         let fieldName = line.extracting(0 ..< colonIndex)
             .withUnsafeBytes { unsafe HTTPFieldName(validating: $0) }
         guard let fieldName else { throw .invalidFieldName }
-        let value = line.extracting(valueStart ..< valueEnd)
-            .withUnsafeBytes { unsafe String(decoding: $0, as: Unicode.UTF8.self) }
-        guard let field = HTTPField(name: fieldName, value: value) else { throw .invalidFieldValue }
-        return field
+        let valueSpan = line.extracting(valueStart ..< valueEnd)
+        guard FieldValidation.isValidFieldValue(valueSpan) else { throw .invalidFieldValue }
+
+        let value = valueSpan.withUnsafeBytes {
+            unsafe String(decoding: $0, as: Unicode.UTF8.self)
+        }
+        return HTTPField(validatedName: fieldName, validatedValue: value)
     }
 
     private static func isOptionalWhitespace(_ byte: UInt8) -> Bool {

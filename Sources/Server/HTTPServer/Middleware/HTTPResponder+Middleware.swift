@@ -12,37 +12,15 @@
 
 internal import HTTPCore
 
-/// One link of a middleware chain: a middleware bound to the responder that follows it.
-private struct InterceptedResponder: HTTPResponder, RouteResolver {
-    let middleware: any HTTPMiddleware
-    let next: any HTTPResponder
-    /// The ``RouteResolver`` face of `next`, resolved once at wrap time.
-    ///
-    /// `match` runs on every request head, and a per-call downcast here cost one runtime conformance
-    /// lookup per middleware layer.
-    let nextResolver: (any RouteResolver)?
+/// One link of a middleware chain: delegates flattening and execution to ``CompiledPipeline``.
+private struct InterceptedResponder: PipelineIntrospectable {
+    let compiledPipeline: CompiledPipeline
 
     init(middleware: any HTTPMiddleware, next: any HTTPResponder) {
-        self.middleware = middleware
-        self.next = next
-        self.nextResolver = next as? (any RouteResolver)
-    }
-
-    func respond(
-        to request: HTTPRequest,
-        body: RequestBody,
-        context: RequestContext
-    ) async -> ServerResponse {
-        await middleware.respond(to: request, body: body, context: context, next: next)
-    }
-
-    // Forward route matching down the chain to the terminal responder (the ``Router``).
-    func match(method: HTTPMethod, path: String, isUpgrade: Bool) -> RouteMatch? {
-        nextResolver?.match(method: method, path: path, isUpgrade: isUpgrade)
-    }
-
-    var hasWebSocketRoutes: Bool {
-        nextResolver?.hasWebSocketRoutes ?? false
+        self.compiledPipeline = CompiledPipeline(
+            prepending: [CompiledStage.compile(middleware)],
+            to: next
+        )
     }
 }
 
@@ -55,6 +33,6 @@ extension HTTPResponder {
     /// This responder wrapped by an ordered `middleware` chain — the first element is outermost (runs
     /// first on the request, last on the response).
     public func wrapped(by middleware: [any HTTPMiddleware]) -> any HTTPResponder {
-        middleware.reversed().reduce(self) { responder, layer in responder.wrapped(by: layer) }
+        MiddlewareChain(middleware, terminatingAt: self)
     }
 }

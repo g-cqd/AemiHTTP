@@ -2,28 +2,10 @@
 //  SSEDecoder.swift
 //  HTTPCore
 //
-//  Incremental WHATWG Server-Sent Events decoder with strict per-line and per-event byte ceilings.
-//  Foundation-free; examines every byte once, carrying only lines split across chunks.
+//  Incremental WHATWG HTML Standard §9.2 Server-Sent Events decoder with strict per-line and
+//  per-event byte ceilings (CWE-400). Foundation-free; examines every byte once, carrying only
+//  lines split across chunks.
 //
-
-/// One decoded Server-Sent Event.
-public struct DecodedSSEEvent: Sendable, Equatable {
-    /// Event type (`"message"` when no `event:` field was sent).
-    public var name: String
-    /// Decoded UTF-8 `data:` payload.
-    public var data: [UInt8]
-
-    /// Creates a decoded SSE event.
-    public init(name: String = "message", data: [UInt8]) {
-        self.name = name
-        self.data = data
-    }
-}
-
-/// Errors raised while decoding an SSE stream.
-public enum SSEError: Error, Sendable, Equatable {
-    case eventTooLarge(limit: Int)
-}
 
 /// Incremental WHATWG Server-Sent Events decoder with strict per-line and per-event byte ceilings.
 public struct SSEDecoder: Sendable {
@@ -36,7 +18,7 @@ public struct SSEDecoder: Sendable {
         public init(maximumEventBytes: Int) { self.maximumEventBytes = maximumEventBytes }
 
         /// 8 MiB: well above normal events, low enough to bound hostile streams.
-        public static let standard = Limits(maximumEventBytes: 8 << 20)
+        public static let standard = Self(maximumEventBytes: 8 << 20)
     }
 
     /// Whether the stream terminated cleanly between events.
@@ -99,7 +81,9 @@ public struct SSEDecoder: Sendable {
             }
             index += 1
         }
-        guard start < end else { return }
+        guard start < end else {
+            return
+        }
         guard carry.count + (end - start) + data.count <= limits.maximumEventBytes else {
             throw .eventTooLarge(limit: limits.maximumEventBytes)
         }
@@ -180,15 +164,21 @@ public struct SSEDecoder: Sendable {
     }
 
     private mutating func remember(id value: ArraySlice<UInt8>) {
-        guard !value.contains(0) else { return }
-        lastEventID = String(decoding: value, as: UTF8.self)
+        guard !value.contains(0) else {
+            return
+        }
+        lastEventID = String(decoding: value, as: Unicode.UTF8.self)
     }
 
     private mutating func remember(retry value: ArraySlice<UInt8>) {
-        guard !value.isEmpty, value.count <= 9 else { return }
+        guard !value.isEmpty, value.count <= 9 else {
+            return
+        }
         var milliseconds = 0
         for byte in value {
-            guard byte >= 0x30, byte <= 0x39 else { return }
+            guard byte >= 0x30, byte <= 0x39 else {
+                return
+            }
             milliseconds = milliseconds * 10 + Int(byte - 0x30)
         }
         retry = .milliseconds(milliseconds)
@@ -200,9 +190,11 @@ public struct SSEDecoder: Sendable {
             data.removeAll(keepingCapacity: true)
             hasData = false
         }
-        guard hasData else { return }
+        guard hasData else {
+            return
+        }
         data.removeLast()
-        let eventName = name.isEmpty ? "message" : String(decoding: name, as: UTF8.self)
+        let eventName = name.isEmpty ? "message" : String(decoding: name, as: Unicode.UTF8.self)
         events.append(DecodedSSEEvent(name: eventName, data: data))
     }
 

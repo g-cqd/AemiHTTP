@@ -46,27 +46,42 @@ enum EntityTag {
     static func crc(for body: [UInt8]) -> String {
         let len = UInt64(bitPattern: Int64(body.count))
         let crc = UInt64(CRC32.checksum(body))
-        var out: [UInt8] = []
-        out.reserveCapacity(24)
-        out.append(0x57)  // W
-        out.append(0x2F)  // /
-        out.append(0x22)  // "
-        appendHex(len, to: &out)
-        out.append(0x2D)  // -
-        appendHex(crc, to: &out)
-        out.append(0x22)  // "
-        return String(decoding: out, as: Unicode.UTF8.self)
+        // 32-byte stack buffer (max 3 + 16 + 1 + 8 + 1 = 29 bytes) avoids allocating a [UInt8].
+        var stack: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+        return withUnsafeMutableBytes(of: &stack) { raw in
+            let buf = unsafe raw.bindMemory(to: UInt8.self)
+            var idx = 0
+            unsafe buf[idx] = 0x57  // W
+            idx &+= 1
+            unsafe buf[idx] = 0x2F  // /
+            idx &+= 1
+            unsafe buf[idx] = 0x22  // "
+            idx &+= 1
+            unsafe appendHex(len, into: buf, index: &idx)
+            unsafe buf[idx] = 0x2D  // -
+            idx &+= 1
+            unsafe appendHex(crc, into: buf, index: &idx)
+            unsafe buf[idx] = 0x22  // "
+            idx &+= 1
+            return unsafe String(decoding: buf[0 ..< idx], as: Unicode.UTF8.self)
+        }
     }
 
-    private static func appendHex(_ value: UInt64, to out: inout [UInt8]) {
+    private static func appendHex(
+        _ value: UInt64,
+        into buf: UnsafeMutableBufferPointer<UInt8>,
+        index: inout Int
+    ) {
         if value == 0 {
-            out.append(0x30)
+            unsafe buf[index] = 0x30
+            index &+= 1
             return
         }
         var shift = (63 - value.leadingZeroBitCount) & ~3
         while true {
             let nibble = UInt8((value &>> shift) & 0xF)
-            out.append(nibble < 10 ? (0x30 &+ nibble) : (0x57 &+ nibble))
+            unsafe buf[index] = nibble < 10 ? (0x30 &+ nibble) : (0x57 &+ nibble)
+            index &+= 1
             if shift == 0 {
                 break
             }

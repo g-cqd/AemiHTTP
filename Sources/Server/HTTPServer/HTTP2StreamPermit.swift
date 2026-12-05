@@ -15,6 +15,8 @@
 //  One consumer + one relay per instance — not a general multi-party primitive.
 //
 
+internal import HTTPConcurrency
+
 /// A one-shot, level-triggered pull permission from the HTTP/2 consumer to one native-streaming relay.
 actor HTTP2StreamPermit {
     private var granted = false
@@ -25,6 +27,11 @@ actor HTTP2StreamPermit {
     /// (2026-07-31 fifth review, R5-P0d).
     private var revoked = false
     private var waiter: CheckedContinuation<Void, Never>?
+    private let taskProvider: any TaskProvider
+
+    init(taskProvider: any TaskProvider = LiveTaskProvider()) {
+        self.taskProvider = taskProvider
+    }
 
     /// Consumer: grant permission to pull the next chunk.
     ///
@@ -81,7 +88,7 @@ actor HTTP2StreamPermit {
                 }
             }
         } onCancel: {
-            Task { await self.resumeWaiterOnCancel() }
+            taskProvider.task { await self.resumeWaiterOnCancel() }
         }
         return !revoked
     }

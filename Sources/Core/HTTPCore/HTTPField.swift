@@ -41,4 +41,12 @@ public struct HTTPField: Sendable, Hashable {
         self.name = name
         self.value = value
     }
+
+    /// Creates a field from a `name` and `value` already validated against `FieldValidation`
+    /// directly on borrowed wire bytes (`RawSpan`), avoiding redundant re-validation after `String`
+    /// materialization.
+    package init(validatedName name: HTTPFieldName, validatedValue value: String) {
+        self.name = name
+        self.value = value
+    }
 }

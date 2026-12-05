@@ -11,6 +11,7 @@
 internal import Foundation
 internal import HTTP1
 internal import HTTP2
+internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
 internal import WebSocket
@@ -113,7 +114,8 @@ extension HTTPServer {
             highWatermark: limits.maxQueuedInboundBytes,
             lowWatermark: limits.maxQueuedInboundBytes / 2,
             maxQueuedChunks: limits.maxQueuedInboundChunks,
-            coalescingBelow: 4 * 1_024
+            coalescingBelow: 4 * 1_024,
+            taskProvider: taskProvider
         )
         let broadcasts = WebSocketBroadcastMailbox(
             capacity: limits.maxQueuedBroadcasts,
@@ -149,34 +151,19 @@ extension HTTPServer {
                 return
             }
         }
-        // Reader: feed the carryover, then inbound bytes (timed by the idle deadline), into the
-        // lossless intake channel, yielding exactly one ticket per item.
-        let reader = Task {
-            if !carryover.isEmpty, await intake.send(carryover) == .queued {
+        // Reader: reuse the shared bounded-intake pump (carryover + inbound bytes, timed on both
+        // socket receive and channel handoff).
+        let reader = taskProvider.task { [self] in
+            await pumpInboundBytes(
+                connection,
+                deadline: deadline,
+                initialBytes: carryover,
+                into: intake,
+                readTimeout: limits.keepAliveTimeout,
+                handoffTimeout: limits.idleTimeout
+            ) {
                 continuation.yield(.inboundReady)
             }
-            while !Task.isCancelled {
-                deadline.arm(deadlineKey(after: limits.keepAliveTimeout))
-                let chunk = try? await connection.receive(maxLength: 16_384)
-                deadline.disarm()
-                guard let chunk, !chunk.isEmpty else {
-                    break  // EOF, idle timeout, or read failure
-                }
-                // Arm around the handoff too. While the reader is parked waiting for the pump to
-                // drain, no receive is outstanding, so without this the connection watchdog would nap
-                // and re-check forever and a permanently wedged handler would hold the connection
-                // open indefinitely. A merely *slow* handler re-arms on each chunk and is not reaped.
-                deadline.arm(deadlineKey(after: limits.idleTimeout))
-                let outcome = await intake.send(chunk)
-                deadline.disarm()
-                // One ticket per QUEUED item only: a coalesced send extended an item whose ticket is
-                // still outstanding, and a second ticket for it would park the pump in `intake.next()`.
-                if outcome == .queued {
-                    continuation.yield(.inboundReady)
-                }
-            }
-            await intake.finish()
-            continuation.yield(.inboundReady)  // the ticket that delivers the terminal item
         }
         await pumpWebSocket(
             wakeups,
@@ -333,7 +320,7 @@ extension HTTPServer {
     func handleHTTP2Tunnel(
         _ event: HTTP2Connection.Event,
         state: inout HTTP2ConnectionState,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        into continuation: any HTTP2WakeupSink
     ) async {
         switch event {
             case .extendedConnect(let streamID, let request, let proto):
@@ -452,7 +439,7 @@ extension HTTPServer {
         request: HTTPRequest,
         handler: any WebSocketHandler,
         state: inout HTTP2ConnectionState,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        into continuation: any HTTP2WakeupSink
     ) {
         // Negotiate permessage-deflate over the RFC 8441 tunnel: echo it on the 200 and enable it on
         // the engine when the Extended CONNECT offered it (RFC 7692 §5.1 / RFC 9220).
@@ -465,13 +452,13 @@ extension HTTPServer {
         // one `streamReceiveWindow` ahead of this tunnel's handler, and the window re-opens only as the
         // pump reports what it has processed.
         let channel = makeHTTP2GatedChannel()
-        let signal = HTTP2ConsumptionSignal { continuation.yield(.consumed(streamID)) }
+        let signal = HTTP2ConsumptionSignal { continuation.enqueue(.consumed(streamID)) }
         state.consumption[streamID] = signal
         state.webSockets[streamID] = HTTP2WebSocketTunnel(channel: channel, signal: signal)
         // As on the request paths: an unstructured task so a peer RST_STREAM can stop a pump parked
         // inside the route's handler — somewhere abandoning the channel cannot reach (audit F6) — and
         // ``HTTP2StreamTasks/shutdown()`` owns the join (R5-P0d).
-        let work = Task { [self] in
+        let work = taskProvider.task { [self] in
             await runHTTP2Tunnel(
                 streamID: streamID,
                 handler: handler,
@@ -530,7 +517,7 @@ extension HTTPServer {
         permessageDeflate: PermessageDeflateParameters?,
         channel: BoundedByteChannel,
         signal: HTTP2ConsumptionSignal,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        into continuation: any HTTP2WakeupSink
     ) async {
         var socket = WebSocketConnection(
             // Frame cap = message cap, as on the h1 path (a frame cannot exceed its message).
@@ -541,7 +528,7 @@ extension HTTPServer {
         // Lifecycle hook: the tunnel is open — let the handler speak first.
         for action in await handler.onOpen() { socket.apply(action) }
         let greeting = socket.outboundBytes()
-        if !greeting.isEmpty { continuation.yield(.tunnelOutbound(streamID, greeting)) }
+        if !greeting.isEmpty { continuation.enqueue(.tunnelOutbound(streamID, greeting)) }
 
         while case .chunk(let bytes) = await channel.next() {
             // A violation leaves a queued Close and sets `isClosing`; handled below.
@@ -550,7 +537,7 @@ extension HTTPServer {
                 for action in await handler.handle(event) { socket.apply(action) }
             }
             let outbound = socket.outboundBytes()
-            if !outbound.isEmpty { continuation.yield(.tunnelOutbound(streamID, outbound)) }
+            if !outbound.isEmpty { continuation.enqueue(.tunnelOutbound(streamID, outbound)) }
             // The handler has now seen everything in this chunk, so the octets are genuinely consumed
             // and the peer may be given that much window back (RFC 9113 §6.9).
             signal.record(bytes.count)
@@ -559,6 +546,6 @@ extension HTTPServer {
             }
         }
         await handler.onClose()  // lifecycle hook — the session is over, exactly once
-        continuation.yield(.tunnelEnded(streamID))
+        continuation.enqueue(.tunnelEnded(streamID))
     }
 }

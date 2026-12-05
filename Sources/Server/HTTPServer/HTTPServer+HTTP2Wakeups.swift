@@ -19,7 +19,43 @@ internal import HTTPCore
 internal import HTTPTransport
 
 extension HTTPServer {
+    /// Consumes drained batches from `mailbox`, deferring `flushHTTP2` until the last wakeup in
+    /// each batch so concurrent stream responses coalesce into a single `connection.send` syscall.
+    func drainHTTP2Mailbox(
+        _ mailbox: HTTP2WakeupMailbox,
+        state: inout HTTP2ConnectionState,
+        group: inout DiscardingTaskGroup,
+        connection: any TransportConnection,
+        intake: BoundedByteChannel,
+        sendDeadline: IdleDeadline
+    ) async {
+        defer { mailbox.finish() }
+        var batch: [HTTP2Wakeup] = []
+        batch.reserveCapacity(16)
+        while await mailbox.drainBatch(into: &batch) {
+            for index in batch.indices {
+                let shouldClose = await applyHTTP2Wakeup(
+                    batch[index],
+                    state: &state,
+                    group: &group,
+                    connection: connection,
+                    intake: intake,
+                    sendDeadline: sendDeadline,
+                    flushNow: index == batch.count - 1,
+                    into: mailbox
+                )
+                if shouldClose {
+                    return
+                }
+            }
+        }
+    }
+
     /// Applies one wakeup.
+    ///
+    /// When `flushNow` is `false`, non-closing wakeups defer `flushHTTP2` to the end of the
+    /// consumer's drained batch so multiplexed responses/chunks coalesce into a single `connection.send`
+    /// syscall; closing wakeups and the last item in a batch always flush immediately.
     ///
     /// - Returns: whether the connection must close.
     func applyHTTP2Wakeup(
@@ -29,7 +65,8 @@ extension HTTPServer {
         connection: any TransportConnection,
         intake: BoundedByteChannel,
         sendDeadline: IdleDeadline,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        flushNow: Bool = true,
+        into continuation: any HTTP2WakeupSink
     ) async -> Bool {
         switch wakeup {
             case .inboundReady:
@@ -38,6 +75,7 @@ extension HTTPServer {
                     connection: connection,
                     intake: intake,
                     sendDeadline: sendDeadline,
+                    flushNow: flushNow,
                     into: continuation
                 )
             case .requestReady(let streamID, let response):
@@ -48,6 +86,7 @@ extension HTTPServer {
                     group: &group,
                     connection: connection,
                     sendDeadline: sendDeadline,
+                    flushNow: flushNow,
                     into: continuation
                 )
             case .streamChunk(let streamID, let item):
@@ -56,14 +95,16 @@ extension HTTPServer {
                     item: item,
                     state: &state,
                     connection: connection,
-                    sendDeadline: sendDeadline
+                    sendDeadline: sendDeadline,
+                    flushNow: flushNow
                 )
             case .consumed(let streamID):
                 await applyConsumed(
                     streamID,
                     state: &state,
                     connection: connection,
-                    sendDeadline: sendDeadline
+                    sendDeadline: sendDeadline,
+                    flushNow: flushNow
                 )
             case .tunnelOutbound(let streamID, let bytes):
                 await applyTunnelOutbound(
@@ -71,20 +112,23 @@ extension HTTPServer {
                     bytes: bytes,
                     state: &state,
                     connection: connection,
-                    sendDeadline: sendDeadline
+                    sendDeadline: sendDeadline,
+                    flushNow: flushNow
                 )
             case .tunnelEnded(let streamID):
                 await applyTunnelEnded(
                     streamID,
                     state: &state,
                     connection: connection,
-                    sendDeadline: sendDeadline
+                    sendDeadline: sendDeadline,
+                    flushNow: flushNow
                 )
             case .sweepStalls:
                 await applySweepStalls(
                     state: &state,
                     connection: connection,
-                    sendDeadline: sendDeadline
+                    sendDeadline: sendDeadline,
+                    flushNow: flushNow
                 )
             case .localDeadlineLapsed:
                 // A wedged consumer send or a wedged relay producer. Unlike end-of-input this is not a
@@ -104,7 +148,8 @@ extension HTTPServer {
         connection: any TransportConnection,
         intake: BoundedByteChannel,
         sendDeadline: IdleDeadline,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        flushNow: Bool,
+        into continuation: any HTTP2WakeupSink
     ) async -> Bool {
         switch await intake.next() {
             case .chunk(let bytes):
@@ -113,6 +158,7 @@ extension HTTPServer {
                     state: &state,
                     connection: connection,
                     sendDeadline: sendDeadline,
+                    flushNow: flushNow,
                     into: continuation
                 )
             case .finished, .aborted:
@@ -123,6 +169,9 @@ extension HTTPServer {
                 await state.finishAllStreaming()
                 await state.endAllTunnels()
                 state.readerClosed = true
+                if state.isDrained || flushNow {
+                    _ = await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline)
+                }
                 return state.isDrained
         }
     }
@@ -132,7 +181,8 @@ extension HTTPServer {
         state: inout HTTP2ConnectionState,
         connection: any TransportConnection,
         sendDeadline: IdleDeadline,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        flushNow: Bool,
+        into continuation: any HTTP2WakeupSink
     ) async -> Bool {
         let events: [HTTP2Connection.Event]
         do {
@@ -153,12 +203,33 @@ extension HTTPServer {
             )
         }
         queueGoAwayIfDraining(&state.engine, &state.sentGoAway)  // RFC 9113 §6.8 graceful shutdown
-        if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) {
-            return true
+        let drainingDone = drainComplete(state.sentGoAway, state.engine)
+        if flushNow || drainingDone {
+            if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) {
+                return true
+            }
         }
         await releaseDrainedRelays(state.relays, engine: &state.engine)
         // GOAWAY sent and every in-flight stream drained — close.
-        return drainComplete(state.sentGoAway, state.engine)
+        return drainingDone
+    }
+
+    /// Flushes queued engine frames (when `flushNow`, `fatal`, or drained) and releases any relays
+    /// whose streams have drained.
+    private func finishHTTP2Turn(
+        state: inout HTTP2ConnectionState,
+        connection: any TransportConnection,
+        sendDeadline: IdleDeadline,
+        flushNow: Bool,
+        fatal: Bool
+    ) async -> Bool {
+        if flushNow || fatal || state.isDrained {
+            if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) || fatal {
+                return true
+            }
+        }
+        await releaseDrainedRelays(state.relays, engine: &state.engine)
+        return state.isDrained
     }
 
     /// Credits a gated stream's receive windows for what its handler has consumed (RFC 9113 §6.9).
@@ -171,7 +242,8 @@ extension HTTPServer {
         _ streamID: HTTP2StreamID,
         state: inout HTTP2ConnectionState,
         connection: any TransportConnection,
-        sendDeadline: IdleDeadline
+        sendDeadline: IdleDeadline,
+        flushNow: Bool
     ) async -> Bool {
         // A report can outlive its stream (the handler drained a last chunk as the peer reset it); the
         // credit was already returned wholesale by `retire`, so there is nothing left to do.
@@ -180,7 +252,10 @@ extension HTTPServer {
         }
         state.engine.replenishReceiveWindow(streamID, consumed: consumed)
         state.noteConsumption(streamID)  // byte progress — this stream is not stalling
-        return await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline)
+        if flushNow {
+            return await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline)
+        }
+        return false
     }
 
     /// Resets every gated stream that has held receive credit across two sweeps without consuming any.
@@ -197,7 +272,8 @@ extension HTTPServer {
     private func applySweepStalls(
         state: inout HTTP2ConnectionState,
         connection: any TransportConnection,
-        sendDeadline: IdleDeadline
+        sendDeadline: IdleDeadline,
+        flushNow: Bool
     ) async -> Bool {
         let stalled = state.sweepStalls()
         guard !stalled.isEmpty else {
@@ -206,8 +282,10 @@ extension HTTPServer {
         for streamID in stalled {
             await endHTTP2Stream(streamID, resettingWith: .enhanceYourCalm, state: &state)
         }
-        if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) {
-            return true
+        if flushNow || state.isDrained {
+            if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) {
+                return true
+            }
         }
         return state.isDrained
     }
@@ -219,7 +297,8 @@ extension HTTPServer {
         group: inout DiscardingTaskGroup,
         connection: any TransportConnection,
         sendDeadline: IdleDeadline,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        flushNow: Bool,
+        into continuation: any HTTP2WakeupSink
     ) async -> Bool {
         state.tasks.release(streamID)
         // The handler has returned, so nothing more will ever consume this stream's body. Hand back
@@ -235,11 +314,13 @@ extension HTTPServer {
             timers: sendDeadline.wheel,
             into: continuation
         )
-        if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) || fatal {
-            return true
-        }
-        await releaseDrainedRelays(state.relays, engine: &state.engine)
-        return state.isDrained
+        return await finishHTTP2Turn(
+            state: &state,
+            connection: connection,
+            sendDeadline: sendDeadline,
+            flushNow: flushNow,
+            fatal: fatal
+        )
     }
 
     /// Applies one native-streaming relay's pulled item to the engine (P6b / RFC 9113 §8.1).
@@ -257,11 +338,17 @@ extension HTTPServer {
         item: AsyncHandoff.Item,
         state: inout HTTP2ConnectionState,
         connection: any TransportConnection,
-        sendDeadline: IdleDeadline
+        sendDeadline: IdleDeadline,
+        flushNow: Bool
     ) async -> Bool {
         guard state.engine.isStreamOpen(streamID) else {
             if let relay = state.relays.removeValue(forKey: streamID) {
                 await relay.abandon()
+            }
+            if flushNow || state.isDrained {
+                if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) {
+                    return true
+                }
             }
             return state.isDrained
         }
@@ -290,11 +377,13 @@ extension HTTPServer {
                     fatal = true
                 }
         }
-        if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) || fatal {
-            return true
-        }
-        await releaseDrainedRelays(state.relays, engine: &state.engine)
-        return state.isDrained
+        return await finishHTTP2Turn(
+            state: &state,
+            connection: connection,
+            sendDeadline: sendDeadline,
+            flushNow: flushNow,
+            fatal: fatal
+        )
     }
 
     private func applyTunnelOutbound(
@@ -302,10 +391,14 @@ extension HTTPServer {
         bytes: [UInt8],
         state: inout HTTP2ConnectionState,
         connection: any TransportConnection,
-        sendDeadline: IdleDeadline
+        sendDeadline: IdleDeadline,
+        flushNow: Bool
     ) async -> Bool {
         state.engine.sendTunnelData(streamID, bytes)
-        return await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline)
+        if flushNow {
+            return await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline)
+        }
+        return false
     }
 
     /// Retires a tunnel whose pump has finished, however it finished (RFC 8441 §5).
@@ -320,7 +413,8 @@ extension HTTPServer {
         _ streamID: HTTP2StreamID,
         state: inout HTTP2ConnectionState,
         connection: any TransportConnection,
-        sendDeadline: IdleDeadline
+        sendDeadline: IdleDeadline,
+        flushNow: Bool
     ) async -> Bool {
         state.tasks.release(streamID)
         state.webSockets.removeValue(forKey: streamID)
@@ -328,8 +422,10 @@ extension HTTPServer {
         // credit it was still holding before the engine drops the stream (RFC 9113 §6.9.1).
         state.retire(streamID)
         try? state.engine.closeTunnel(streamID)  // our END_STREAM — the §5 orderly close
-        if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) {
-            return true
+        if flushNow || state.isDrained {
+            if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) {
+                return true
+            }
         }
         return state.isDrained
     }

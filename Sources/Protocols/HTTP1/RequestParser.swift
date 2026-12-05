@@ -50,6 +50,7 @@ public enum RequestParser {
         // poisoning vectors). When the request-target uses `absolute-form` (RFC 9112 §3.2.2),
         // its authority MUST match `Host` (case-insensitive) to close proxy/origin authority
         // confusion.
+        let authority: String?
         if requestLine.version == .http11 {
             guard headerFields.count(for: .host) == 1,
                 let host = headerFields[.host],
@@ -58,12 +59,16 @@ public enum RequestParser {
             else {
                 throw .invalidHost
             }
+            authority = host
+        }
+        else {
+            authority = headerFields[.host]
         }
 
         let framing = try resolveFraming(headerFields, version: requestLine.version, limits: limits)
         let request = HTTPRequest(
             method: requestLine.method,
-            authority: headerFields[.host],
+            authority: authority,
             path: requestLine.target,
             headerFields: headerFields
         )

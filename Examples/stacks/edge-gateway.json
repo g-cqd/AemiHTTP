@@ -1,0 +1,29 @@
+{
+  "sites": [
+    {
+      "name": "edge-gateway",
+      "host": "127.0.0.1",
+      "port": 8080,
+      "maxThroughput": true,
+      "compress": true,
+      "cors": false,
+      "securityHeaders": true,
+      "accessLog": true,
+      "rateLimitPerSecond": 500,
+      "preserveHost": false,
+      "trustLoopback": true,
+      "balance": "p2c",
+      "staticDir": "./public",
+      "proxyPrefixes": ["/api", "/healthz", "/readyz"],
+      "upstreams": [
+        "http://127.0.0.1:9001",
+        "http://127.0.0.1:9002"
+      ],
+      "health": {
+        "path": "/healthz",
+        "intervalSeconds": 5,
+        "timeoutSeconds": 2
+      }
+    }
+  ]
+}

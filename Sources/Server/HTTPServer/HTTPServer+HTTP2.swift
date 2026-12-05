@@ -58,6 +58,7 @@ internal import HTTP2
 internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
+internal import Synchronization
 internal import WebSocket
 
 extension HTTPServer {
@@ -72,7 +73,8 @@ extension HTTPServer {
     ) async {
         // Advertise Extended CONNECT (RFC 8441 §3) only when the responder declares a WebSocket route.
         var settings = HTTP2Settings()
-        settings.enableConnectProtocol = currentSnapshot.hasWebSocketRoutes
+        let h2SnapshotCache = Mutex(currentSnapshot)
+        settings.enableConnectProtocol = h2SnapshotCache.withLock(\.hasWebSocketRoutes)
         // The per-stream receive window each stream is seeded with (RFC 9113 §6.9.2). On a gated stream
         // this is the unconsumed-bytes watermark, since the engine credits it only as the handler
         // consumes; the connection-level companion is raised by the engine's own preface WINDOW_UPDATE.
@@ -82,13 +84,15 @@ extension HTTPServer {
         // the head's policy and the handler that runs come from the same generation (CR-F12).
         let plans = HTTP2DispatchPlans()
         // Resolve the matched route from each request head, before its DATA is buffered (Phase 1.2 /
-        // 1.4). `snapshot` is read per head rather than per connection: an h2 connection outlives many
-        // reloads, and pinning it at the preface would make a long-lived connection permanently blind
-        // to `reloadResponder`. Reading it here and filing the resulting match is what makes the *rest*
-        // of the request — body limit, streaming policy, handler — one generation.
+        // 1.4). Uses the per-connection RCU cache (single acquire load against `snapshotVersion`) so
+        // long-lived HTTP/2 connections see `reloadResponder` immediately without contending on the
+        // server's global `snapshot` Mutex across cores.
         let resolveRoute: @Sendable (HTTP2StreamID, HTTPRequest) -> RequestBodyPolicy = {
             [self] streamID, request in
-            let snapshot = currentSnapshot
+            let snapshot = h2SnapshotCache.withLock { cached -> ResponderSnapshot in
+                refreshSnapshotIfNeeded(&cached)
+                return cached
+            }
             let plan = DispatchPlan(
                 snapshot: snapshot,
                 match: snapshot.resolver?
@@ -105,21 +109,21 @@ extension HTTPServer {
             ),
             plans: plans
         )
-        let (wakeups, continuation) = AsyncStream.makeStream(
-            of: HTTP2Wakeup.self, bufferingPolicy: .unbounded
-        )
+        let mailbox = HTTP2WakeupMailbox()
         let intake = BoundedByteChannel(
             highWatermark: limits.maxQueuedInboundBytes,
             lowWatermark: limits.maxQueuedInboundBytes / 2,
             maxQueuedChunks: limits.maxQueuedInboundChunks,
-            coalescingBelow: 4 * 1_024
+            coalescingBelow: 4 * 1_024,
+            taskProvider: taskProvider
         )
         // See the file comment: a SECOND, LOCAL idle deadline guards only this function's sends, now
         // that they run on a task separate from the reader. It registers in the connection's existing
         // wheel and reports through the mailbox, so it costs a heap slot rather than a watchdog task.
         let sendDeadline = IdleDeadline(in: deadline.wheel, escalation: .keepWatching) {
-            continuation.yield(.localDeadlineLapsed)
+            mailbox.enqueue(.localDeadlineLapsed)
         }
+        defer { sendDeadline.release() }
 
         await withDiscardingTaskGroup { group in
             // The reader: continuous, decoupled from every handler/relay/tunnel pump (see the file
@@ -130,30 +134,24 @@ extension HTTPServer {
                     deadline: deadline,
                     initialBytes: initialBytes,
                     into: intake,
-                    signalling: continuation
+                    signalling: mailbox
                 )
             }
             // The consumption gate's companion: bounds how long one non-consuming handler may hold the
             // connection's shared receive window shut against its siblings (see the sweeper's file
             // comment). Reports through the mailbox like every other local watchdog here.
             group.addTask { [self] in
-                await runHTTP2StallSweeper(into: continuation)
+                await runHTTP2StallSweeper(into: mailbox)
             }
 
-            for await wakeup in wakeups {
-                let shouldClose = await applyHTTP2Wakeup(
-                    wakeup,
-                    state: &state,
-                    group: &group,
-                    connection: connection,
-                    intake: intake,
-                    sendDeadline: sendDeadline,
-                    into: continuation
-                )
-                if shouldClose {
-                    break
-                }
-            }
+            await drainHTTP2Mailbox(
+                mailbox,
+                state: &state,
+                group: &group,
+                connection: connection,
+                intake: intake,
+                sendDeadline: sendDeadline
+            )
             // Teardown, in the order the parked positions depend on each other (R5-P0d).
             //
             // The reader, the watchdogs and every native-streaming relay are structured children, so

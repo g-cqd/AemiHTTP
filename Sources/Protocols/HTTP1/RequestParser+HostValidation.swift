@@ -3,118 +3,210 @@
 //  HTTP1
 //
 //  RFC 9110 §7.2 / RFC 3986 §3.2.2 — strict syntactic validation of the HTTP/1.1 `Host` header
-//  (`uri-host [ ":" port ]`), closing Host-header injection, userinfo spoofing (`evil@good`),
-//  whitespace/path delimiters, and out-of-range ports.
+//  (`uri-host [ ":" port ]`), operating directly on borrowed `String.UTF8View` slices with zero
+//  heap allocations (eliminating `Array(value.utf8)` and `lowercased()` copies on every request).
 //
 
 extension RequestParser {
     /// Validates an HTTP/1.1 `Host = uri-host [ ":" port ]` value (RFC 9110 §7.2 / RFC 3986 §3.2.2).
     ///
-    /// Rejects whitespace, `@` (userinfo spoofing), `/`, `?`, `#`, `\`, and non-numeric or `> 65535`
-    /// ports. Empty `Host:` is permitted by RFC 9110 §7.2 when the target has no host.
+    /// Rejects whitespace, `@`, `/`, `?`, `#`, `\`, and non-numeric or `> 65535` ports.
+    /// Empty `Host:` is permitted by RFC 9110 §7.2 when the target has no host.
     static func isValidHostValue(_ value: String) -> Bool {
-        if value.isEmpty {
+        let utf8 = value.utf8
+        guard let first = utf8.first else {
             return true
         }
-        let bytes = Array(value.utf8)
-        let portSlice: ArraySlice<UInt8>?
-        if bytes.first == UInt8(ascii: "[") {
-            guard let parsed = parseBracketedIPv6Host(bytes) else {
+        let portRange: Range<String.UTF8View.Index>?
+        if first == UInt8(ascii: "[") {
+            guard let parsed = parseBracketedIPv6Host(utf8) else {
                 return false
             }
-            portSlice = parsed
+            portRange = parsed
         }
         else {
-            guard let parsed = parseRegNameHost(bytes) else {
+            guard let parsed = parseRegNameHost(utf8) else {
                 return false
             }
-            portSlice = parsed
+            portRange = parsed
         }
-        return isValidOptionalPort(portSlice)
+        return isValidOptionalPort(utf8, range: portRange)
     }
 
     /// Validates `absolute-form` target authority against `Host` (RFC 9112 §3.2.2).
     ///
-    /// When a request-target uses `http://host[:port]/...` or `https://host[:port]/...`, its
-    /// authority must match `Host` (ASCII case-insensitive), rejecting proxy/origin
-    /// authority-confusion smuggling. Origin-form (`/path`), asterisk-form (`*`), and
-    /// authority-form (`host:port` for CONNECT) pass straight through.
+    /// Origin-form (`/path`), asterisk-form (`*`), and authority-form (`host:port` for CONNECT)
+    /// short-circuit on the very first byte (`/` or `*`) with zero allocations.
     static func absoluteTargetMatchesHost(target: String, host: String) -> Bool {
-        let lowerPrefix = target.prefix(8).lowercased()
-        let authorityStart: String.Index
-        if lowerPrefix.hasPrefix("http://") {
-            authorityStart = target.index(target.startIndex, offsetBy: 7)
-        }
-        else if lowerPrefix.hasPrefix("https://") {
-            authorityStart = target.index(target.startIndex, offsetBy: 8)
-        }
-        else {
+        let utf8 = target.utf8
+        guard let first = utf8.first else {
             return true
         }
-        let rest = target[authorityStart...]
-        let authorityEnd =
-            rest.firstIndex { $0 == "/" || $0 == "?" || $0 == "#" } ?? rest.endIndex
-        let targetAuthority = rest[..<authorityEnd]
-        // Reject userinfo in absolute-form HTTP URIs (RFC 9110 §4.2.4) and require Host match.
-        guard !targetAuthority.contains("@"), !targetAuthority.isEmpty else {
+        // Fast path: 99.9% of HTTP/1.1 targets are origin-form ("/...") or asterisk ("*").
+        // Only "http://" / "https://" can start with 'h' or 'H'.
+        if first != UInt8(ascii: "h"), first != UInt8(ascii: "H") {
+            return true
+        }
+        guard let authorityStart = stripHTTPSchemePrefix(utf8) else {
+            return true
+        }
+        var authorityEnd = authorityStart
+        while authorityEnd < utf8.endIndex {
+            let byte = utf8[authorityEnd]
+            if byte == UInt8(ascii: "/") || byte == UInt8(ascii: "?") || byte == UInt8(ascii: "#") {
+                break
+            }
+            if byte == UInt8(ascii: "@") {
+                // Reject userinfo in absolute-form HTTP URIs (RFC 9110 §4.2.4).
+                return false
+            }
+            authorityEnd = utf8.index(after: authorityEnd)
+        }
+        guard authorityEnd > authorityStart else {
             return false
         }
-        return targetAuthority.lowercased() == host.lowercased()
+        return asciiCaseInsensitiveEqual(utf8[authorityStart ..< authorityEnd], host.utf8)
     }
 
-    private static func parseBracketedIPv6Host(_ bytes: [UInt8]) -> ArraySlice<UInt8>?? {
-        guard let close = bytes.firstIndex(of: UInt8(ascii: "]")), close > 1 else {
+    /// Strips case-insensitive `http://` or `https://` prefix, returning the index of the authority.
+    private static func stripHTTPSchemePrefix(
+        _ utf8: String.UTF8View
+    ) -> String.UTF8View.Index? {
+        var idx = utf8.startIndex
+        func consumeASCII(_ lower: UInt8) -> Bool {
+            guard idx < utf8.endIndex else {
+                return false
+            }
+            let byte = utf8[idx]
+            let lowered = (byte >= 0x41 && byte <= 0x5A) ? byte &+ 0x20 : byte
+            guard lowered == lower else {
+                return false
+            }
+            idx = utf8.index(after: idx)
+            return true
+        }
+        guard consumeASCII(UInt8(ascii: "h")),
+            consumeASCII(UInt8(ascii: "t")),
+            consumeASCII(UInt8(ascii: "t")),
+            consumeASCII(UInt8(ascii: "p"))
+        else {
             return nil
         }
-        for byte in bytes[1 ..< close] where !isIPv6LiteralByte(byte) {
+        // Optional 's' / 'S'
+        if idx < utf8.endIndex {
+            let byte = utf8[idx]
+            if byte == UInt8(ascii: "s") || byte == UInt8(ascii: "S") {
+                idx = utf8.index(after: idx)
+            }
+        }
+        guard consumeASCII(UInt8(ascii: ":")),
+            consumeASCII(UInt8(ascii: "/")),
+            consumeASCII(UInt8(ascii: "/"))
+        else {
             return nil
         }
-        let afterClose = close + 1
-        if afterClose == bytes.count {
-            return .some(nil)
-        }
-        guard bytes[afterClose] == UInt8(ascii: ":") else {
-            return nil
-        }
-        return .some(bytes[(afterClose + 1)...])
+        return idx
     }
 
-    private static func parseRegNameHost(_ bytes: [UInt8]) -> ArraySlice<UInt8>?? {
-        let hostSlice: ArraySlice<UInt8>
-        let portSlice: ArraySlice<UInt8>?
-        if let colon = bytes.firstIndex(of: UInt8(ascii: ":")) {
-            guard !bytes[(colon + 1)...].contains(UInt8(ascii: ":")) else {
+    private static func asciiCaseInsensitiveEqual(
+        _ lhs: Substring.UTF8View,
+        _ rhs: String.UTF8View
+    ) -> Bool {
+        var i = lhs.startIndex
+        var j = rhs.startIndex
+        while i < lhs.endIndex, j < rhs.endIndex {
+            let a = lhs[i]
+            let b = rhs[j]
+            let la = (a >= 0x41 && a <= 0x5A) ? a &+ 0x20 : a
+            let lb = (b >= 0x41 && b <= 0x5A) ? b &+ 0x20 : b
+            if la != lb {
+                return false
+            }
+            i = lhs.index(after: i)
+            j = rhs.index(after: j)
+        }
+        return i == lhs.endIndex && j == rhs.endIndex
+    }
+
+    private static func parseBracketedIPv6Host(
+        _ utf8: String.UTF8View
+    ) -> Range<String.UTF8View.Index>?? {
+        let start = utf8.index(after: utf8.startIndex)
+        var close = start
+        while close < utf8.endIndex, utf8[close] != UInt8(ascii: "]") {
+            guard isIPv6LiteralByte(utf8[close]) else {
                 return nil
             }
-            hostSlice = bytes[..<colon]
-            portSlice = bytes[(colon + 1)...]
+            close = utf8.index(after: close)
         }
-        else {
-            hostSlice = bytes[...]
-            portSlice = nil
-        }
-        guard !hostSlice.isEmpty else {
+        guard close < utf8.endIndex, close > start else {
             return nil
         }
-        for byte in hostSlice where !isRegNameByte(byte) {
+        let afterClose = utf8.index(after: close)
+        if afterClose == utf8.endIndex {
+            return .some(nil)
+        }
+        guard utf8[afterClose] == UInt8(ascii: ":") else {
             return nil
         }
-        return .some(portSlice)
+        let portStart = utf8.index(after: afterClose)
+        return .some(portStart ..< utf8.endIndex)
     }
 
-    private static func isValidOptionalPort(_ port: ArraySlice<UInt8>?) -> Bool {
-        guard let port, !port.isEmpty else {
+    private static func parseRegNameHost(
+        _ utf8: String.UTF8View
+    ) -> Range<String.UTF8View.Index>?? {
+        var idx = utf8.startIndex
+        var colon: String.UTF8View.Index?
+        while idx < utf8.endIndex {
+            let byte = utf8[idx]
+            if byte == UInt8(ascii: ":") {
+                colon = idx
+                break
+            }
+            guard isRegNameByte(byte) else {
+                return nil
+            }
+            idx = utf8.index(after: idx)
+        }
+        guard idx > utf8.startIndex else {
+            return nil
+        }
+        guard let colon else {
+            return .some(nil)
+        }
+        let portStart = utf8.index(after: colon)
+        var scan = portStart
+        while scan < utf8.endIndex {
+            if utf8[scan] == UInt8(ascii: ":") {
+                return nil
+            }
+            scan = utf8.index(after: scan)
+        }
+        return .some(portStart ..< utf8.endIndex)
+    }
+
+    private static func isValidOptionalPort(
+        _ utf8: String.UTF8View,
+        range: Range<String.UTF8View.Index>?
+    ) -> Bool {
+        guard let range, range.lowerBound < range.upperBound else {
             return true
         }
-        guard port.count <= 5 else {
-            return false
-        }
+        var digits = 0
         var value = 0
-        for byte in port {
+        var idx = range.lowerBound
+        while idx < range.upperBound {
+            digits &+= 1
+            guard digits <= 5 else {
+                return false
+            }
+            let byte = utf8[idx]
             guard byte >= 0x30, byte <= 0x39 else {
                 return false
             }
-            value = value * 10 + Int(byte - 0x30)
+            value = value &* 10 &+ Int(byte &- 0x30)
+            idx = utf8.index(after: idx)
         }
         return value <= 65_535
     }

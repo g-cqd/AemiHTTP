@@ -12,51 +12,85 @@ internal import Synchronization
 
 /// Ordered reassembly buffer for QUIC `CRYPTO` or `STREAM` frames arriving out of order.
 public struct QUICByteReassembler: Sendable {
+    /// Maximum number of distinct out-of-order segments retained at once.
+    public static let maxBufferedSegments = 256
+    /// Maximum total buffered out-of-order payload bytes retained at once.
+    public static let maxBufferedBytes = 2 * 1_024 * 1_024
+
     private var nextOffset: UInt64 = 0
     private var segments: [UInt64: [UInt8]] = [:]
+    private var bufferedBytes = 0
+    /// Final stream byte offset once a `FIN` frame has been observed.
     public private(set) var finOffset: UInt64?
 
+    /// Creates an empty reassembler starting at offset `0`.
     public init() {}
 
+    /// Inserts an out-of-order segment safely (overflow-checked, bounded against CWE-400 memory exhaustion).
     public mutating func insert(
         offset: UInt64,
         data: [UInt8],
         fin: Bool = false
     ) -> (bytes: [UInt8], fin: Bool) {
-        let end = offset + UInt64(data.count)
+        let (end, overflow) = offset.addingReportingOverflow(UInt64(data.count))
+        guard !overflow else { return ([], false) }
         if fin { finOffset = end }
         if !data.isEmpty, end > nextOffset {
+            let storeOffset: UInt64
+            let storeData: [UInt8]
             if offset < nextOffset {
                 let trim = Int(nextOffset - offset)
-                segments[nextOffset] = Array(data.dropFirst(trim))
-            }
-            else if let existing = segments[offset], existing.count >= data.count {
-                // duplicate segment
+                storeOffset = nextOffset
+                storeData = Array(data.dropFirst(trim))
             }
             else {
-                segments[offset] = data
+                storeOffset = offset
+                storeData = data
+            }
+            let existingCount = segments[storeOffset]?.count ?? 0
+            if storeData.count > existingCount {
+                let delta = storeData.count - existingCount
+                let isNewKey = existingCount == 0
+                if !isNewKey || segments.count < Self.maxBufferedSegments,
+                    bufferedBytes + delta <= Self.maxBufferedBytes
+                {
+                    segments[storeOffset] = storeData
+                    bufferedBytes += delta
+                }
             }
         }
         var out: [UInt8] = []
         while let seg = segments.removeValue(forKey: nextOffset) {
+            bufferedBytes = max(0, bufferedBytes - seg.count)
             out.append(contentsOf: seg)
-            nextOffset += UInt64(seg.count)
+            nextOffset &+= UInt64(seg.count)
             let stale = segments.keys.filter { $0 < nextOffset }
             for k in stale {
-                if let s = segments.removeValue(forKey: k), k + UInt64(s.count) > nextOffset {
-                    let trim = Int(nextOffset - k)
-                    segments[nextOffset] = Array(s.dropFirst(trim))
+                if let s = segments.removeValue(forKey: k) {
+                    bufferedBytes = max(0, bufferedBytes - s.count)
+                    let (segEnd, segOverflow) = k.addingReportingOverflow(UInt64(s.count))
+                    if !segOverflow, segEnd > nextOffset {
+                        let trim = Int(nextOffset - k)
+                        let tail = Array(s.dropFirst(trim))
+                        let prev = segments[nextOffset]?.count ?? 0
+                        if tail.count > prev {
+                            segments[nextOffset] = tail
+                            bufferedBytes += tail.count - prev
+                        }
+                    }
                 }
             }
         }
-        let reachedFin = (finOffset != nil && nextOffset >= finOffset!)
+        let reachedFin = finOffset.map { nextOffset >= $0 } ?? false
         return (out, reachedFin)
     }
 }
 
 /// Strictly-Sendable ``QUICStream`` channel used by portable QUIC client and server connections.
 public final class PortableQUICStream: QUICStream, @unchecked Sendable {
+    /// QUIC stream identifier.
     public let id: QUICStreamID
+    /// Stream directionality (bidirectional or unidirectional).
     public let direction: QUICStreamDirection
     private let sendHandler: @Sendable (QUICStreamID, [UInt8], Bool) throws -> Void
     private let resetHandler: @Sendable (QUICStreamID, UInt64) -> Void
@@ -70,6 +104,7 @@ public final class PortableQUICStream: QUICStream, @unchecked Sendable {
 
     private let recv = Mutex(RecvState())
 
+    /// Creates a stream channel backed by `send` and `reset` callbacks.
     public init(
         id: QUICStreamID,
         direction: QUICStreamDirection,
@@ -82,6 +117,7 @@ public final class PortableQUICStream: QUICStream, @unchecked Sendable {
         self.resetHandler = reset
     }
 
+    /// Enqueues received bytes and optional `FIN` for consumers calling ``receive()``.
     public func deliver(_ bytes: [UInt8], fin: Bool) {
         guard !bytes.isEmpty || fin else { return }
         let waiter: CheckedContinuation<(bytes: [UInt8], fin: Bool)?, any Error>? = recv.withLock {
@@ -98,6 +134,7 @@ public final class PortableQUICStream: QUICStream, @unchecked Sendable {
         waiter?.resume(returning: (bytes: bytes, fin: fin))
     }
 
+    /// Terminates the stream receive side with `error`.
     public func fail(_ error: any Error) {
         let waiter: CheckedContinuation<(bytes: [UInt8], fin: Bool)?, any Error>? = recv.withLock {
             st in
@@ -111,6 +148,7 @@ public final class PortableQUICStream: QUICStream, @unchecked Sendable {
         waiter?.resume(throwing: error)
     }
 
+    /// Awaits the next ordered chunk from the peer, or `nil` after EOF.
     public func receive() async throws -> (bytes: [UInt8], fin: Bool)? {
         try await withCheckedThrowingContinuation { cont in
             enum Immediate {
@@ -137,10 +175,12 @@ public final class PortableQUICStream: QUICStream, @unchecked Sendable {
         }
     }
 
+    /// Sends `bytes` (and optional `FIN`) on this stream.
     public func send(_ bytes: [UInt8], fin: Bool) async throws {
         try sendHandler(id, bytes, fin)
     }
 
+    /// Resets the write side of this stream with `errorCode`.
     public func reset(errorCode: UInt64) {
         resetHandler(id, errorCode)
     }

@@ -49,6 +49,22 @@ final class UpstreamPoolState: Sendable {
         }
     }
 
+    /// Read-only diagnostic snapshot of every upstream's live load and circuit-breaker state.
+    func snapshots() -> [UpstreamHealthSnapshot] {
+        let now = ContinuousClock.now
+        return mutex.withLock { state in
+            state.entries.map { entry in
+                UpstreamHealthSnapshot(
+                    url: "\(entry.upstream.scheme)://\(entry.upstream.authority)",
+                    inflight: entry.inflight,
+                    consecutiveFailures: entry.consecutiveFailures,
+                    activeUnhealthy: entry.activeUnhealthy,
+                    ejected: entry.ejectedUntil.map { now < $0 } ?? false
+                )
+            }
+        }
+    }
+
     /// Atomically replaces the active upstream list without dropping in-flight requests.
     func replace(with upstreams: [ProxyUpstream]) {
         mutex.withLock { state in

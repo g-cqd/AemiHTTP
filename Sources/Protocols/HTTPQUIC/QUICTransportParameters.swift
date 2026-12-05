@@ -9,21 +9,36 @@ internal import HTTPCore
 
 /// QUIC v1 transport parameters (RFC 9000 §18.2).
 public struct QUICTransportParameters: Sendable, Equatable {
+    /// Server's original destination connection ID (`0x00`).
     public var originalDestinationConnectionID: [UInt8]?
+    /// Peer's initial source connection ID (`0x0F`).
     public var initialSourceConnectionID: [UInt8]?
+    /// Source connection ID from a Retry packet (`0x10`).
     public var retrySourceConnectionID: [UInt8]?
+    /// Idle timeout in milliseconds (`0x01`).
     public var maxIdleTimeoutMs: UInt64
+    /// Maximum UDP payload size in bytes (`0x03`).
     public var maxUDPPayloadSize: UInt64
+    /// Initial connection-level flow-control limit (`0x04`).
     public var initialMaxData: UInt64
+    /// Initial flow-control limit for locally initiated bidirectional streams (`0x05`).
     public var initialMaxStreamDataBidiLocal: UInt64
+    /// Initial flow-control limit for remotely initiated bidirectional streams (`0x06`).
     public var initialMaxStreamDataBidiRemote: UInt64
+    /// Initial flow-control limit for unidirectional streams (`0x07`).
     public var initialMaxStreamDataUni: UInt64
+    /// Initial maximum concurrent bidirectional streams (`0x08`).
     public var initialMaxStreamsBidi: UInt64
+    /// Initial maximum concurrent unidirectional streams (`0x09`).
     public var initialMaxStreamsUni: UInt64
+    /// Exponent used to decode ACK Delay fields (`0x0A`).
     public var ackDelayExponent: UInt64
+    /// Maximum ACK delay in milliseconds (`0x0B`).
     public var maxAckDelayMs: UInt64
+    /// Maximum number of active peer connection IDs (`0x0E`).
     public var activeConnectionIDLimit: UInt64
 
+    /// Creates a QUIC v1 transport parameter set with RFC 9000 defaults.
     public init(
         originalDestinationConnectionID: [UInt8]? = nil,
         initialSourceConnectionID: [UInt8]? = nil,
@@ -75,6 +90,7 @@ public struct QUICTransportParameters: Sendable, Equatable {
         }
     }
 
+    /// Encodes these transport parameters for TLS extension `0x0039`.
     public func encode() -> [UInt8] {
         var out: [UInt8] = []
         func appendBytes(_ id: UInt64, _ value: [UInt8]) {
@@ -104,6 +120,7 @@ public struct QUICTransportParameters: Sendable, Equatable {
         return out
     }
 
+    /// Decodes QUIC transport parameters from TLS extension `0x0039` bytes.
     public static func decode(_ bytes: [UInt8]) throws(QUICProtocolError) -> QUICTransportParameters
     {
         var params = QUICTransportParameters(
@@ -125,7 +142,9 @@ public struct QUICTransportParameters: Sendable, Equatable {
                         len <= UInt64(reader.remaining)
                     else { throw .malformedPacket("truncated transport parameter") }
                     let n = Int(len)
-                    let value = reader.takeBytes(n, from: bytes)!
+                    guard let value = reader.takeBytes(n, from: bytes) else {
+                        throw .malformedPacket("truncated transport parameter value")
+                    }
                     func varint() throws(QUICProtocolError) -> UInt64 {
                         try value.withUnsafeBytes { vr -> Result<UInt64, QUICProtocolError> in
                             Result { () throws(QUICProtocolError) in

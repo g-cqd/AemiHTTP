@@ -57,6 +57,14 @@ public struct TransportConfiguration: Sendable {
     /// Hardware sizing preset applied when ``eventLoopCount`` is `nil`.
     public var performanceProfile: TransportPerformanceProfile
 
+    /// Optional pre-bound listening file descriptor inherited from a supervisor or transferred over
+    /// a UNIX domain socket via `SCM_RIGHTS` (zero-dropped-SYN rolling binary upgrades).
+    ///
+    /// Honored by the POSIX event-loop backbones (``TransportBackbone/posixKqueue`` and
+    /// ``TransportBackbone/posixEpoll``). When non-`nil`, the transport configures the descriptor
+    /// non-blocking and adopts it directly instead of calling `bind(2)`/`listen(2)`.
+    public var inheritedListenFD: Int32?
+
     /// Creates a transport configuration.
     public init(
         host: String = "127.0.0.1",
@@ -67,7 +75,8 @@ public struct TransportConfiguration: Sendable {
         backlog: Int32? = nil,
         eventLoopCount: Int? = nil,
         unixSocketPath: String? = nil,
-        performanceProfile: TransportPerformanceProfile = .maximumThroughput
+        performanceProfile: TransportPerformanceProfile = .maximumThroughput,
+        inheritedListenFD: Int32? = nil
     ) {
         self.host = host
         self.port = port
@@ -78,5 +87,6 @@ public struct TransportConfiguration: Sendable {
         self.eventLoopCount = eventLoopCount
         self.unixSocketPath = unixSocketPath
         self.performanceProfile = performanceProfile
+        self.inheritedListenFD = inheritedListenFD
     }
 }

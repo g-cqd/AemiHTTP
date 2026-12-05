@@ -26,6 +26,11 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
         var nextWaiterID: UInt64 = 1
         var waiters: [Waiter] = []
         var codel: CoDelController
+        var vegas: VegasConcurrencyController?
+
+        var effectiveLimit: Int {
+            vegas?.limit ?? Int.max
+        }
     }
 
     private final class StateBox: Sendable {
@@ -56,6 +61,8 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
     ///   - targetSojourn: target downstream processing latency before CoDel enters dropping state.
     ///   - interval: sliding window over which sojourn must remain above target to trigger shedding.
     ///   - retryAfterSeconds: value stamped into `Retry-After` on `503` responses.
+    ///   - adaptiveConcurrency: optional `VegasConcurrencyController` (Brakmo & Peterson 1995 /
+    ///     Breakwater OSDI 2020) dynamically tuning the effective in-flight ceiling inside `1...maxInflight`.
     ///   - now: monotonic clock provider (injectable for tests).
     public init(
         maxInflight: Int = 1_024,
@@ -63,6 +70,7 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
         targetSojourn: Duration = .milliseconds(50),
         interval: Duration = .milliseconds(500),
         retryAfterSeconds: Int = 1,
+        adaptiveConcurrency: VegasConcurrencyController? = nil,
         now: @escaping MonotonicNowProvider = LiveMonotonicClock.now
     ) {
         self.maxInflight = max(1, maxInflight)
@@ -70,8 +78,16 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
         self.retryAfterHeader = String(max(1, retryAfterSeconds))
         self.now = now
         self.state = StateBox(
-            State(codel: CoDelController(target: targetSojourn, interval: interval))
+            State(
+                codel: CoDelController(target: targetSojourn, interval: interval),
+                vegas: adaptiveConcurrency
+            )
         )
+    }
+
+    /// Current effective concurrency ceiling (Vegas adaptive limit clamped by `maxInflight`).
+    public var currentLimit: Int {
+        state.mutex.withLock { min(maxInflight, $0.effectiveLimit) }
     }
 
     /// Admits the request (immediately or via the bounded waiting room) or sheds it with `503` + `Retry-After`.
@@ -85,16 +101,12 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
         guard await acquireSlot() else {
             return overloaded()
         }
-        defer {
-            releaseSlot(arrival: arrival)
-        }
-        let shouldShed = state.mutex.withLock { state in
-            state.codel.isDropping && state.inflight > max(1, maxInflight / 4)
-        }
-        if shouldShed {
-            return overloaded()
-        }
-        return await next.respond(to: request, body: body, context: context)
+        let response = await next.respond(to: request, body: body, context: context)
+        let overloadedDownstream =
+            response.head.status == .serviceUnavailable
+            || response.head.status == .gatewayTimeout
+        releaseSlot(arrival: arrival, didDrop: overloadedDownstream)
+        return response
     }
 
     private func acquireSlot() async -> Bool {
@@ -104,7 +116,11 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
             case enqueue(UInt64)
         }
         let fast: FastResult = state.mutex.withLock { state in
-            if state.inflight < maxInflight, state.waiters.isEmpty {
+            let ceiling = min(maxInflight, state.effectiveLimit)
+            if state.codel.isDropping, state.inflight >= max(1, ceiling / 4) {
+                return .shed
+            }
+            if state.inflight < ceiling, state.waiters.isEmpty {
                 state.inflight += 1
                 return .admitted
             }
@@ -131,7 +147,8 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
                             if Task.isCancelled {
                                 return .resume(false)
                             }
-                            if state.inflight < maxInflight, state.waiters.isEmpty {
+                            let ceiling = min(maxInflight, state.effectiveLimit)
+                            if state.inflight < ceiling, state.waiters.isEmpty {
                                 state.inflight += 1
                                 return .resume(true)
                             }
@@ -159,13 +176,20 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
         }
     }
 
-    private func releaseSlot(arrival: MonotonicNanoseconds) {
-        let elapsed = now() &- arrival
+    private func releaseSlot(arrival: MonotonicNanoseconds, didDrop: Bool) {
+        let currentNow = now()
+        let elapsed = max(1, currentNow &- arrival)
         let sojourn = Duration.nanoseconds(elapsed)
-        let nowDuration = Duration.nanoseconds(now())
+        let nowDuration = Duration.nanoseconds(currentNow)
         let handoff: CheckedContinuation<Bool, Never>? = state.mutex.withLock { state in
+            let currentInflight = state.inflight
             _ = state.codel.shouldDrop(sojourn: sojourn, at: nowDuration)
-            if !state.waiters.isEmpty {
+            _ = state.vegas?
+                .recordSample(
+                    rtt: sojourn, inFlight: currentInflight, didDrop: didDrop
+                )
+            let ceiling = min(maxInflight, state.effectiveLimit)
+            if !state.waiters.isEmpty, state.inflight <= ceiling {
                 // Keep `inflight` constant and transfer the slot directly to the oldest waiter.
                 return state.waiters.removeFirst().continuation
             }

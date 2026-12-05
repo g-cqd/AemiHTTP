@@ -12,6 +12,7 @@
 //
 
 internal import HTTP3
+internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
 internal import Synchronization
@@ -220,7 +221,7 @@ extension HTTPServer {
             resolveRoute: resolveRoute
         )
         let initialActions = await engine.pendingActions()
-        let serverStreams = Task {
+        let serverStreams = taskProvider.task(role: .observation) {
             await self.holdServerStreams(from: initialActions, engine: engine, on: quic)
         }
         defer { serverStreams.cancel() }
@@ -242,7 +243,9 @@ extension HTTPServer {
             engine: engine,
             deadlines: deadlines
         )
-        let watchdog = Task { await self.runHTTP3DeadlineWatchdog(in: scope) }
+        let watchdog = taskProvider.task(role: .observation) {
+            await self.runHTTP3DeadlineWatchdog(in: scope)
+        }
         defer { watchdog.cancel() }
         let handle = registerHTTP3(scope)
         defer { unregisterHTTP3(handle) }
@@ -329,7 +332,7 @@ extension HTTPServer {
         // the same inbox when a QPACK unblock (RFC 9204 §2.1.2) files routed events in our mailbox.
         // Awaiting `receive()` alone parked an unblocked `fin:false` stream until its read deadline.
         let inbox = HTTP3StreamInbox()
-        let reader = Task { await Self.pumpHTTP3Inbound(stream, into: inbox) }
+        let reader = taskProvider.task { await Self.pumpHTTP3Inbound(stream, into: inbox) }
         defer {
             reader.cancel()
             inbox.close()

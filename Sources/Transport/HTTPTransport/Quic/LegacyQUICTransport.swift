@@ -13,6 +13,7 @@
 //
 
 internal import Foundation
+public import HTTPConcurrency
 public import HTTPCore
 internal import Network
 internal import Synchronization
@@ -30,6 +31,7 @@ public final class LegacyQUICTransport: QUICServerTransport {
     private let limits: HTTPLimits
     private let queue = DispatchQueue(label: "http.transport.quic.legacy")
     private let state = Mutex<State>(State())
+    private let taskProvider: any TaskProvider
 
     private struct State {
         var listener: NWListener?
@@ -47,9 +49,14 @@ public final class LegacyQUICTransport: QUICServerTransport {
     }
 
     /// Creates a legacy QUIC transport for `configuration` (which must carry TLS) and `limits`.
-    public init(configuration: TransportConfiguration, limits: HTTPLimits = .default) {
+    public init(
+        configuration: TransportConfiguration,
+        limits: HTTPLimits = .default,
+        taskProvider: any TaskProvider = LiveTaskProvider()
+    ) {
         self.configuration = configuration
         self.limits = limits
+        self.taskProvider = taskProvider
     }
 
     deinit {
@@ -100,8 +107,9 @@ public final class LegacyQUICTransport: QUICServerTransport {
         listener.stateUpdateHandler = { [weak self] newState in
             self?.handleStateChange(newState, continuation: continuation)
         }
+        let provider = taskProvider
         continuation.onTermination = { [weak self] _ in
-            Task { await self?.shutdown() }
+            provider.task { await self?.shutdown() }
         }
 
         state.withLock { $0.listener = listener }

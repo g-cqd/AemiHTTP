@@ -12,6 +12,8 @@
 //  multi-party channel.
 //
 
+internal import HTTPConcurrency
+
 /// A one-slot async handoff from a streaming producer to the HTTP/2 serve loop (1-chunk backpressure).
 actor AsyncHandoff {
     /// What the consuming loop pulls next.
@@ -26,6 +28,11 @@ actor AsyncHandoff {
     private var producerWaiter: CheckedContinuation<Void, Never>?
     private var consumerWaiter: CheckedContinuation<Item, Never>?
     private var consumerParkObservers: [CheckedContinuation<Void, Never>] = []
+    private let taskProvider: any TaskProvider
+
+    init(taskProvider: any TaskProvider = LiveTaskProvider()) {
+        self.taskProvider = taskProvider
+    }
 
     /// Suspends until a consumer is parked inside `next()`, or returns immediately if closed.
     ///
@@ -110,7 +117,7 @@ actor AsyncHandoff {
                 }
             }
         } onCancel: {
-            Task { await self.resumeConsumerOnCancel() }
+            taskProvider.task { await self.resumeConsumerOnCancel() }
         }
     }
 

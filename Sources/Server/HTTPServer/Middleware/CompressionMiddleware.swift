@@ -20,7 +20,7 @@ public import HTTPCore
 
 /// Compresses eligible responses with the client's preferred content coding — Brotli or gzip
 /// (RFC 9110 §8.4.1).
-public struct CompressionMiddleware: HTTPMiddleware {
+public struct CompressionMiddleware: ResponseDecoratingMiddleware {
     private let minimumSize: Int
     private let encoders: [any ContentEncoder]
 
@@ -58,21 +58,20 @@ public struct CompressionMiddleware: HTTPMiddleware {
         self.encoders = encoders ?? Self.defaultEncoders
     }
 
-    /// Delegates, then encodes the response body with the client's preferred coding when one is
-    /// acceptable and the body is eligible.
-    public func respond(
-        to request: HTTPRequest,
-        body: RequestBody,
-        context: RequestContext,
-        next: any HTTPResponder
-    ) async -> ServerResponse {
-        var response = await next.respond(to: request, body: body, context: context)
+    /// Encodes `response` synchronously when the client accepts a supported coding.
+    public func decorateResponse(
+        _ response: inout ServerResponse,
+        request: HTTPRequest,
+        context _: RequestContext
+    ) {
+        response = finish(response, for: request)
+    }
+
+    private func finish(_ response: ServerResponse, for request: HTTPRequest) -> ServerResponse {
         guard let encoder = negotiatedEncoder(request) else {
             return response
         }
-        // The representation now depends on Accept-Encoding (RFC 9110 §12.5.5), even if we skip below.
-        // Set before either path branches, so a streamed and a buffered representation of the same
-        // resource carry byte-identical `Vary` and a cache cannot key them differently.
+        var response = response
         addVary(&response)
         if let stream = response.stream {
             return coded(response, stream: stream, with: encoder)

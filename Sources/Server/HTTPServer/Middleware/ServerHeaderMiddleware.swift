@@ -10,7 +10,7 @@
 public import HTTPCore
 
 /// Adds a `Server` header (RFC 9110 §10.2.4) to responses that lack one.
-public struct ServerHeaderMiddleware: HTTPMiddleware {
+public struct ServerHeaderMiddleware: ResponseDecoratingMiddleware {
     private let field: HTTPField?
 
     /// Creates the middleware, advertising `serverName` (default `"HTTP"`).
@@ -18,17 +18,14 @@ public struct ServerHeaderMiddleware: HTTPMiddleware {
         self.field = HTTPField(name: .server, value: serverName)
     }
 
-    /// Delegates, then stamps `Server` if the responder did not set it.
-    public func respond(
-        to request: HTTPRequest,
-        body: RequestBody,
-        context: RequestContext,
-        next: any HTTPResponder
-    ) async -> ServerResponse {
-        var response = await next.respond(to: request, body: body, context: context)
+    /// Stamps `Server` synchronously when the inner responder did not set it.
+    public func decorateResponse(
+        _ response: inout ServerResponse,
+        request _: HTTPRequest,
+        context _: RequestContext
+    ) {
         if let field, !response.head.headerFields.contains(.server) {
             response.head.headerFields.append(field)
         }
-        return response
     }
 }

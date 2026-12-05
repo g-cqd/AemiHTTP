@@ -43,7 +43,7 @@ extension HTTPServer {
         group: inout DiscardingTaskGroup,
         relays: inout [HTTP2StreamID: HTTP2ResponseRelay],
         timers: DeadlineWheel,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        into continuation: any HTTP2WakeupSink
     ) -> Bool {
         // The handler ran off the loop, so its stream may have been reset (RFC 9113 §6.4) or cleanly
         // closed while the response was in flight. Applying it would throw `internalError` — a
@@ -72,11 +72,11 @@ extension HTTPServer {
             // Responding to an unknown stream is an internal error — close (matches today).
             return true
         }
-        let handoff = AsyncHandoff()
-        let permit = HTTP2StreamPermit()
+        let handoff = AsyncHandoff(taskProvider: taskProvider)
+        let permit = HTTP2StreamPermit(taskProvider: taskProvider)
         relays[streamID] = HTTP2ResponseRelay(permit: permit, handoff: handoff)
         group.addTask { [self] in
-            let producer = Task { [handoff] in
+            let producer = taskProvider.task { [handoff] in
                 do {
                     try await bodyStream.produce(H2StreamWriter(handoff: handoff))
                     await handoff.finish()
@@ -125,10 +125,10 @@ extension HTTPServer {
         handoff: AsyncHandoff,
         permit: HTTP2StreamPermit,
         timers: DeadlineWheel,
-        into continuation: AsyncStream<HTTP2Wakeup>.Continuation
+        into continuation: any HTTP2WakeupSink
     ) async {
         let localDeadline = IdleDeadline(in: timers, escalation: .keepWatching) {
-            continuation.yield(.localDeadlineLapsed)
+            continuation.enqueue(.localDeadlineLapsed)
         }
         // Released however this function returns, so a finished relay never leaves an entry that could
         // fire against whichever relay next lands on its recycled slot (the ``DeadlineHandle``
@@ -141,7 +141,7 @@ extension HTTPServer {
             localDeadline.arm(deadlineKey(after: limits.idleTimeout))
             let item = await handoff.next()
             localDeadline.disarm()
-            continuation.yield(.streamChunk(streamID, item))
+            continuation.enqueue(.streamChunk(streamID, item))
             guard case .chunk = item else {
                 return
             }
