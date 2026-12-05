@@ -11,12 +11,14 @@
 
 internal import HTTPCore
 internal import HTTPTLS
+internal import HTTPTransport
 
 /// A leased handle returned by ``HTTPConnectionPool/acquire(_:)``: either a shared multiplexed
 /// HTTP/2 driver or an exclusively leased HTTP/1.1 keep-alive connection.
 enum PooledConnection: Sendable {
     case http1(HTTPClientConnection, fresh: Bool)
     case http2(HTTP2ClientDriver, fresh: Bool)
+    case http3(HTTP3ClientDriver, fresh: Bool)
 }
 
 /// Per-origin connection pool supporting multiplexed HTTP/2 and keep-alive HTTP/1.1.
@@ -33,11 +35,13 @@ actor HTTPConnectionPool {
         var h2Drivers: [HTTP2ClientDriver] = []
         var h2DialInFlight = false
         var h2DialWaiters: [CheckedContinuation<Void, Never>] = []
+        var h3Drivers: [HTTP3ClientDriver] = []
     }
 
     private let configuration: HTTPClientConfiguration
     private let limits: HTTPLimits
     private var origins: [HTTPOrigin: OriginState] = [:]
+    private var altSvc = AltSvcCache()
     private var lastGlobalSweep = ContinuousClock.now
     private var anchors: TLSTrustAnchors?
     private var anchorsLoaded = false
@@ -54,6 +58,24 @@ actor HTTPConnectionPool {
         configuration.preferredProtocols.contains(.http2)
     }
 
+    private var offersHTTP3: Bool {
+        configuration.preferredProtocols.contains(.http3)
+    }
+
+    private var resolvedQUICDialer: (any QUICClientDialer)? {
+        if let explicit = configuration.quicDialer { return explicit }
+        #if canImport(Network)
+            return NetworkQUICClientDialer()
+        #else
+            return nil
+        #endif
+    }
+
+    /// Records any `Alt-Svc` header advertised on an H1/H2 response for future HTTP/3 upgrades (RFC 7838).
+    func observeAltSvc(_ headerValue: String, for origin: HTTPOrigin) {
+        altSvc.observe(headerValue: headerValue, for: origin)
+    }
+
     private var alpnOffers: [String] {
         var list: [String] = []
         for proto in configuration.preferredProtocols where proto == .http2 || proto == .http1_1 {
@@ -65,6 +87,34 @@ actor HTTPConnectionPool {
     /// Acquires either a shared multiplexed HTTP/2 driver or an exclusively leased HTTP/1.1 connection.
     func acquire(_ origin: HTTPOrigin) async throws -> PooledConnection {
         guard !isShutDown else { throw HTTPClientError.connectionClosed }
+
+        if origin.isSecure, offersHTTP3, let dialer = resolvedQUICDialer {
+            if let existingH3 = await findReadyH3Driver(for: origin) {
+                return .http3(existingH3, fresh: false)
+            }
+            let h3Only = configuration.preferredProtocols == [.http3]
+            let discovered = altSvc.endpoint(for: origin)
+            if h3Only || discovered != nil {
+                let targetHost = discovered?.host ?? origin.host
+                let targetPort = discovered?.port ?? origin.port
+                do {
+                    let quic = try await dialer.connect(
+                        host: targetHost,
+                        port: targetPort,
+                        alpnProtocols: ["h3"]
+                    )
+                    let driver = HTTP3ClientDriver(origin: origin, quic: quic, limits: limits)
+                    try await driver.start()
+                    origins[origin, default: OriginState()].h3Drivers.append(driver)
+                    return .http3(driver, fresh: true)
+                }
+                catch {
+                    altSvc.recordQUICFailure(for: origin)
+                    if h3Only { throw error }
+                    // Fall back transparently to HTTP/2 / HTTP/1.1 when UDP/QUIC fails.
+                }
+            }
+        }
 
         if origin.isSecure, offersHTTP2 {
             // 1. Reuse an existing open HTTP/2 driver if one has stream capacity.
@@ -206,6 +256,23 @@ actor HTTPConnectionPool {
         }
     }
 
+    private func findReadyH3Driver(for origin: HTTPOrigin) async -> HTTP3ClientDriver? {
+        guard let drivers = origins[origin]?.h3Drivers, !drivers.isEmpty else { return nil }
+        var live: [HTTP3ClientDriver] = []
+        var chosen: HTTP3ClientDriver?
+        for driver in drivers {
+            if await driver.canOpenStream {
+                live.append(driver)
+                if chosen == nil { chosen = driver }
+            }
+            else if await driver.activeStreams > 0 {
+                live.append(driver)
+            }
+        }
+        origins[origin]?.h3Drivers = live
+        return chosen
+    }
+
     private func findReadyH2Driver(for origin: HTTPOrigin) async -> HTTP2ClientDriver? {
         guard let drivers = origins[origin]?.h2Drivers, !drivers.isEmpty else { return nil }
         var live: [HTTP2ClientDriver] = []
@@ -256,6 +323,7 @@ actor HTTPConnectionPool {
         isShutDown = true
         let idle = origins.values.flatMap(\.idle).map(\.connection)
         let h2 = origins.values.flatMap(\.h2Drivers)
+        let h3 = origins.values.flatMap(\.h3Drivers)
         let waiters = origins.values.flatMap(\.waiters)
         let h2Waiters = origins.values.flatMap(\.h2DialWaiters)
         origins.removeAll()
@@ -263,6 +331,7 @@ actor HTTPConnectionPool {
         for waiter in h2Waiters { waiter.resume() }
         for connection in idle { await connection.close() }
         for driver in h2 { await driver.close() }
+        for driver in h3 { await driver.close() }
     }
 
     private func releaseSlot(_ origin: HTTPOrigin) {

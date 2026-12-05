@@ -1,5 +1,6 @@
 internal import HTTP1
 internal import HTTP2
+internal import HTTP3
 internal import HTTPConcurrency
 public import HTTPCore
 
@@ -98,6 +99,44 @@ public final class HTTPClient: Sendable {
             attempt += 1
             let acquired = try await withDeadline(configuration.connectTimeout) {
                 try await self.pool.acquire(origin)
+            }
+            if case .http3(let driver, let fresh) = acquired {
+                let wireRequest = preparedRequest(
+                    request, origin: origin, forBufferedExchange: false)
+                let (streamID, h3Head, channel):
+                    (
+                        QUICStreamID, HTTP3ClientDriver.StreamHead, PullChunkChannel
+                    )
+                do {
+                    (streamID, h3Head, channel) = try await driver.startStream(
+                        request: wireRequest,
+                        body: body
+                    )
+                }
+                catch {
+                    let stale = (error as? HTTPClientError) == .connectionClosed
+                    if stale, !fresh, canRetryStale, attempt == 1 {
+                        continue
+                    }
+                    throw error
+                }
+                let response = HTTPClientStreamingResponse(
+                    status: h3Head.status,
+                    headerFields: h3Head.headerFields
+                ) {
+                    try await channel.next()
+                }
+                do {
+                    let result = try await handler(response)
+                    if !channel.isComplete {
+                        await driver.cancelStream(streamID)
+                    }
+                    return result
+                }
+                catch {
+                    await driver.cancelStream(streamID)
+                    throw error
+                }
             }
             if case .http2(let driver, let fresh) = acquired {
                 let wireRequest = preparedRequest(
@@ -238,6 +277,11 @@ public final class HTTPClient: Sendable {
             let raw = try await perform(request, body: currentBody, origin: origin)
             let status = raw.head.response.status
             let fields = raw.head.response.headerFields
+            if origin.isSecure, let altSvcName = HTTPFieldName("alt-svc"),
+                let altSvcVal = fields[altSvcName]
+            {
+                await pool.observeAltSvc(altSvcVal, for: origin)
+            }
             // RFC 9110 §15.4: 303 converts any non-HEAD method to GET with body stripped;
             // 301/302/307/308 follow for GET/HEAD, and 307/308 preserve method+body for all methods.
             let is303 = status.code == 303
@@ -372,6 +416,27 @@ public final class HTTPClient: Sendable {
                 try await self.pool.acquire(origin)
             }
             switch acquired {
+                case .http3(let driver, let fresh):
+                    do {
+                        let res = try await driver.exchange(
+                            wireRequest,
+                            body: body,
+                            maxBodyBytes: limits.maxBodySize
+                        )
+                        let head: ResponseHead = (
+                            response: HTTPResponse(status: res.status, headerFields: res.headers),
+                            version: HTTPVersion(major: 3, minor: 0),
+                            framing: .none
+                        )
+                        return HTTPClientConnection.RawResponse(head: head, body: res.body)
+                    }
+                    catch {
+                        let stale = (error as? HTTPClientError) == .connectionClosed
+                        if stale, !fresh, idempotent, attempt == 1 {
+                            continue
+                        }
+                        throw error
+                    }
                 case .http2(let driver, let fresh):
                     do {
                         let res = try await driver.exchange(

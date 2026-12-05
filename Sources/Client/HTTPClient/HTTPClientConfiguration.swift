@@ -60,6 +60,10 @@ public struct HTTPClientConfiguration: Sendable {
     /// Preferred HTTP wire protocols in order of preference (default: HTTP/2 over TLS ALPN,
     /// falling back transparently to HTTP/1.1). Add `.http3` to enable HTTP/3 over QUIC.
     public var preferredProtocols: [HTTPClientProtocol] = [.http2, .http1_1]
+    /// Optional QUIC client dialer used when `.http3` is in ``preferredProtocols``.
+    /// On Apple platforms (`macOS 26+`), defaults to ``NetworkQUICClientDialer`` when `nil` and
+    /// `.http3` is enabled; custom or portable Linux QUIC dialers may also be injected here.
+    public var quicDialer: (any QUICClientDialer)?
 
     /// Creates the default configuration.
     public init() {
