@@ -47,47 +47,48 @@ struct SSEAndEndpointPolicyTests {
 
     @Test
     func `HTTPEndpointPolicy allows https anywhere and http with credentials only on loopback`() {
-        #expect(
-            HTTPEndpointPolicy.refusal(
-                scheme: "https", host: "api.example.com", carriesCredential: true) == nil)
-        #expect(
-            HTTPEndpointPolicy.refusal(scheme: "http", host: "localhost", carriesCredential: true)
-                == nil)
-        #expect(
-            HTTPEndpointPolicy.refusal(scheme: "http", host: "127.0.0.1", carriesCredential: true)
-                == nil)
-        #expect(
-            HTTPEndpointPolicy.refusal(scheme: "http", host: "::1", carriesCredential: true) == nil)
-        #expect(
-            HTTPEndpointPolicy.refusal(
-                scheme: "http", host: "api.example.com", carriesCredential: false) == nil)
-        #expect(
-            HTTPEndpointPolicy.refusal(
-                scheme: "http", host: "api.example.com", carriesCredential: true) != nil)
-        #expect(
-            HTTPEndpointPolicy.refusal(scheme: "ftp", host: "example.com", carriesCredential: false)
-                != nil)
-        #expect(
-            HTTPEndpointPolicy.refusal(scheme: nil, host: "example.com", carriesCredential: false)
-                != nil)
+        let allowed: [(String?, String?, Bool)] = [
+            ("https", "api.example.com", true),
+            ("http", "localhost", true),
+            ("http", "127.0.0.1", true),
+            ("http", "::1", true),
+            ("http", "api.example.com", false)
+        ]
+        for (scheme, host, cred) in allowed {
+            #expect(
+                HTTPEndpointPolicy.refusal(scheme: scheme, host: host, carriesCredential: cred)
+                    == nil)
+        }
+        let refused: [(String?, String?, Bool)] = [
+            ("http", "api.example.com", true),
+            ("ftp", "example.com", false),
+            (nil, "example.com", false)
+        ]
+        for (scheme, host, cred) in refused {
+            #expect(
+                HTTPEndpointPolicy.refusal(scheme: scheme, host: host, carriesCredential: cred)
+                    != nil)
+        }
     }
 
     @Test
     func
         `HTTPEndpointPolicy classifies RFC 6890 non-global IP literals (incl. NAT64, site-local, IPv4-compatible)`()
     {
-        for literal in [
+        let inward = [
             "127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "192.168.1.1", "172.16.0.1",
             "::1", "[fe80::1]", "fe80::1%en0", "fec0::1", "fc00::1", "::ffff:127.0.0.1",
             "64:ff9b::a9fe:a9fe", "::127.0.0.1", "2001:db8::1", "[0:0:0:0:0:ffff:169.254.169.254]"
-        ] {
+        ]
+        for literal in inward {
             #expect(HTTPEndpointPolicy.isInwardAddress(literal), "\(literal)")
         }
-        for pub in [
-            "8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8", "64:ff9b::808:808", "localhost",
-            "api.example.com", ""
-        ] {
-            #expect(!HTTPEndpointPolicy.isInwardAddress(pub), "\(pub)")
+        let publicOrHostname = [
+            "8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8", "64:ff9b::808:808",
+            "localhost", "api.example.com", ""
+        ]
+        for candidate in publicOrHostname {
+            #expect(!HTTPEndpointPolicy.isInwardAddress(candidate), "\(candidate)")
         }
     }
 }
