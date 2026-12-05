@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup · Install Swift
-        uses: g-cqd/swift-ci/setup-swift@97c75405f7b4464271fc3e4198ff993b7513c86f # swift-ci 97c7540
+        uses: g-cqd/swift-ci/setup-swift@9b66c7f4af1708fbc89e2b3a71827f384bc65c74 # swift-ci 9b66c7f
         with:
           swift-version: "6.4.1"
 
@@ -219,5 +219,6 @@ jobs:
           git add Benchmarking/Bench/RESULTS-CI.md
           if ! git diff --cached --quiet; then
             git commit -m "bench(ci): update comparative results for ${GITHUB_SHA:0:7} [skip ci]"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi

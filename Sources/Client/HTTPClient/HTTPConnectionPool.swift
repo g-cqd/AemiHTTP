@@ -80,9 +80,10 @@ actor HTTPConnectionPool {
             }
         }
         do {
+            let anchors = origin.scheme == .https ? trustAnchors() : nil
             let connection = try await HTTPClientConnection.open(
                 origin: origin,
-                anchors: trustAnchors(),
+                anchors: anchors,
                 addressFilter: configuration.connectAddressFilter
             )
             return (connection, true)

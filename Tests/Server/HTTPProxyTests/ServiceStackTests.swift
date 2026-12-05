@@ -46,7 +46,6 @@ struct ServiceStackTests {
         let runtime = ServiceStackRuntime { _ in
             // quiet test logger
         }
-        defer { Task { await runtime.shutdown(within: .seconds(2)) } }
 
         let v1 = ServiceStack(
             sites: [
@@ -61,7 +60,6 @@ struct ServiceStackTests {
         let edgePort = try await waitForBoundPort(runtime: runtime, site: "web")
 
         let client = HTTPClient()
-        defer { Task { await client.shutdown() } }
 
         let r1 = try await client.get("http://127.0.0.1:\(edgePort)/who")
         #expect(String(bytes: r1.body, encoding: .utf8) == "backend-A")
@@ -89,6 +87,8 @@ struct ServiceStackTests {
         try await runtime.apply(v2)
         let r2 = try await client.get("http://127.0.0.1:\(edgePort)/who")
         #expect(String(bytes: r2.body, encoding: .utf8) == "backend-B")
+        await client.shutdown()
+        await runtime.shutdown(within: .seconds(2))
     }
 
     @Test("ProcessSupervisor spawns multi-instance workers with portEnvVar and reconciles cleanly")
