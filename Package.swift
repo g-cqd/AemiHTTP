@@ -126,6 +126,7 @@ let package = Package(
     products: [
         .library(name: "AemiHTTP", targets: ["AemiHTTP"]),
         .library(name: "HTTPCore", targets: ["HTTPCore"]),
+        .library(name: "HTTPClientSeam", targets: ["HTTPClientSeam"]),
         .library(name: "HTTPConcurrency", targets: ["HTTPConcurrency"]),
         .library(name: "HTTPDeflate", targets: ["HTTPDeflate"]),
         .library(name: "HTTPZstd", targets: ["HTTPZstd"]),
@@ -172,6 +173,11 @@ let package = Package(
                 .product(name: "AemiKernel", package: "Aemi")
             ],
             path: "Sources/Core/HTTPCore"
+        ),
+        .target(
+            name: "HTTPClientSeam",
+            dependencies: ["HTTPCore"],
+            path: "Sources/Client/HTTPClientSeam"
         ),
         .testTarget(
             name: "HTTPCoreTests",

@@ -71,4 +71,23 @@ struct SSEAndEndpointPolicyTests {
             HTTPEndpointPolicy.refusal(scheme: nil, host: "example.com", carriesCredential: false)
                 != nil)
     }
+
+    @Test
+    func `HTTPEndpointPolicy classifies RFC 6890 non-global IP literals and localhost`() {
+        #expect(HTTPEndpointPolicy.isInwardAddress("localhost"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("sub.localhost"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("127.0.0.1"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("10.0.0.1"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("169.254.169.254"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("100.64.0.1"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("192.168.1.1"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("172.16.0.1"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("::1"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("[fe80::1]"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("fc00::1"))
+        #expect(HTTPEndpointPolicy.isInwardAddress("::ffff:127.0.0.1"))
+        #expect(!HTTPEndpointPolicy.isInwardAddress("8.8.8.8"))
+        #expect(!HTTPEndpointPolicy.isInwardAddress("2606:4700:4700::1111"))
+        #expect(!HTTPEndpointPolicy.isInwardAddress("api.example.com"))
+    }
 }
