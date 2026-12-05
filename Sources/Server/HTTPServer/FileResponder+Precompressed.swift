@@ -68,14 +68,6 @@ extension FileResponder {
         return (sidecar, coding.rawValue)
     }
 
-    /// Whether to seek a precompressed sibling for `name`, skipping already-compressed media types.
-    ///
-    /// This is also what decides `Vary: Accept-Encoding`: a resource no sidecar will ever be sought
-    /// for is not negotiated, and claiming otherwise only fragments every downstream cache key.
-    static func isCompressible(_ name: Substring) -> Bool {
-        isCompressibleContentType(contentType(name))
-    }
-
     /// Whether a resolved `Content-Type` string is eligible for precompressed sidecar negotiation.
     static func isCompressibleContentType(_ contentType: String) -> Bool {
         let lower = contentType.lowercased()
