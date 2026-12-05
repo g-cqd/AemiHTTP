@@ -1,6 +1,6 @@
 # AemiHTTP
 
-A from-scratch, **SwiftNIO-free** HTTP/1.1, HTTP/2, and HTTP/3 server and HTTP/1.1 (+ TLS 1.3) client library for Apple platforms and Linux, written in Swift 6. On Apple platforms it runs directly on **Network.framework**; on Linux it runs on an **`epoll`** backbone with a portable TLS path (HTTP/3 is Apple-only).
+A from-scratch, **SwiftNIO-free** HTTP/1.1, HTTP/2, and HTTP/3 server & client library for Apple platforms and Linux, written in Swift 6. On Apple platforms it runs on **Network.framework**; on Linux it runs on **`epoll`**, in-house **TLS 1.3** (`HTTPTLS`), and portable **QUIC v1** (`HTTPQUIC`).
 
 ## Quick Start
 
@@ -20,7 +20,7 @@ try await server.listen(host: "127.0.0.1", port: 8080)
 
 - **Protocols:** HTTP/1.1 (RFC 9112), HTTP/2 (RFC 9113, HPACK, priorities, flood defenses), HTTP/3 / QUIC (RFC 9114, QPACK, WebSocket over H3 / RFC 9220).
 - **Server & middleware:** Result-builder routing DSL, compression, caching, sessions, CORS, rate limiting, `problem+json`, timeouts, route-scoped WebSocket broadcast hub, streaming request/response bodies, mutual TLS, zero-copy `sendfile(2)` static files, and hot certificate/responder reload.
-- **Modular products:** `AemiHTTP` (umbrella), `HTTPCore` (Foundation-free RFC parsers, SSE decoder, endpoint policy), `HTTPClientSeam` (lightweight streaming request/response seam), `HTTPClient`, `HTTPServer`, `HTTPTransport`, `HTTPTestSupport`.
+- **Modular products:** `AemiHTTP` (umbrella), `HTTPCore`, `HTTPClientSeam`, `HTTPClient` (HTTP/1.1, HTTP/2 ALPN multiplexing, HTTP/3 + `Alt-Svc`), `HTTPServer`, `HTTP1`, `HTTP2`, `HTTP3`, `HTTPQUIC` (RFC 9000/9001 portable QUIC v1), `HTTPTLS`, `HTTPTransport`, `HTTPTestSupport`.
 
 ## Why
 

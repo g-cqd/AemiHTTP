@@ -13,16 +13,13 @@ internal import HTTP2
 internal import HTTPCore
 
 /// A multiplexed, concurrently shared HTTP/2 connection to one origin.
-actor HTTP2ClientDriver {
-    struct StreamHead: Sendable {
-        let status: HTTPStatus
-        let headerFields: HTTPFields
-    }
+actor HTTP2ClientDriver: MultiplexedClientDriver {
+    typealias StreamID = HTTP2StreamID
 
     private struct StreamState {
-        var headContinuation: CheckedContinuation<StreamHead, any Error>?
+        var headContinuation: CheckedContinuation<MultiplexedStreamHead, any Error>?
         var channel: PullChunkChannel
-        var receivedHead: StreamHead?
+        var receivedHead: MultiplexedStreamHead?
         var finished = false
     }
 
@@ -65,33 +62,6 @@ actor HTTP2ClientDriver {
         streams.count
     }
 
-    /// Performs a complete buffered HTTP/2 request/response exchange on a newly allocated stream.
-    func exchange(
-        _ request: HTTPRequest,
-        body: [UInt8],
-        maxBodyBytes: Int
-    ) async throws -> (status: HTTPStatus, headers: HTTPFields, body: [UInt8]) {
-        let (streamID, head, channel) = try await startStream(
-            request: request,
-            body: body.isEmpty ? .empty : .bytes(body)
-        )
-        var collected: [UInt8] = []
-        do {
-            while let chunk = try await channel.next() {
-                guard collected.count <= maxBodyBytes - chunk.count else {
-                    await cancelStream(streamID)
-                    throw HTTPClientError.responseTooLarge(limit: maxBodyBytes)
-                }
-                collected.append(contentsOf: chunk)
-            }
-        }
-        catch {
-            await cancelStream(streamID)
-            throw error
-        }
-        return (head.status, head.headerFields, collected)
-    }
-
     /// Opens an HTTP/2 stream, transmits `request` + `body` (buffered or streamed), and suspends
     /// until the server's final response headers arrive.
     func startStream(
@@ -99,7 +69,7 @@ actor HTTP2ClientDriver {
         body: HTTPClientBody
     ) async throws -> (
         streamID: HTTP2StreamID,
-        head: StreamHead,
+        head: MultiplexedStreamHead,
         channel: PullChunkChannel
     ) {
         guard !isClosed, engine.canOpenStream else {
@@ -133,7 +103,7 @@ actor HTTP2ClientDriver {
             }
         }
 
-        let head: StreamHead = try await withTaskCancellationHandler {
+        let head: MultiplexedStreamHead = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard var state = streams[streamID] else {
                     continuation.resume(throwing: terminalError)
@@ -234,7 +204,7 @@ actor HTTP2ClientDriver {
             switch event {
                 case .responseHead(let id, let status, let headers):
                     guard var state = streams[id] else { continue }
-                    let head = StreamHead(status: status, headerFields: headers)
+                    let head = MultiplexedStreamHead(status: status, headerFields: headers)
                     state.receivedHead = head
                     let cont = state.headContinuation
                     state.headContinuation = nil

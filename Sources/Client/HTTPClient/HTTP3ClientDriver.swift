@@ -14,17 +14,14 @@ internal import HTTPCore
 internal import HTTPTransport
 
 /// A multiplexed, concurrently shared HTTP/3 connection over a ``QUICConnection``.
-actor HTTP3ClientDriver {
-    struct StreamHead: Sendable {
-        let status: HTTPStatus
-        let headerFields: HTTPFields
-    }
+actor HTTP3ClientDriver: MultiplexedClientDriver {
+    typealias StreamID = QUICStreamID
 
     private struct StreamState {
         let quicStream: any QUICStream
-        var headContinuation: CheckedContinuation<StreamHead, any Error>?
+        var headContinuation: CheckedContinuation<MultiplexedStreamHead, any Error>?
         var channel: PullChunkChannel
-        var receivedHead: StreamHead?
+        var receivedHead: MultiplexedStreamHead?
         var finished = false
     }
 
@@ -67,38 +64,13 @@ actor HTTP3ClientDriver {
         streams.count
     }
 
-    /// Performs a complete buffered HTTP/3 request/response exchange on a fresh QUIC bidi stream.
-    func exchange(
-        _ request: HTTPRequest,
-        body: [UInt8],
-        maxBodyBytes: Int
-    ) async throws -> (status: HTTPStatus, headers: HTTPFields, body: [UInt8]) {
-        let (streamID, head, channel) = try await startStream(
-            request: request,
-            body: body.isEmpty ? .empty : .bytes(body)
-        )
-        var collected: [UInt8] = []
-        do {
-            while let chunk = try await channel.next() {
-                guard collected.count <= maxBodyBytes - chunk.count else {
-                    await cancelStream(streamID)
-                    throw HTTPClientError.responseTooLarge(limit: maxBodyBytes)
-                }
-                collected.append(contentsOf: chunk)
-            }
-        }
-        catch {
-            await cancelStream(streamID)
-            throw error
-        }
-        return (head.status, head.headerFields, collected)
-    }
-
     /// Opens a QUIC bidirectional stream, sends the HTTP/3 request + body, and waits for response headers.
     func startStream(
         request: HTTPRequest,
         body: HTTPClientBody
-    ) async throws -> (streamID: QUICStreamID, head: StreamHead, channel: PullChunkChannel) {
+    ) async throws -> (
+        streamID: QUICStreamID, head: MultiplexedStreamHead, channel: PullChunkChannel
+    ) {
         guard !isClosed, engine.canOpenStream else {
             throw HTTPClientError.connectionClosed
         }
@@ -141,7 +113,7 @@ actor HTTP3ClientDriver {
             }
         }
 
-        let head: StreamHead = try await withTaskCancellationHandler {
+        let head: MultiplexedStreamHead = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard var state = streams[streamID] else {
                     continuation.resume(throwing: terminalError)
@@ -278,7 +250,7 @@ actor HTTP3ClientDriver {
             switch event {
                 case .responseHead(let id, let status, let headers):
                     guard var state = streams[id] else { continue }
-                    let head = StreamHead(status: status, headerFields: headers)
+                    let head = MultiplexedStreamHead(status: status, headerFields: headers)
                     state.receivedHead = head
                     let cont = state.headContinuation
                     state.headContinuation = nil

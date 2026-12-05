@@ -21,6 +21,9 @@ extension TLSClientConnection {
             }
             selectedAlpn = alpn
         }
+        if let peerParams = extensions.quicTransportParameters {
+            peerQUICTransportParameters = peerParams
+        }
         if let limit = extensions.recordSizeLimit {
             peerRecordSizeLimit = limit
             record.maxOutboundFragmentLength = max(1, limit - 1)  // RFC 8449 §4: minus content type
@@ -150,13 +153,21 @@ extension TLSClientConnection {
         let finished = TLSFinishedCodec.finished(verifyData: verifyData)
         transcript?.append(finished)
         flight.append(contentsOf: finished)
-        try emit(handshake: flight)
-        do {
-            try record.installReadKeys(suite: suite, trafficSecret: application.server)
-            try record.installWriteKeys(suite: suite, trafficSecret: application.client)
+        if configuration.quicTransportParameters != nil {
+            quicOutboundFlights.append((level: 2, bytes: flight))
+            quicApplicationSecrets = (
+                suite: suite, client: application.client, server: application.server
+            )
         }
-        catch {
-            throw .record(error)
+        else {
+            try emit(handshake: flight)
+            do {
+                try record.installReadKeys(suite: suite, trafficSecret: application.server)
+                try record.installWriteKeys(suite: suite, trafficSecret: application.client)
+            }
+            catch {
+                throw .record(error)
+            }
         }
     }
 

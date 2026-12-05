@@ -138,6 +138,7 @@ let package = Package(
         .library(name: "WebSocket", targets: ["WebSocket"]),
         .library(name: "HTTPTLS", targets: ["HTTPTLS"]),
         .library(name: "HTTPTLSRSA", targets: ["HTTPTLSRSA"]),
+        .library(name: "HTTPQUIC", targets: ["HTTPQUIC"]),
         .library(name: "HTTPTransport", targets: ["HTTPTransport"]),
         .library(name: "HTTPServer", targets: ["HTTPServer"]),
         .library(name: "HTTPClient", targets: ["HTTPClient"]),
@@ -329,6 +330,24 @@ let package = Package(
             ],
             path: "Sources/Protocols/HTTPTLSRSA"
         ),
+        .target(
+            name: "HTTPQUIC",
+            dependencies: [
+                "HTTPCore",
+                "HTTPTLS",
+                "HTTPTLSRSA",
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "_CryptoExtras", package: "swift-crypto")
+            ],
+            path: "Sources/Protocols/HTTPQUIC"
+        ),
+        .testTarget(
+            name: "HTTPQUICTests",
+            dependencies: [
+                "HTTPQUIC", "HTTPCore", "HTTPTLS", .product(name: "Crypto", package: "swift-crypto")
+            ],
+            path: "Tests/Protocols/HTTPQUICTests"
+        ),
         .testTarget(
             name: "HTTPTLSTests",
             dependencies: [
@@ -375,7 +394,8 @@ let package = Package(
         .target(
             name: "HTTPClient",
             dependencies: [
-                "HTTPCore", "HTTP1", "HTTP2", "HTTP3", "HTTPTLS", "HTTPTLSRSA", "HTTPTransport",
+                "HTTPCore", "HTTP1", "HTTP2", "HTTP3", "HTTPQUIC", "HTTPTLS", "HTTPTLSRSA",
+                "HTTPTransport",
                 "HTTPDeflate",
                 "HTTPZstd", "HTTPConcurrency"
             ],

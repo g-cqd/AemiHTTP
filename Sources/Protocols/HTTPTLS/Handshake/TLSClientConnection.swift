@@ -35,6 +35,15 @@ public struct TLSClientConnection: Sendable {
     var selectedSuite: TLSCipherSuite?
     var selectedAlpn: String?
     var peerRecordSizeLimit: Int?
+    /// Server's raw `quic_transport_parameters` (RFC 9001 §8.2) once EncryptedExtensions arrives.
+    public internal(set) var peerQUICTransportParameters: [UInt8]?
+    /// Outbound raw TLS handshake messages keyed by QUIC encryption level (`0=Initial`, `2=Handshake`).
+    var quicOutboundFlights: [(level: Int, bytes: [UInt8])] = []
+    /// Derived TLS 1.3 secrets for QUIC packet protection (RFC 9001 §5).
+    public internal(set) var quicHandshakeSecrets:
+        (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
+    public internal(set) var quicApplicationSecrets:
+        (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
     var usedHelloRetry = false
     var serverRequestedClientCertificate = false
     var serverCertificateChain: [[UInt8]] = []
@@ -81,7 +90,8 @@ public struct TLSClientConnection: Sendable {
         }
         clientRandom = configuration.entropy.serverRandom()
         sessionID =
-            configuration.middleboxCompatibilityMode
+            (configuration.middleboxCompatibilityMode
+                && configuration.quicTransportParameters == nil)
             ? configuration.entropy.serverRandom() : []
         // Offer the primary group plus a classical fallback share when the primary is a hybrid
         // post-quantum group (matches Chrome/Safari/Firefox/Go: 1-RTT against both PQC and
@@ -100,7 +110,12 @@ public struct TLSClientConnection: Sendable {
         }
         let hello = try clientHello(cookie: nil)
         clientHello1Raw = hello
-        try emit(handshake: hello)
+        if configuration.quicTransportParameters != nil {
+            quicOutboundFlights.append((level: 0, bytes: hello))
+        }
+        else {
+            try emit(handshake: hello)
+        }
         state = .expectingServerHello
     }
 
@@ -195,5 +210,32 @@ public struct TLSClientConnection: Sendable {
             return nil
         }
         return candidate
+    }
+}
+
+extension TLSClientConnection {
+    /// Drains queued raw TLS handshake bytes (without TLS record framing) tagged with QUIC encryption
+    /// level (`0` = Initial, `2` = Handshake) for transmission in QUIC `CRYPTO` frames (RFC 9001 §4).
+    public mutating func drainQUICHandshakeFlights() -> [(level: Int, bytes: [UInt8])] {
+        var out: [(level: Int, bytes: [UInt8])] = []
+        swap(&out, &quicOutboundFlights)
+        return out
+    }
+
+    /// Feeds raw TLS handshake bytes received inside a QUIC `CRYPTO` frame (RFC 9001 §4.1.3).
+    public mutating func receiveQUICCrypto(
+        _ bytes: [UInt8]
+    ) async throws(TLSHandshakeError) -> [TLSClientEvent] {
+        guard state != .closed, state != .idle else {
+            throw .connectionClosed
+        }
+        var events: [TLSClientEvent] = []
+        do {
+            try await handle(.handshake(bytes), into: &events)
+            return events
+        }
+        catch {
+            throw fail(error)
+        }
     }
 }

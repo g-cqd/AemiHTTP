@@ -19,6 +19,10 @@ actor HTTPClientConnection {
     let origin: HTTPOrigin
     private let transport: any TransportConnection
     private var tls: TLSClientConnection?
+    private let usesTLS: Bool
+    private var tlsWaiters: [CheckedContinuation<Void, Never>] = []
+    private var sendBusy = false
+    private var sendWaiters: [CheckedContinuation<Void, Never>] = []
     /// Decrypted (or cleartext) inbound octets not yet consumed by the message parser.
     private(set) var plaintext: [UInt8] = []
     /// The peer sent EOF / `close_notify`.
@@ -37,6 +41,7 @@ actor HTTPClientConnection {
         self.origin = origin
         self.transport = transport
         self.tls = tls
+        self.usesTLS = tls != nil
     }
 
     /// Dials `origin` and, for `https`, completes the TLS 1.3 handshake (SNI + certificate + SAN check).
@@ -121,17 +126,66 @@ actor HTTPClientConnection {
         }
     }
 
-    /// Sends `bytes` (encrypting them on TLS connections).
+    /// Serializes wire writes so encrypted TLS 1.3 records always leave the socket in strict
+    /// sequence-number order, even under concurrent HTTP/2 stream multiplexing.
+    private func sendOrdered(_ wire: [UInt8]) async throws {
+        while sendBusy {
+            await withCheckedContinuation { sendWaiters.append($0) }
+        }
+        sendBusy = true
+        defer {
+            sendBusy = false
+            if !sendWaiters.isEmpty { sendWaiters.removeFirst().resume() }
+        }
+        try await transport.send(wire)
+    }
+
+    private func checkoutTLS() async -> TLSClientConnection? {
+        guard usesTLS else { return nil }
+        while tls == nil {
+            await withCheckedContinuation { tlsWaiters.append($0) }
+        }
+        let session = tls
+        tls = nil
+        return session
+    }
+
+    private func returnTLS(_ session: TLSClientConnection) {
+        tls = session
+        if !tlsWaiters.isEmpty { tlsWaiters.removeFirst().resume() }
+    }
+
+    /// Sends `bytes` (encrypting them on TLS connections in strict sequence-number order).
     func write(_ bytes: [UInt8]) async throws {
         do {
-            if var session = tls {
-                try session.send(applicationData: bytes)
-                tls = session
-                try await transport.send(session.outboundBytes())
-                tls = session
+            if usesTLS {
+                while sendBusy {
+                    await withCheckedContinuation { sendWaiters.append($0) }
+                }
+                sendBusy = true
+                defer {
+                    sendBusy = false
+                    if !sendWaiters.isEmpty { sendWaiters.removeFirst().resume() }
+                }
+                guard var session = await checkoutTLS() else {
+                    throw HTTPClientError.connectionClosed
+                }
+                let wire: [UInt8]
+                do {
+                    try session.send(applicationData: bytes)
+                    wire = session.outboundBytes()
+                }
+                catch {
+                    returnTLS(session)
+                    throw error
+                }
+                returnTLS(session)
+                if !wire.isEmpty {
+                    try await transport.send(wire)
+                }
             }
             else {
-                try await transport.send(bytes)
+                try await sendOrdered(bytes)
             }
         }
         catch {
@@ -158,11 +212,14 @@ actor HTTPClientConnection {
                 reachedEOF = true
                 break
             }
-            guard var session = tls else {
+            guard usesTLS else {
                 plaintext.append(contentsOf: bytes)
                 return true
             }
-            tls = nil
+            guard var session = await checkoutTLS() else {
+                isReusable = false
+                return false
+            }
             let before = plaintext.count
             do {
                 for event in try await session.receive(bytes) {
@@ -177,14 +234,14 @@ actor HTTPClientConnection {
                 }
             }
             catch {
-                tls = session
+                returnTLS(session)
                 isReusable = false
                 throw HTTPClientError.tlsFailed("\(origin.host): \(error)")
             }
             let flight = session.outboundBytes()  // KeyUpdate responses
-            tls = session
+            returnTLS(session)
             if !flight.isEmpty {
-                try? await transport.send(flight)
+                try? await sendOrdered(flight)
             }
             if plaintext.count > before {
                 return true

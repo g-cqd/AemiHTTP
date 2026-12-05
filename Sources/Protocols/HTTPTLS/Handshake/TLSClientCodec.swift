@@ -41,6 +41,7 @@ enum TLSClientCodec {
     struct ParsedEncryptedExtensions: Sendable, Equatable {
         var alpnProtocol: String?
         var recordSizeLimit: Int?
+        var quicTransportParameters: [UInt8]?
     }
 
     /// Encodes a TLS 1.3 `ClientHello` (§4.1.2).
@@ -90,6 +91,9 @@ enum TLSClientCodec {
         }
         ext.extensionField(.pskKeyExchangeModes) { modes in
             modes.vector8 { $0.u8(TLSClientHello.pskDheKeMode) }
+        }
+        if let quicParams = configuration.quicTransportParameters {
+            ext.extensionField(.quicTransportParameters) { $0.raw(quicParams) }
         }
         ext.extensionField(.keyShare) { shares in
             shares.vector16 { list in
@@ -188,6 +192,10 @@ enum TLSClientCodec {
                         throw .malformed("ALPN protocol is not UTF-8")
                     }
                     parsed.alpnProtocol = name
+                case .quicTransportParameters:
+                    parsed.quicTransportParameters = Array(
+                        try ext.slice(
+                            ext.remaining, "EncryptedExtensions.quic_transport_parameters"))
                 case .recordSizeLimit:
                     let limit = Int(try ext.u16("EncryptedExtensions.record_size_limit"))
                     guard limit >= 64 else {

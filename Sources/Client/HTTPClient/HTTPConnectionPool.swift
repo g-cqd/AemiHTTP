@@ -67,7 +67,7 @@ actor HTTPConnectionPool {
         #if canImport(Network)
             return NetworkQUICClientDialer()
         #else
-            return nil
+            return PortableQUICClientDialer(trustAnchors: trustAnchors())
         #endif
     }
 
@@ -258,34 +258,14 @@ actor HTTPConnectionPool {
 
     private func findReadyH3Driver(for origin: HTTPOrigin) async -> HTTP3ClientDriver? {
         guard let drivers = origins[origin]?.h3Drivers, !drivers.isEmpty else { return nil }
-        var live: [HTTP3ClientDriver] = []
-        var chosen: HTTP3ClientDriver?
-        for driver in drivers {
-            if await driver.canOpenStream {
-                live.append(driver)
-                if chosen == nil { chosen = driver }
-            }
-            else if await driver.activeStreams > 0 {
-                live.append(driver)
-            }
-        }
+        let (chosen, live) = await selectReadyDriver(from: drivers)
         origins[origin]?.h3Drivers = live
         return chosen
     }
 
     private func findReadyH2Driver(for origin: HTTPOrigin) async -> HTTP2ClientDriver? {
         guard let drivers = origins[origin]?.h2Drivers, !drivers.isEmpty else { return nil }
-        var live: [HTTP2ClientDriver] = []
-        var chosen: HTTP2ClientDriver?
-        for driver in drivers {
-            if await driver.canOpenStream {
-                live.append(driver)
-                if chosen == nil { chosen = driver }
-            }
-            else if await driver.activeStreams > 0 {
-                live.append(driver)
-            }
-        }
+        let (chosen, live) = await selectReadyDriver(from: drivers)
         origins[origin]?.h2Drivers = live
         return chosen
     }

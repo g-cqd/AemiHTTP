@@ -1,6 +1,4 @@
 internal import HTTP1
-internal import HTTP2
-internal import HTTP3
 internal import HTTPConcurrency
 public import HTTPCore
 
@@ -101,78 +99,38 @@ public final class HTTPClient: Sendable {
                 try await self.pool.acquire(origin)
             }
             if case .http3(let driver, let fresh) = acquired {
-                let wireRequest = preparedRequest(
-                    request, origin: origin, forBufferedExchange: false)
-                let (streamID, h3Head, channel):
-                    (
-                        QUICStreamID, HTTP3ClientDriver.StreamHead, PullChunkChannel
-                    )
                 do {
-                    (streamID, h3Head, channel) = try await driver.startStream(
-                        request: wireRequest,
-                        body: body
+                    return try await driver.withStreamingResponse(
+                        request: preparedRequest(
+                            request, origin: origin, forBufferedExchange: false),
+                        body: body,
+                        handler
                     )
                 }
                 catch {
-                    let stale = (error as? HTTPClientError) == .connectionClosed
-                    if stale, !fresh, canRetryStale, attempt == 1 {
+                    if (error as? HTTPClientError) == .connectionClosed, !fresh, canRetryStale,
+                        attempt == 1
+                    {
                         continue
                     }
-                    throw error
-                }
-                let response = HTTPClientStreamingResponse(
-                    status: h3Head.status,
-                    headerFields: h3Head.headerFields
-                ) {
-                    try await channel.next()
-                }
-                do {
-                    let result = try await handler(response)
-                    if !channel.isComplete {
-                        await driver.cancelStream(streamID)
-                    }
-                    return result
-                }
-                catch {
-                    await driver.cancelStream(streamID)
                     throw error
                 }
             }
             if case .http2(let driver, let fresh) = acquired {
-                let wireRequest = preparedRequest(
-                    request, origin: origin, forBufferedExchange: false)
-                let (streamID, h2Head, channel):
-                    (
-                        HTTP2StreamID, HTTP2ClientDriver.StreamHead, PullChunkChannel
-                    )
                 do {
-                    (streamID, h2Head, channel) = try await driver.startStream(
-                        request: wireRequest,
-                        body: body
+                    return try await driver.withStreamingResponse(
+                        request: preparedRequest(
+                            request, origin: origin, forBufferedExchange: false),
+                        body: body,
+                        handler
                     )
                 }
                 catch {
-                    let stale = (error as? HTTPClientError) == .connectionClosed
-                    if stale, !fresh, canRetryStale, attempt == 1 {
+                    if (error as? HTTPClientError) == .connectionClosed, !fresh, canRetryStale,
+                        attempt == 1
+                    {
                         continue
                     }
-                    throw error
-                }
-                let response = HTTPClientStreamingResponse(
-                    status: h2Head.status,
-                    headerFields: h2Head.headerFields
-                ) {
-                    try await channel.next()
-                }
-                do {
-                    let result = try await handler(response)
-                    if !channel.isComplete {
-                        await driver.cancelStream(streamID)
-                    }
-                    return result
-                }
-                catch {
-                    await driver.cancelStream(streamID)
                     throw error
                 }
             }
@@ -402,6 +360,21 @@ public final class HTTPClient: Sendable {
         )
     }
 
+    private func performMultiplexed<D: MultiplexedClientDriver>(
+        driver: D,
+        version: HTTPVersion,
+        request: HTTPRequest,
+        body: [UInt8]
+    ) async throws -> HTTPClientConnection.RawResponse {
+        let res = try await driver.exchange(request, body: body, maxBodyBytes: limits.maxBodySize)
+        let head: ResponseHead = (
+            response: HTTPResponse(status: res.status, headerFields: res.headers),
+            version: version,
+            framing: .none
+        )
+        return HTTPClientConnection.RawResponse(head: head, body: res.body)
+    }
+
     private func perform(
         _ request: HTTPRequest,
         body: [UInt8],
@@ -418,42 +391,34 @@ public final class HTTPClient: Sendable {
             switch acquired {
                 case .http3(let driver, let fresh):
                     do {
-                        let res = try await driver.exchange(
-                            wireRequest,
-                            body: body,
-                            maxBodyBytes: limits.maxBodySize
-                        )
-                        let head: ResponseHead = (
-                            response: HTTPResponse(status: res.status, headerFields: res.headers),
+                        return try await performMultiplexed(
+                            driver: driver,
                             version: HTTPVersion(major: 3, minor: 0),
-                            framing: .none
+                            request: wireRequest,
+                            body: body
                         )
-                        return HTTPClientConnection.RawResponse(head: head, body: res.body)
                     }
                     catch {
-                        let stale = (error as? HTTPClientError) == .connectionClosed
-                        if stale, !fresh, idempotent, attempt == 1 {
+                        if (error as? HTTPClientError) == .connectionClosed, !fresh, idempotent,
+                            attempt == 1
+                        {
                             continue
                         }
                         throw error
                     }
                 case .http2(let driver, let fresh):
                     do {
-                        let res = try await driver.exchange(
-                            wireRequest,
-                            body: body,
-                            maxBodyBytes: limits.maxBodySize
-                        )
-                        let head: ResponseHead = (
-                            response: HTTPResponse(status: res.status, headerFields: res.headers),
+                        return try await performMultiplexed(
+                            driver: driver,
                             version: HTTPVersion(major: 2, minor: 0),
-                            framing: .none
+                            request: wireRequest,
+                            body: body
                         )
-                        return HTTPClientConnection.RawResponse(head: head, body: res.body)
                     }
                     catch {
-                        let stale = (error as? HTTPClientError) == .connectionClosed
-                        if stale, !fresh, idempotent, attempt == 1 {
+                        if (error as? HTTPClientError) == .connectionClosed, !fresh, idempotent,
+                            attempt == 1
+                        {
                             continue
                         }
                         throw error

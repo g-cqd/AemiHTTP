@@ -70,11 +70,13 @@ public struct TLSExtensionType: RawRepresentable, Sendable, Equatable, Hashable 
     public static let signatureAlgorithmsCert = Self(rawValue: 50)
     /// `key_share(51)` (§4.2.8; CH, SH, HRR).
     public static let keyShare = Self(rawValue: 51)
+    /// `quic_transport_parameters(57)` (RFC 9001 §8.2; CH, EE).
+    public static let quicTransportParameters = Self(rawValue: 57)
 
     /// The recognized types (the §4.2 table rows this implementation knows).
     private static let recognized: Set<UInt16> = [
         0, 1, 5, 10, 13, 14, 15, 16, 18, 19, 20, 21, 28, 35, 41, 42, 43, 44, 45, 47, 48, 49,
-        50, 51
+        50, 51, 57
     ]
 
     /// Whether the §4.2 table knows this type at all (unrecognized ⇒ ignored per §4.1.2).

@@ -1,0 +1,317 @@
+//
+//  QUICPacketCodec.swift
+//  HTTPQUIC
+//
+//  RFC 9000 §17 + RFC 9001 §5.4 — QUIC v1 Long Header (Initial, Handshake, Retry) and Short Header
+//  (1-RTT) packet encoding & decoding with AEAD + header protection, including coalesced UDP
+//  datagrams (RFC 9000 §12.2).
+//
+
+internal import HTTPCore
+
+/// QUIC packet encryption level / number space (RFC 9000 §12.3).
+public enum QUICPacketSpace: Int, Sendable, Equatable, Hashable {
+    case initial = 0
+    case handshake = 1
+    case application = 2
+}
+
+/// A decoded QUIC packet extracted from a UDP datagram.
+public enum QUICDecodedPacket: Sendable, Equatable {
+    case initial(
+        dcid: [UInt8], scid: [UInt8], token: [UInt8], packetNumber: UInt64, frames: [QUICFrame])
+    case handshake(dcid: [UInt8], scid: [UInt8], packetNumber: UInt64, frames: [QUICFrame])
+    case shortHeader(packetNumber: UInt64, frames: [QUICFrame])
+    case retry(dcid: [UInt8], scid: [UInt8], token: [UInt8])
+}
+
+/// Encodes and decodes protected QUIC v1 packets (RFC 9000 §17, RFC 9001 §5.4).
+public enum QUICPacketCodec {
+    public static let version1: UInt32 = 0x0000_0001
+
+    /// Encodes a protected QUIC v1 Initial packet (padded to `minimumDatagramSize`, e.g. 1200 bytes per RFC 9000 §14.1).
+    public static func encodeInitial(
+        dcid: [UInt8],
+        scid: [UInt8],
+        token: [UInt8] = [],
+        packetNumber: UInt64,
+        frames: [QUICFrame],
+        protector: QUICPacketProtection,
+        minimumDatagramSize: Int = 1_200
+    ) throws(QUICProtocolError) -> [UInt8] {
+        let pnLen = packetNumberLength(packetNumber)
+        var prefix = buildLongPrefix(firstByte: 0xC0 | UInt8(pnLen - 1), dcid: dcid, scid: scid)
+        QUICVarint.encode(UInt64(token.count), into: &prefix)
+        prefix.append(contentsOf: token)
+        var payload = encodeFrames(frames, pnLen: pnLen)
+        let approxTotal = prefix.count + 2 + pnLen + payload.count + 16
+        if minimumDatagramSize > approxTotal {
+            payload.append(contentsOf: repeatElement(0, count: minimumDatagramSize - approxTotal))
+        }
+        return try sealLongHeader(
+            prefix: prefix,
+            packetNumber: packetNumber,
+            pnLen: pnLen,
+            payload: payload,
+            protector: protector
+        )
+    }
+
+    /// Encodes a protected QUIC v1 Handshake packet (Long Header type `0x02`).
+    public static func encodeHandshake(
+        dcid: [UInt8],
+        scid: [UInt8],
+        packetNumber: UInt64,
+        frames: [QUICFrame],
+        protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> [UInt8] {
+        let pnLen = packetNumberLength(packetNumber)
+        let prefix = buildLongPrefix(firstByte: 0xE0 | UInt8(pnLen - 1), dcid: dcid, scid: scid)
+        let payload = encodeFrames(frames, pnLen: pnLen)
+        return try sealLongHeader(
+            prefix: prefix,
+            packetNumber: packetNumber,
+            pnLen: pnLen,
+            payload: payload,
+            protector: protector
+        )
+    }
+
+    /// Encodes a protected QUIC v1 1-RTT Short Header packet (RFC 9000 §17.3).
+    public static func encodeShortHeader(
+        dcid: [UInt8],
+        packetNumber: UInt64,
+        frames: [QUICFrame],
+        protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> [UInt8] {
+        let pnLen = packetNumberLength(packetNumber)
+        let payload = encodeFrames(frames, pnLen: pnLen)
+        var header: [UInt8] = [0x40 | UInt8(pnLen - 1)]
+        header.append(contentsOf: dcid)
+        return try sealAndProtect(
+            header: &header,
+            packetNumber: packetNumber,
+            pnLen: pnLen,
+            isLong: false,
+            payload: payload,
+            protector: protector
+        )
+    }
+
+    /// Decodes all coalesced packets inside one received UDP datagram (RFC 9000 §12.2).
+    public static func decodeDatagram(
+        _ datagram: [UInt8],
+        localCIDLength: Int,
+        initialProtector: QUICPacketProtection?,
+        handshakeProtector: QUICPacketProtection?,
+        applicationProtector: QUICPacketProtection?,
+        largestReceived: [QUICPacketSpace: UInt64]
+    ) throws(QUICProtocolError) -> [QUICDecodedPacket] {
+        var packets: [QUICDecodedPacket] = []
+        var offset = 0
+        while offset < datagram.count {
+            let first = datagram[offset]
+            guard (first & 0x80) != 0 else {
+                guard let protector = applicationProtector else { break }
+                var slice = Array(datagram[offset ..< datagram.count])
+                let relPNOffset = 1 + localCIDLength
+                guard relPNOffset + 20 <= slice.count else { break }
+                let (pn, plaintext) = try unprotectAndOpen(
+                    packet: &slice,
+                    pnOffset: relPNOffset,
+                    isLong: false,
+                    protector: protector,
+                    largest: largestReceived[.application] ?? 0
+                )
+                packets.append(
+                    .shortHeader(packetNumber: pn, frames: try QUICFrame.decodeAll(plaintext)))
+                break
+            }
+            guard offset + 7 <= datagram.count else { break }
+            let version =
+                (UInt32(datagram[offset + 1]) << 24)
+                | (UInt32(datagram[offset + 2]) << 16)
+                | (UInt32(datagram[offset + 3]) << 8)
+                | UInt32(datagram[offset + 4])
+            guard version == version1 else { break }
+            let packetType = (first & 0x30) >> 4
+            let dcidLen = Int(datagram[offset + 5])
+            let dcidStart = offset + 6
+            guard dcidStart + dcidLen + 1 <= datagram.count else { break }
+            let dcid = Array(datagram[dcidStart ..< (dcidStart + dcidLen)])
+            let scidLen = Int(datagram[dcidStart + dcidLen])
+            let scidStart = dcidStart + dcidLen + 1
+            guard scidStart + scidLen <= datagram.count else { break }
+            let scid = Array(datagram[scidStart ..< (scidStart + scidLen)])
+            var cursor = scidStart + scidLen
+
+            if packetType == 3 {
+                guard datagram.count - cursor > 16 else { break }
+                packets.append(
+                    .retry(
+                        dcid: dcid, scid: scid,
+                        token: Array(datagram[cursor ..< (datagram.count - 16)])))
+                break
+            }
+
+            var token: [UInt8] = []
+            if packetType == 0 {
+                let (tLen, consumed) = decodeVarintAt(datagram, offset: cursor)
+                guard let tLen, cursor + consumed + Int(tLen) <= datagram.count else { break }
+                cursor += consumed
+                token = tLen == 0 ? [] : Array(datagram[cursor ..< (cursor + Int(tLen))])
+                cursor += Int(tLen)
+            }
+
+            let (lengthVal, lenConsumed) = decodeVarintAt(datagram, offset: cursor)
+            guard let lengthVal else { break }
+            cursor += lenConsumed
+            let pnOffset = cursor
+            let packetEnd = pnOffset + Int(lengthVal)
+            guard packetEnd <= datagram.count else { break }
+
+            let space: QUICPacketSpace = packetType == 0 ? .initial : .handshake
+            let protector: QUICPacketProtection? =
+                packetType == 0 ? initialProtector : handshakeProtector
+            if let protector {
+                var slice = Array(datagram[offset ..< packetEnd])
+                let (pn, plaintext) = try unprotectAndOpen(
+                    packet: &slice,
+                    pnOffset: pnOffset - offset,
+                    isLong: true,
+                    protector: protector,
+                    largest: largestReceived[space] ?? 0
+                )
+                let frames = try QUICFrame.decodeAll(plaintext)
+                if packetType == 0 {
+                    packets.append(
+                        .initial(
+                            dcid: dcid, scid: scid, token: token, packetNumber: pn, frames: frames))
+                }
+                else if packetType == 2 {
+                    packets.append(
+                        .handshake(dcid: dcid, scid: scid, packetNumber: pn, frames: frames))
+                }
+            }
+            offset = packetEnd
+        }
+        return packets
+    }
+
+    // MARK: - Shared framing & protection helpers
+
+    private static func buildLongPrefix(firstByte: UInt8, dcid: [UInt8], scid: [UInt8]) -> [UInt8] {
+        var prefix: [UInt8] = [firstByte, 0x00, 0x00, 0x00, 0x01, UInt8(dcid.count)]
+        prefix.append(contentsOf: dcid)
+        prefix.append(UInt8(scid.count))
+        prefix.append(contentsOf: scid)
+        return prefix
+    }
+
+    private static func encodeFrames(_ frames: [QUICFrame], pnLen: Int) -> [UInt8] {
+        var payload: [UInt8] = []
+        for f in frames { f.encode(into: &payload) }
+        let minPayload = max(1, 20 - pnLen - 16)
+        if payload.count < minPayload {
+            payload.append(contentsOf: repeatElement(0, count: minPayload - payload.count))
+        }
+        return payload
+    }
+
+    private static func sealLongHeader(
+        prefix: [UInt8],
+        packetNumber: UInt64,
+        pnLen: Int,
+        payload: [UInt8],
+        protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> [UInt8] {
+        var header = prefix
+        QUICVarint.encode(UInt64(pnLen + payload.count + 16), into: &header)
+        return try sealAndProtect(
+            header: &header,
+            packetNumber: packetNumber,
+            pnLen: pnLen,
+            isLong: true,
+            payload: payload,
+            protector: protector
+        )
+    }
+
+    private static func sealAndProtect(
+        header: inout [UInt8],
+        packetNumber: UInt64,
+        pnLen: Int,
+        isLong: Bool,
+        payload: [UInt8],
+        protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> [UInt8] {
+        let pnOffset = header.count
+        for i in stride(from: pnLen - 1, through: 0, by: -1) {
+            header.append(UInt8(truncatingIfNeeded: packetNumber >> (i * 8)))
+        }
+        var packet =
+            header
+            + (try protector.seal(plaintext: payload, header: header, packetNumber: packetNumber))
+        let mask = try headerMask(in: packet, pnOffset: pnOffset, protector: protector)
+        packet[0] ^= mask[0] & (isLong ? 0x0F : 0x1F)
+        for i in 0 ..< pnLen { packet[pnOffset + i] ^= mask[1 + i] }
+        return packet
+    }
+
+    private static func unprotectAndOpen(
+        packet: inout [UInt8],
+        pnOffset: Int,
+        isLong: Bool,
+        protector: QUICPacketProtection,
+        largest: UInt64
+    ) throws(QUICProtocolError) -> (UInt64, [UInt8]) {
+        let mask = try headerMask(in: packet, pnOffset: pnOffset, protector: protector)
+        packet[0] ^= mask[0] & (isLong ? 0x0F : 0x1F)
+        let pnLen = Int(packet[0] & 0x03) + 1
+        guard pnOffset + pnLen + 16 <= packet.count else {
+            throw .malformedPacket("truncated packet number")
+        }
+        var truncated: UInt64 = 0
+        for i in 0 ..< pnLen {
+            packet[pnOffset + i] ^= mask[1 + i]
+            truncated = (truncated << 8) | UInt64(packet[pnOffset + i])
+        }
+        let pn = QUICPacketProtection.decodePacketNumber(
+            truncated: truncated,
+            lengthBytes: pnLen,
+            largestReceived: largest
+        )
+        let header = Array(packet[0 ..< (pnOffset + pnLen)])
+        let ciphertext = Array(packet[(pnOffset + pnLen)...])
+        return (pn, try protector.open(ciphertext: ciphertext, header: header, packetNumber: pn))
+    }
+
+    private static func headerMask(
+        in packet: [UInt8],
+        pnOffset: Int,
+        protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> [UInt8] {
+        let sampleOffset = pnOffset + 4
+        guard sampleOffset + 16 <= packet.count else {
+            throw .malformedPacket("packet too short for header protection sample")
+        }
+        return try protector.headerProtectionMask(
+            sample: Array(packet[sampleOffset ..< (sampleOffset + 16)]))
+    }
+
+    private static func packetNumberLength(_ pn: UInt64) -> Int {
+        if pn < 0x80 { return 1 }
+        if pn < 0x8000 { return 2 }
+        if pn < 0x0080_0000 { return 3 }
+        return 4
+    }
+
+    private static func decodeVarintAt(_ bytes: [UInt8], offset: Int) -> (UInt64?, Int) {
+        bytes.withUnsafeBytes { raw in
+            var reader = unsafe ByteReader(raw, startingAt: offset)
+            let before = reader.remaining
+            let v = QUICVarint.decode(&reader)
+            return (v, before - reader.remaining)
+        }
+    }
+}

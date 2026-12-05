@@ -143,7 +143,12 @@ extension TLSClientConnection {
         offeredKeys[retryGroup] = configuration.entropy.ephemeralPrivateKey(for: retryGroup)
         let retried = try clientHello(cookie: hello.cookie)
         transcript?.append(retried)
-        try emit(handshake: retried)
+        if configuration.quicTransportParameters != nil {
+            quicOutboundFlights.append((level: 0, bytes: retried))
+        }
+        else {
+            try emit(handshake: retried)
+        }
         state = .expectingRetriedServerHello
     }
 
@@ -181,7 +186,9 @@ extension TLSClientConnection {
 
     /// Appendix D.4: one unprotected `change_cipher_spec` before the first protected record.
     mutating func sendCompatibilityCCSIfNeeded() throws(TLSHandshakeError) {
-        guard configuration.middleboxCompatibilityMode, !sentCompatibilityCCS else {
+        guard configuration.middleboxCompatibilityMode,
+            configuration.quicTransportParameters == nil, !sentCompatibilityCCS
+        else {
             return
         }
         sentCompatibilityCCS = true
@@ -218,12 +225,17 @@ extension TLSClientConnection {
         else {
             throw .internalError("client handshake secrets")
         }
-        do {
-            try record.installReadKeys(suite: suite, trafficSecret: serverSecret)
-            try record.installWriteKeys(suite: suite, trafficSecret: clientSecret)
+        if configuration.quicTransportParameters != nil {
+            quicHandshakeSecrets = (suite: suite, client: clientSecret, server: serverSecret)
         }
-        catch {
-            throw .record(error)
+        else {
+            do {
+                try record.installReadKeys(suite: suite, trafficSecret: serverSecret)
+                try record.installWriteKeys(suite: suite, trafficSecret: clientSecret)
+            }
+            catch {
+                throw .record(error)
+            }
         }
         schedule = ladder
     }
