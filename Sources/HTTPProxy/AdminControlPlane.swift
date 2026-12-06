@@ -103,7 +103,7 @@ public final class AdminControlPlane: Sendable {
     /// Gracefully shuts down the admin control plane and removes the socket file.
     public func shutdown(within deadline: Duration = .seconds(1)) async {
         await server.shutdown(within: deadline)
-        _ = unlink(socketPath)
+        _ = unsafe unlink(socketPath)
     }
 
     /// Sends one HTTP/1.1 request over the local `AF_UNIX` admin socket and returns the raw wire

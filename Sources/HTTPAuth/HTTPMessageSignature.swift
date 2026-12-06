@@ -35,10 +35,7 @@ public enum HTTPMessageSignature {
     }
 
     /// A signing key bound to one RFC 9421 algorithm.
-    ///
-    /// `@unchecked Sendable`: wraps immutable cryptographic key material (same rationale as
-    /// ``JWT/Key`` where `swift-crypto` key types are not uniformly marked `Sendable` on Linux).
-    public enum SigningKey: @unchecked Sendable {
+    public enum SigningKey: Sendable {
         /// Ed25519 private key (`ed25519`).
         case ed25519(Curve25519.Signing.PrivateKey)
         /// P-256 ECDSA private key (`ecdsa-p256-sha256`).
@@ -68,7 +65,7 @@ public enum HTTPMessageSignature {
     }
 
     /// A verification key bound to one RFC 9421 algorithm (prevents algorithm-confusion attacks).
-    public enum VerifyingKey: @unchecked Sendable {
+    public enum VerifyingKey: Sendable {
         /// Ed25519 public key (`ed25519`).
         case ed25519(Curve25519.Signing.PublicKey)
         /// P-256 ECDSA public key (`ecdsa-p256-sha256`).

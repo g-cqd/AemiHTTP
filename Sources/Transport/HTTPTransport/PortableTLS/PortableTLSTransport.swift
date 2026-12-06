@@ -424,9 +424,11 @@
             // Drive the handshake inline on the connection's loop; surface only on success — a failed
             // handshake (ALPN no-overlap / ALPACA refusal) is torn down, never yielded.
             let handshakeTimeout = Duration.seconds(10)
-            taskProvider.task {
+            // The handshake needs only the provider, not the transport, so the transport is not kept alive by it.
+            let provider = taskProvider
+            provider.task {
                 await withTaskExecutorPreference(loop) {
-                    let deadlineTask = taskProvider.task {
+                    let deadlineTask = provider.task {
                         try? await Task.sleep(for: handshakeTimeout)
                         await connection.close()
                     }

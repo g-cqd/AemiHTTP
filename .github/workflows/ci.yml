@@ -82,14 +82,13 @@ jobs:
   # UNDEFINED is scoped and configured differently, for reasons MEASURED on 2026-08-16 (arm64
   # macOS 27, Swift 6.4 toolchain) — recorded here so the choices are not re-litigated:
   #
-  #   • BUILD SYSTEM. `swift test --sanitize=undefined` on the DEFAULT swiftbuild build system fails
-  #     to LINK the test bundles: the C targets (CCRC32 and Aemi's C kernels)
-  #     are UBSan-instrumented and emit `___ubsan_handle_*` references, but swiftbuild does not link the
-  #     UBSan runtime into an xctest bundle, so every one is an undefined symbol at link
-  #     (`ld: symbol(s) not found ... ___ubsan_handle_add_overflow ... in CCRC32.o`). This is the
-  #     toolchain limitation the old follow-up note recorded. `--build-system native` DOES link the
-  #     runtime and run, so UBSan is reachable after all — at the cost of the (currently deprecated)
-  #     native build system. Revisit the flag when swiftbuild links the UBSan runtime.
+  #   • RUNTIME LINK. The C targets (CCRC32 and Aemi's C kernels) are UBSan-instrumented and emit
+  #     `___ubsan_handle_*` references, but the default swiftbuild build system does not link the UBSan
+  #     runtime into a test bundle (`ld: symbol(s) not found ... ___ubsan_handle_add_overflow ... in
+  #     CCRC32.o`). The leg links it explicitly from the toolchain's own clang resource directory
+  #     (`libclang_rt.ubsan_osx_dynamic.dylib`, with an rpath to it). This replaced
+  #     `--build-system native`, which SwiftPM 6.4 deprecates; measured 2026-12-06 on Xcode's Swift 6.4:
+  #     the scoped suites link and pass, and a C signed overflow still fails the run with halt_on_error.
   #   • HALT_ON_ERROR. UBSan's default is print-and-CONTINUE: a genuine UB prints `runtime error: ...`
   #     but the process exits 0, so the gate would be GREEN with a live UB. `halt_on_error=1` makes the
   #     first finding abort with a non-zero exit — without it this leg is vacuous. (Proven both ways
@@ -128,11 +127,15 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ matrix.sanitizer }}" = "undefined" ]; then
-            # See the block comment: native build system (swiftbuild cannot link the UBSan runtime into
+            # See the block comment: the UBSan runtime linked explicitly (swiftbuild does not link it into
             # test bundles), halt_on_error (else UBSan prints and continues green), scoped to the
             # codec/parser UB surface (the full suite times out under instrumentation; measured clean).
+            resources=$(swiftc -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["paths"]["runtimeResourcePath"])')
+            ubsan_dir="$resources/clang/lib/darwin"
+            test -f "$ubsan_dir/libclang_rt.ubsan_osx_dynamic.dylib"
             UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-              swift test --disable-xctest --no-parallel --build-system native --sanitize=undefined --scratch-path "$SCRATCH" \
+              swift test --disable-xctest --no-parallel --sanitize=undefined --scratch-path "$SCRATCH" \
+                -Xlinker "$ubsan_dir/libclang_rt.ubsan_osx_dynamic.dylib" -Xlinker -rpath -Xlinker "$ubsan_dir" \
                 --filter HPACKTests --filter QPACKTests --filter HTTP1Tests \
                 --filter HTTP2Tests --filter WebSocketTests --filter HTTPCoreTests
           else
@@ -779,12 +782,12 @@ jobs:
 #     (malloc zero-delta + instructions ±5%) activates when a runner-class baseline is committed
 #     under Benchmarking/Benchmarks/.benchmarkBaselines/ (capture via dispatch update_baseline).
 #   • UBSan (-sanitize=undefined) — now GATED as the `undefined` leg of both sanitizer matrices.
-#     The swiftbuild-build-system link failure that stalled this (the runtime does not link into an
-#     xctest bundle) is worked around with `--build-system native` on macOS; the full suite is UBSan-
-#     clean but its network/large-upload tests time out under instrumentation, so the leg is scoped to
-#     the codec/parser UB surface with `halt_on_error=1`. Full rationale in the `sanitizers` job
-#     comment. Follow-up: drop `--build-system native` once swiftbuild links the UBSan runtime, and
-#     widen the scope if the toolchain makes the network suite fast enough under UBSan to gate.
+#     swiftbuild does not link the UBSan runtime into a test bundle, so the macOS leg links it
+#     explicitly from the toolchain; the full suite is UBSan-clean but its network/large-upload tests
+#     time out under instrumentation, so the leg is scoped to the codec/parser UB surface with
+#     `halt_on_error=1`. Full rationale in the `sanitizers` job comment. Follow-up: drop the explicit
+#     link once swiftbuild links the UBSan runtime, and widen the scope if the toolchain makes the
+#     network suite fast enough under UBSan to gate.
 #   • Memory soak (`scripts/soak.sh` / the `soak` job) — dispatch-only EVIDENCE, non-gating. A
 #     nightly `schedule:` is deliberately NOT set: that is a repo-owner decision (runner-minute cost +
 #     someone to watch it). Promotion recipe is in the `soak` job comment.

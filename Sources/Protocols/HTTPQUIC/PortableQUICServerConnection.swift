@@ -5,7 +5,7 @@ internal import HTTPTLSRSA
 internal import HTTPTransport
 internal import Synchronization
 
-final class PortableQUICServerConnection: QUICConnection, @unchecked Sendable {
+final class PortableQUICServerConnection: QUICConnection, Sendable {
     let peer: TransportAddress
     let admissionTicket: AdmissionTicket?
     let sendDatagram: @Sendable ([UInt8]) throws -> Void

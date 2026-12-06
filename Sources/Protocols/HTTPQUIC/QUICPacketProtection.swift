@@ -50,9 +50,9 @@ public struct QUICPacketProtection: Sendable {
         self.trafficSecret = trafficSecret
         self.aeadKey = k
         self.hpKey = hp
-        self.keyBytes = unsafe k.withUnsafeBytes { Array($0) }
-        self.ivBytes = unsafe iv.withUnsafeBytes { Array($0) }
-        self.hpBytes = unsafe hp.withUnsafeBytes { Array($0) }
+        self.keyBytes = unsafe k.withUnsafeBytes { unsafe Array($0) }
+        self.ivBytes = unsafe iv.withUnsafeBytes { unsafe Array($0) }
+        self.hpBytes = unsafe hp.withUnsafeBytes { unsafe Array($0) }
     }
 
     private init(
@@ -67,7 +67,7 @@ public struct QUICPacketProtection: Sendable {
         self.trafficSecret = trafficSecret
         self.aeadKey = aeadKey
         self.hpKey = hpKey
-        self.keyBytes = unsafe aeadKey.withUnsafeBytes { Array($0) }
+        self.keyBytes = unsafe aeadKey.withUnsafeBytes { unsafe Array($0) }
         self.ivBytes = ivBytes
         self.hpBytes = hpBytes
     }
@@ -87,7 +87,7 @@ public struct QUICPacketProtection: Sendable {
         let nextIV = suite.hash.expandLabel(
             nextSecret, label: "quic iv", context: [], length: suite.ivLength
         )
-        let nextIVBytes = unsafe nextIV.withUnsafeBytes { Array($0) }
+        let nextIVBytes = unsafe nextIV.withUnsafeBytes { unsafe Array($0) }
         return Self(
             suite: suite,
             trafficSecret: nextSecret,

@@ -12,10 +12,14 @@
 # that proves nothing. New ones argue in the format.
 #
 # Regenerate:  scripts/strict-memory-safety.py --update
+Sources/CLI/ah/AHCLI+Stack.swift	@unchecked Sendable	1
+Sources/Client/HTTPClient/PortableQUICClientReadSource.swift	@unchecked Sendable	1
 Sources/Core/HTTPZstd/ZstdCompressor.swift	@unchecked Sendable	1
 Sources/Core/HTTPZstd/ZstdContext.swift	@unchecked Sendable	1
 Sources/Core/HTTPZstd/ZstdDecompressor.swift	@unchecked Sendable	1
+Sources/Core/HTTPZstd/ZstdDictionary.swift	@unchecked Sendable	1
 Sources/HTTPAuth/JWT.swift	@unchecked Sendable	1
+Sources/Protocols/HTTPQUIC/PortableQUICReadSource.swift	@unchecked Sendable	1
 Sources/Server/HTTPServer/ForwardingByteBudget.swift	@unchecked Sendable	1
 Sources/Server/HTTPServer/ForwardingByteBudget.swift	nonisolated(unsafe)	1
 Sources/Server/HTTPServer/RequestContext.swift	@unchecked Sendable	1

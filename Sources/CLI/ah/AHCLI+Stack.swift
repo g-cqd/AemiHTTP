@@ -14,6 +14,8 @@ internal import HTTPProxy
 
 /// Thread-safe holder for a `DispatchSourceSignal` so cancellation closures stay Swift 6 `Sendable`
 /// on Linux (`DispatchSourceSignal` is not marked `Sendable` in `swift-corelibs-libdispatch`).
+// SAFETY: the only state is an immutable reference to a dispatch source, and libdispatch makes
+// `cancel()` safe to call from any thread and more than once; nothing else is reachable.
 private final class SignalSourceBox: @unchecked Sendable {
     private let source: any DispatchSourceSignal
 

@@ -27,7 +27,7 @@ internal import Synchronization
 #endif
 
 /// A portable POSIX-UDP QUIC v1 client connection implementing ``QUICConnection``.
-final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
+final class PortableQUICClientConnection: QUICConnection, Sendable {
     let peer: TransportAddress
     let fd: Int32
     let alpnProtocols: [String]

@@ -57,14 +57,19 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
     func start() async throws {
         try await drainActions()
         let incoming = quic.inboundStreams()
+        // Each peer stream is pumped as a child of the inbound task, so `close()` cancelling that task also ends the pumps. A pump
+        // holds the driver, and a peer control stream stays open for the whole connection: an unstructured pump outlived `close()`
+        // and kept the driver alive until the transport ended the stream.
         inboundTask = Task { [weak self] in
-            for await stream in incoming {
-                guard let self else {
-                    return
+            await withDiscardingTaskGroup { group in
+                for await stream in incoming {
+                    guard let self else {
+                        return
+                    }
+                    group.addTask { await self.pumpInboundUniStream(stream) }
                 }
-                Task { await self.pumpInboundUniStream(stream) }
+                await self?.handleTransportClosed()
             }
-            await self?.handleTransportClosed()
         }
     }
 

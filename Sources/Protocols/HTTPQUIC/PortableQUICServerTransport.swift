@@ -25,7 +25,7 @@ internal import Synchronization
 #endif
 
 /// Portable POSIX UDP QUIC v1 server transport conforming to ``QUICServerTransport``.
-public final class PortableQUICServerTransport: QUICServerTransport, @unchecked Sendable {
+public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
     private let host: String
     private let requestedPort: UInt16
     private let identitySelector: any TLSIdentitySelector
@@ -129,7 +129,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                 guard n > 0 else { break }
                 let dgram = Array(buf.prefix(n))
                 let peerBytes: [UInt8] = withUnsafeBytes(of: &storage) {
-                    Array($0.prefix(Int(addrLen)))
+                    unsafe Array($0.prefix(Int(addrLen)))
                 }
                 let peerAddr = Self.extractTransportAddress(storage: storage)
                 dgramCont.yield((dgram, peerBytes, peerAddr))
@@ -265,14 +265,14 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
     // MARK: - POSIX UDP helpers
 
     private static func bindUDPSocket(host: String, port: UInt16) throws -> (Int32, UInt16) {
-        var hints = addrinfo()
+        var hints = unsafe addrinfo()
         #if canImport(Darwin)
-            hints.ai_socktype = SOCK_DGRAM
+            unsafe hints.ai_socktype = SOCK_DGRAM
         #else
-            hints.ai_socktype = Int32(SOCK_DGRAM.rawValue)
+            unsafe hints.ai_socktype = Int32(SOCK_DGRAM.rawValue)
         #endif
-        hints.ai_family = host.contains(":") ? AF_INET6 : AF_INET
-        hints.ai_flags = AI_PASSIVE
+        unsafe hints.ai_family = host.contains(":") ? AF_INET6 : AF_INET
+        unsafe hints.ai_flags = AI_PASSIVE
         var result: UnsafeMutablePointer<addrinfo>?
         let status = host.withCString { h in
             String(port).withCString { p in unsafe getaddrinfo(h, p, &hints, &result) }
@@ -282,7 +282,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
         }
         defer { unsafe freeaddrinfo(info) }
 
-        let sock = socket(
+        let sock = unsafe socket(
             info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol
         )
         guard sock >= 0 else {
@@ -361,8 +361,8 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
             _ = unsafe inet_ntop(AF_INET6, &addr, &hostBuf, socklen_t(hostBuf.count))
         }
         let host = hostBuf.withUnsafeBufferPointer { buf in
-            let len = buf.firstIndex(of: 0) ?? buf.count
-            return String(
+            let len = unsafe buf.firstIndex(of: 0) ?? buf.count
+            return unsafe String(
                 decoding: buf.prefix(len).map { UInt8(bitPattern: $0) }, as: Unicode.UTF8.self
             )
         }

@@ -3,7 +3,7 @@ public import HTTPTransport
 internal import Synchronization
 
 /// Strictly-Sendable ``QUICStream`` channel used by portable QUIC client and server connections.
-public final class PortableQUICStream: QUICStream, @unchecked Sendable {
+public final class PortableQUICStream: QUICStream, Sendable {
     /// QUIC stream identifier.
     public let id: QUICStreamID
     /// Stream directionality (bidirectional or unidirectional).
