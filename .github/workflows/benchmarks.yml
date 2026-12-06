@@ -55,6 +55,9 @@ jobs:
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
           oha --version && go version && rustc --version && nginx -v
 
+      - name: Test · Benchmark harness selftest
+        run: bash Benchmarking/Bench/selftest.sh
+
       - name: Bench · Uncapped pipelined comparison (all cores)
         run: |
           chmod +x Benchmarking/Bench/pipelined.sh Benchmarking/Bench/cpu_report.py
@@ -116,11 +119,19 @@ jobs:
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
           oha --version && go version && rustc --version && nginx -v
 
+      - name: Test · Benchmark harness selftest
+        run: bash Benchmarking/Bench/selftest.sh
+
       - name: Bench · Uncapped pipelined comparison (all cores)
         run: |
           chmod +x Benchmarking/Bench/pipelined.sh Benchmarking/Bench/cpu_report.py
           mkdir -p /tmp/bench-out
           ./Benchmarking/Bench/pipelined.sh /tmp/bench-out/macos-pipelined.md
+
+      - name: Bench · HandlerExecutionPolicy comparison (inline / concurrent / adaptive:1)
+        run: |
+          chmod +x Benchmarking/Bench/handler-execution.sh
+          DURATION=3s WARMUP=1s ROUNDS=2 RESULTS_DIR=/tmp/bench-out/handler-execution             ./Benchmarking/Bench/handler-execution.sh | tee /tmp/bench-out/macos-handler-execution.log
 
       - name: Bench · Fixed-rate & CPU/req comparison (oha)
         env:

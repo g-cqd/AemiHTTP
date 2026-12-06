@@ -8,7 +8,7 @@ import PackageDescription
 let aemiJSON = Context.environment["BENCH_ADJSON"] != nil
 
 var dependencies: [Package.Dependency] = [
-    .package(url: "https://github.com/g-cqd/HTTP.git", branch: "main")
+    .package(name: "AemiHTTP", path: "../../..")
 ]
 
 if aemiJSON {
@@ -16,9 +16,9 @@ if aemiJSON {
 }
 
 var benchDependencies: [Target.Dependency] = [
-    .product(name: "HTTPCore", package: "HTTP"),
-    .product(name: "HTTPServer", package: "HTTP"),
-    .product(name: "HTTPTransport", package: "HTTP")
+    .product(name: "HTTPCore", package: "AemiHTTP"),
+    .product(name: "HTTPServer", package: "AemiHTTP"),
+    .product(name: "HTTPTransport", package: "AemiHTTP")
 ]
 var benchSettings: [SwiftSetting] = []
 

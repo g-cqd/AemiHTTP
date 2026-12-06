@@ -340,6 +340,8 @@ jobs:
         run: brew list jemalloc >/dev/null 2>&1 || brew install jemalloc
       - name: Toolchain
         run: swift --version
+      - name: Harness selftest (Benchmarking/Bench/selftest.sh)
+        run: bash Benchmarking/Bench/selftest.sh
       - name: Benchmark run (low-noise gate once a baseline is committed)
         run: |
           if ls -d Benchmarking/Benchmarks/.benchmarkBaselines/*/main >/dev/null 2>&1; then

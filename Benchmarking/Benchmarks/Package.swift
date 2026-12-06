@@ -21,23 +21,23 @@ let package = Package(
     name: "HTTPBenchmarks",
     platforms: [.macOS("15.6")],
     dependencies: [
-        .package(url: "https://github.com/g-cqd/HTTP.git", branch: "main"),
+        .package(name: "AemiHTTP", path: "../.."),
         .package(url: "https://github.com/ordo-one/benchmark", from: "1.33.0")
     ],
     targets: [
         .executableTarget(
             name: "HTTPBenchmarks",
             dependencies: [
-                .product(name: "HTTPCore", package: "HTTP"),
-                .product(name: "HTTP1", package: "HTTP"),
-                .product(name: "HPACK", package: "HTTP"),
-                .product(name: "HTTP2", package: "HTTP"),
-                .product(name: "QPACK", package: "HTTP"),
-                .product(name: "HTTP3", package: "HTTP"),
-                .product(name: "WebSocket", package: "HTTP"),
-                .product(name: "HTTPTransport", package: "HTTP"),
+                .product(name: "HTTPCore", package: "AemiHTTP"),
+                .product(name: "HTTP1", package: "AemiHTTP"),
+                .product(name: "HPACK", package: "AemiHTTP"),
+                .product(name: "HTTP2", package: "AemiHTTP"),
+                .product(name: "QPACK", package: "AemiHTTP"),
+                .product(name: "HTTP3", package: "AemiHTTP"),
+                .product(name: "WebSocket", package: "AemiHTTP"),
+                .product(name: "HTTPTransport", package: "AemiHTTP"),
                 // Routing lives in HTTPServer; the F19 decision gate measures Router.resolve.
-                .product(name: "HTTPServer", package: "HTTP"),
+                .product(name: "HTTPServer", package: "AemiHTTP"),
                 .product(name: "Benchmark", package: "benchmark")
             ],
             path: "Benchmarks/HTTPBenchmarks",
