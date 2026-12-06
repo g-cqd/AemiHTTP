@@ -12,7 +12,7 @@ var dependencies: [Package.Dependency] = [
 ]
 
 if aemiJSON {
-    dependencies.append(.package(url: "https://github.com/g-cqd/AemiJSON.git", branch: "main"))
+    dependencies.append(.package(url: "https://github.com/g-cqd/AemiJSON.git", from: "0.1.4"))
 }
 
 var benchDependencies: [Target.Dependency] = [
