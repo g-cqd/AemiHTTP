@@ -61,7 +61,8 @@ struct HTTP3ClientDriverTests {
             )] = [:]
         var bidiReplies: [QUICStreamID: AsyncStream<(bytes: [UInt8], fin: Bool)>.Continuation] =
             [:]
-        /// Every stream continuation the fake holds, ended by `close(errorCode:)` as a real connection's close ends its streams.
+        /// Every stream continuation the fake holds, ended by `close(errorCode:)` as a real
+        /// connection's close ends its streams.
         var open: [AsyncStream<(bytes: [UInt8], fin: Bool)>.Continuation] = []
     }
 
@@ -159,7 +160,7 @@ struct HTTP3ClientDriverTests {
 
         func close(errorCode _: UInt64) async {
             inboundCont.finish()
-            for stream in state.withLock({ $0.open }) {
+            for stream in state.withLock(\.open) {
                 stream.finish()
             }
         }
@@ -225,14 +226,22 @@ struct HTTP3ClientDriverTests {
         let id = QUICStreamID(3)
         let direction = QUICStreamDirection.unidirectional
 
+        deinit {
+            // Nothing to release.
+        }
+
         func receive() async -> (bytes: [UInt8], fin: Bool)? {
             try? await Task.sleep(for: .seconds(3_600))
             return nil
         }
 
-        func send(_: [UInt8], fin _: Bool) async {}
+        func send(_: [UInt8], fin _: Bool) async {
+            // The client's writes to the peer are not read in this test.
+        }
 
-        func reset(errorCode _: UInt64) {}
+        func reset(errorCode _: UInt64) {
+            // Nothing to tear down: the stream only ends when its reader is cancelled.
+        }
     }
 
     /// A peer that opens its control stream and keeps it open, accepting whatever the client sends.
@@ -247,13 +256,21 @@ struct HTTP3ClientDriverTests {
             inboundCont.yield(OpenControlStream())
         }
 
+        deinit {
+            // Nothing to release.
+        }
+
         func inboundStreams() -> AsyncStream<any QUICStream> { inbound }
 
         func openStream(direction: QUICStreamDirection) async -> any QUICStream {
             let (input, _) = AsyncStream<(bytes: [UInt8], fin: Bool)>.makeStream()
             let (_, sink) = AsyncStream<(bytes: [UInt8], fin: Bool)>.makeStream()
             return PipeQUICStream(
-                id: QUICStreamID(2), direction: direction, inbound: input, peerContinuation: sink)
+                id: QUICStreamID(2),
+                direction: direction,
+                inbound: input,
+                peerContinuation: sink
+            )
         }
 
         func close(errorCode _: UInt64) async {
@@ -261,15 +278,16 @@ struct HTTP3ClientDriverTests {
         }
     }
 
-    @Test(
-        "closing the driver ends its peer stream pumps, so the driver is released while the peer's control stream stays open"
-    )
+    @Test("a closed driver is released while the peer's control stream stays open")
     func closeReleasesDriverWithOpenControlStream() async throws {
         weak var released: HTTP3ClientDriver?
         do {
             let origin = try HTTPOrigin(scheme: "https", authority: "example.com:443")
             let driver = HTTP3ClientDriver(
-                origin: origin, quic: SilentPeerQUIC(), limits: HTTPLimits())
+                origin: origin,
+                quic: SilentPeerQUIC(),
+                limits: HTTPLimits()
+            )
             released = driver
             try await driver.start()
             // Let the driver start pumping the peer's control stream before closing.

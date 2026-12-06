@@ -14,8 +14,9 @@ import X509
 
 @Suite("Portable QUIC v1 — Full HTTP/3 Client <-> HTTP/3 Server over Localhost UDP")
 struct PortableQUICEndToEndTests {
-    // Test certificates need unique serials. Avoid the upstream random initializer's TSan crash (as `TestPKI` does): on the
-    // swift.org macOS toolchain it faults inside the sanitizer runtime in `Certificate.SerialNumber.init(generator:)`.
+    // Test certificates need unique serials. Avoid the upstream random initializer's TSan crash (as
+    // `TestPKI` does): on the swift.org macOS toolchain it faults inside the sanitizer runtime in
+    // `Certificate.SerialNumber.init(generator:)`.
     private static let serialSequence = Atomic<UInt64>(0)
 
     /// Generates an ephemeral self-signed ECDSA P-256 leaf cert for `localhost` in memory.
