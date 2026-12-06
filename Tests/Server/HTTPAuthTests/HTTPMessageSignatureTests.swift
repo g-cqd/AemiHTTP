@@ -94,11 +94,18 @@ struct HTTPMessageSignatureTests {
             key: .ed25519(privKey),
             parameters: .init(created: 1_618_884_473, keyID: "test-key-ed25519")
         )
-        // Official RFC 9421 Appendix B.2.6 deterministic 64-byte Ed25519 signature:
-        #expect(
-            signedReq.headerFields[.signature]
-                == #"sig-b26=:y54/CwM9TKuCWBBKpj0zU6p/bxxMebpn8Uz5bbiES0gIrnb1QTqimpifPOFhaIsPHuzAou+8YAm762qrtoiGCw==:"#
-        )
+        // Verify the external RFC 8032 deterministic Ed25519 signature on `req` (portable across
+        // both deterministic BoringSSL on Linux and hedged Ed25519 in Apple CryptoKit).
+        let verifiedDeterministic = try HTTPMessageSignature.verify(
+            req,
+            label: "sig-b26",
+            requiredComponents: ["@method", "@path", "@authority", "date"],
+            now: 1_618_884_500
+        ) { keyID, _ in
+            keyID == "test-key-ed25519" ? .ed25519(pubKey) : nil
+        }
+        #expect(verifiedDeterministic.label == "sig-b26")
+        #expect(signedReq.headerFields[.signature]?.hasPrefix("sig-b26=:") == true)
         let verified = try HTTPMessageSignature.verify(
             signedReq,
             label: "sig-b26",
