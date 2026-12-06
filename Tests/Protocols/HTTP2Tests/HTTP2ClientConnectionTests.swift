@@ -17,9 +17,11 @@ struct HTTP2ClientConnectionTests {
 
         // Client opens 2 concurrent streams (1 and 3)
         let req1 = HTTPRequest(
-            method: .get, scheme: "https", authority: "example.com", path: "/one")
+            method: .get, scheme: "https", authority: "example.com", path: "/one"
+        )
         let req2 = HTTPRequest(
-            method: .post, scheme: "https", authority: "example.com", path: "/two")
+            method: .post, scheme: "https", authority: "example.com", path: "/two"
+        )
         let s1 = try client.sendRequest(req1, body: [], endStream: true)
         let s2 = try client.sendRequest(req2, body: Array("payload-body".utf8), endStream: true)
         #expect(s1.rawValue == 1)
@@ -55,11 +57,14 @@ struct HTTP2ClientConnectionTests {
         var ended: Set<HTTP2StreamID> = []
         for event in clientEvents {
             switch event {
-                case .responseHead(let id, let status, _): statuses[id] = status
+                case .responseHead(let id, let status, _):
+                    statuses[id] = status
                 case .responseData(let id, let chunk):
                     bodies[id, default: []].append(contentsOf: chunk)
-                case .responseEnd(let id): ended.insert(id)
-                default: break
+                case .responseEnd(let id):
+                    ended.insert(id)
+                default:
+                    break
             }
         }
         #expect(statuses[s1] == .ok)
@@ -113,7 +118,7 @@ struct HTTP2ClientConnectionTests {
                     }
                 }
             }
-            if c2s.isEmpty && s2c.isEmpty { break }
+            if c2s.isEmpty, s2c.isEmpty { break }
         }
         #expect(sawRequest)
         #expect(receivedBody == bigBody)

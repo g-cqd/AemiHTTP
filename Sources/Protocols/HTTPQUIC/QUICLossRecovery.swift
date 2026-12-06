@@ -4,47 +4,12 @@
 //
 //  RFC 9002 — QUIC Loss Detection and NewReno Congestion Control:
 //    • §5 RTT estimation (`smoothedRTT`, `rttVar`, `minRTT`, `latestRTT`, `kInitialRtt = 333ms`).
-//    • §6.1 Packet-threshold (`kPacketThreshold = 3`) and time-threshold (`9/8 * max(smoothedRTT, latestRTT)`) loss detection.
+//    • §6.1 Packet-threshold (`kPacketThreshold = 3`) and time-threshold (`9/8 * max(smoothedRTT, latestRTT)`) loss
+// detection.
 //    • §6.2 Probe Timeout (PTO) calculation with exponential backoff (`2^ptoCount`).
-//    • §7 NewReno congestion controller (slow start, recovery, congestion avoidance, `bytesInFlight`, `congestionWindow`).
+//    • §7 NewReno congestion controller (slow start, recovery, congestion avoidance, `bytesInFlight`,
+// `congestionWindow`).
 //
-
-/// A tracked in-flight packet stored until acknowledged or declared lost (RFC 9002 §A.1).
-public struct QUICSentPacket: Sendable {
-    /// Monotonic packet number within its encryption space.
-    public let packetNumber: UInt64
-    /// Monotonic timestamp when the packet was sent.
-    public let timeSent: ContinuousClock.Instant
-    /// Wire size of the packet in bytes.
-    public let sentBytes: Int
-    /// Whether this packet counts as ack-eliciting (RFC 9002 §2).
-    public let ackEliciting: Bool
-    /// Retransmittable frames carried in this packet.
-    public let frames: [QUICFrame]
-
-    /// Creates a tracked sent-packet record.
-    public init(
-        packetNumber: UInt64,
-        timeSent: ContinuousClock.Instant,
-        sentBytes: Int,
-        ackEliciting: Bool,
-        frames: [QUICFrame]
-    ) {
-        self.packetNumber = packetNumber
-        self.timeSent = timeSent
-        self.sentBytes = sentBytes
-        self.ackEliciting = ackEliciting
-        self.frames = frames
-    }
-}
-
-/// Result of processing an inbound `ACK` frame in ``QUICLossRecovery``.
-public struct QUICAckOutcome: Sendable {
-    /// Frames from packets declared lost that must be retransmitted (CRYPTO, STREAM, RESET_STREAM, MAX_DATA, etc.).
-    public let lostFrames: [QUICFrame]
-    /// Number of newly acknowledged bytes removed from `bytesInFlight`.
-    public let newlyAckedBytes: Int
-}
 
 /// RFC 9002 Loss Detection and NewReno Congestion Controller (pure sans-I/O state machine).
 public struct QUICLossRecovery: Sendable {
@@ -75,7 +40,7 @@ public struct QUICLossRecovery: Sendable {
     /// Current NewReno congestion window in bytes.
     public private(set) var congestionWindow: Int
     /// NewReno slow-start threshold in bytes.
-    public private(set) var ssthresh: Int = Int.max
+    public private(set) var ssthresh = Int.max
     /// Total ack-eliciting bytes currently in flight.
     public private(set) var bytesInFlight: Int = 0
     private var congestionRecoveryStartTime: ContinuousClock.Instant?
@@ -291,7 +256,8 @@ public struct QUICLossRecovery: Sendable {
         else {
             // Congestion avoidance
             congestionWindow += max(
-                1, (Self.maxDatagramSize * pkt.sentBytes) / max(1, congestionWindow))
+                1, (Self.maxDatagramSize * pkt.sentBytes) / max(1, congestionWindow)
+            )
         }
     }
 
@@ -308,8 +274,10 @@ public struct QUICLossRecovery: Sendable {
 
     private static func isRetransmittable(_ frame: QUICFrame) -> Bool {
         switch frame {
-            case .padding, .ack, .ping: false
-            default: true
+            case .padding, .ack, .ping:
+                false
+            default:
+                true
         }
     }
 }

@@ -9,28 +9,13 @@
 
 internal import HTTPCore
 
-/// QUIC packet encryption level / number space (RFC 9000 §12.3).
-public enum QUICPacketSpace: Int, Sendable, Equatable, Hashable {
-    case initial = 0
-    case handshake = 1
-    case application = 2
-}
-
-/// A decoded QUIC packet extracted from a UDP datagram.
-public enum QUICDecodedPacket: Sendable, Equatable {
-    case initial(
-        dcid: [UInt8], scid: [UInt8], token: [UInt8], packetNumber: UInt64, frames: [QUICFrame])
-    case handshake(dcid: [UInt8], scid: [UInt8], packetNumber: UInt64, frames: [QUICFrame])
-    case shortHeader(packetNumber: UInt64, keyPhase: Bool, frames: [QUICFrame])
-    case retry(dcid: [UInt8], scid: [UInt8], token: [UInt8], rawPacket: [UInt8])
-}
-
 /// Encodes and decodes protected QUIC v1 packets (RFC 9000 §17, RFC 9001 §5.4).
 public enum QUICPacketCodec {
     /// QUIC version 1 wire identifier (`0x00000001`).
     public static let version1: UInt32 = 0x0000_0001
 
-    /// Encodes a protected QUIC v1 Initial packet (padded to `minimumDatagramSize`, such as 1200 bytes per RFC 9000 §14.1).
+    /// Encodes a protected QUIC v1 Initial packet (padded to `minimumDatagramSize`, such as 1200 bytes per RFC 9000
+    /// §14.1).
     public static func encodeInitial(
         dcid: [UInt8],
         scid: [UInt8],
@@ -103,7 +88,7 @@ public enum QUICPacketCodec {
     }
 
     /// Decodes all coalesced packets inside one received UDP datagram (RFC 9000 §12.2).
-    public static func decodeDatagram(
+    public static func decodeDatagram(  // swiftlint:disable:this cyclomatic_complexity
         _ datagram: [UInt8],
         localCIDLength: Int,
         initialProtector: QUICPacketProtection?,
@@ -132,8 +117,10 @@ public enum QUICPacketCodec {
                 )
                 packets.append(
                     .shortHeader(
-                        packetNumber: pn, keyPhase: keyPhase,
-                        frames: try QUICFrame.decodeAll(plaintext))
+                        packetNumber: pn,
+                        keyPhase: keyPhase,
+                        frames: try QUICFrame.decodeAll(plaintext)
+                    )
                 )
                 break
             }
@@ -159,9 +146,12 @@ public enum QUICPacketCodec {
                 guard datagram.count - cursor > 16 else { break }
                 packets.append(
                     .retry(
-                        dcid: dcid, scid: scid,
+                        dcid: dcid,
+                        scid: scid,
                         token: Array(datagram[cursor ..< (datagram.count - 16)]),
-                        rawPacket: Array(datagram[offset...])))
+                        rawPacket: Array(datagram[offset...])
+                    )
+                )
                 break
             }
 
@@ -197,11 +187,14 @@ public enum QUICPacketCodec {
                 if packetType == 0 {
                     packets.append(
                         .initial(
-                            dcid: dcid, scid: scid, token: token, packetNumber: pn, frames: frames))
+                            dcid: dcid, scid: scid, token: token, packetNumber: pn, frames: frames
+                        )
+                    )
                 }
                 else if packetType == 2 {
                     packets.append(
-                        .handshake(dcid: dcid, scid: scid, packetNumber: pn, frames: frames))
+                        .handshake(dcid: dcid, scid: scid, packetNumber: pn, frames: frames)
+                    )
                 }
             }
             offset = packetEnd
@@ -327,7 +320,8 @@ public enum QUICPacketCodec {
         let activeProtector =
             (keyPhase != currentKeyPhase) ? (nextProtector ?? protector) : protector
         let plaintext = try activeProtector.open(
-            ciphertext: ciphertext, header: header, packetNumber: pn)
+            ciphertext: ciphertext, header: header, packetNumber: pn
+        )
         return (pn, keyPhase, plaintext)
     }
 
@@ -341,13 +335,20 @@ public enum QUICPacketCodec {
             throw .malformedPacket("packet too short for header protection sample")
         }
         return try protector.headerProtectionMask(
-            sample: Array(packet[sampleOffset ..< (sampleOffset + 16)]))
+            sample: Array(packet[sampleOffset ..< (sampleOffset + 16)])
+        )
     }
 
     private static func packetNumberLength(_ pn: UInt64) -> Int {
-        if pn < 0x80 { return 1 }
-        if pn < 0x8000 { return 2 }
-        if pn < 0x0080_0000 { return 3 }
+        if pn < 0x80 {
+            return 1
+        }
+        if pn < 0x8000 {
+            return 2
+        }
+        if pn < 0x0080_0000 {
+            return 3
+        }
         return 4
     }
 

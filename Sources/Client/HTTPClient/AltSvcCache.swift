@@ -7,13 +7,6 @@
 //
 
 /// A discovered HTTP/3 alternative service endpoint (RFC 7838).
-struct AltSvcEntry: Sendable, Equatable {
-    let host: String
-    let port: UInt16
-    let expiresAt: ContinuousClock.Instant
-}
-
-/// Parses RFC 7838 `Alt-Svc` header values and tracks per-origin HTTP/3 endpoints + UDP failure cooldowns.
 struct AltSvcCache: Sendable {
     static let maxEntries = 1_024
     private var entries: [HTTPOrigin: AltSvcEntry] = [:]
@@ -82,10 +75,14 @@ struct AltSvcCache: Sendable {
         for origin: HTTPOrigin, now: ContinuousClock.Instant = .now
     ) -> AltSvcEntry? {
         if let blocked = negativeUntil[origin] {
-            if now < blocked { return nil }
+            if now < blocked {
+                return nil
+            }
             negativeUntil.removeValue(forKey: origin)
         }
-        guard let entry = entries[origin] else { return nil }
+        guard let entry = entries[origin] else {
+            return nil
+        }
         if now >= entry.expiresAt {
             entries.removeValue(forKey: origin)
             return nil

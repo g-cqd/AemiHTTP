@@ -163,7 +163,8 @@ public enum StructuredFields {
         case invalidDate
         /// A display string had no closing quote (RFC 9651 §4.2.10).
         case unterminatedDisplayString
-        /// A display string had an invalid character, uppercase/bad `%xx` escape, or ill-formed UTF-8 (RFC 9651 §4.2.10).
+        /// A display string had an invalid character, uppercase/bad `%xx` escape, or ill-formed UTF-8 (RFC 9651
+        /// §4.2.10).
         case invalidDisplayString
     }
 

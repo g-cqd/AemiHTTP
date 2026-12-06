@@ -188,14 +188,16 @@ enum TLSClientCodec {
                     guard !proto.isEmpty else {
                         throw .malformed("empty ALPN protocol")
                     }
-                    guard let name = String(validating: proto, as: UTF8.self) else {
+                    guard let name = String(validating: proto, as: Unicode.UTF8.self) else {
                         throw .malformed("ALPN protocol is not UTF-8")
                     }
                     parsed.alpnProtocol = name
                 case .quicTransportParameters:
                     parsed.quicTransportParameters = Array(
                         try ext.slice(
-                            ext.remaining, "EncryptedExtensions.quic_transport_parameters"))
+                            ext.remaining, "EncryptedExtensions.quic_transport_parameters"
+                        )
+                    )
                 case .recordSizeLimit:
                     let limit = Int(try ext.u16("EncryptedExtensions.record_size_limit"))
                     guard limit >= 64 else {

@@ -224,7 +224,7 @@ extension HTTP3Connection {
         // Bound map growth against updates targeting far-future never-opened streams.
         if streamPriorities[targetID] != nil || streamPriorities.count < 256 {
             streamPriorities[targetID] = HTTPPriority(
-                field: String(decoding: fieldBytes, as: UTF8.self)
+                field: String(decoding: fieldBytes, as: Unicode.UTF8.self)
             )
         }
     }

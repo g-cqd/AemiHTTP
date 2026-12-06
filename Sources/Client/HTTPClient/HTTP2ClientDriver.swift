@@ -40,7 +40,9 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
         fastCanOpen.store(!isClosed && engine.canOpenStream, ordering: .relaxed)
         fastActiveCount.store(streams.count, ordering: .relaxed)
     }
+
     private var terminalError: any Error = HTTPClientError.connectionClosed
+
     private var flushBusy = false
     private var flushWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -111,7 +113,8 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
             uploadTask = Task {
                 for try await chunk in source {
                     try await self.sendStreamData(
-                        streamID: streamID, bytes: chunk, endStream: false)
+                        streamID: streamID, bytes: chunk, endStream: false
+                    )
                 }
                 try await self.sendStreamData(streamID: streamID, bytes: [], endStream: true)
             }
@@ -150,7 +153,9 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
 
     /// Cancels `streamID` with `RST_STREAM(CANCEL)` and flushes it.
     func cancelStream(_ streamID: HTTP2StreamID) async {
-        guard let state = streams.removeValue(forKey: streamID) else { return }
+        guard let state = streams.removeValue(forKey: streamID) else {
+            return
+        }
         state.headContinuation?.resume(throwing: HTTPClientError.cancelled)
         state.channel.finish(throwing: HTTPClientError.cancelled)
         engine.cancelStream(streamID, code: .cancel)
@@ -160,7 +165,9 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
 
     /// Sends graceful `GOAWAY` and tears down the underlying connection.
     func close() async {
-        guard !isClosed else { return }
+        guard !isClosed else {
+            return
+        }
         isClosed = true
         syncFastFlags()
         pumpTask?.cancel()
@@ -196,7 +203,9 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
         }
         while true {
             let out = engine.outboundBytes()
-            if out.isEmpty { return }
+            if out.isEmpty {
+                return
+            }
             try await connection.write(out)
         }
     }
@@ -227,6 +236,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private func feedInbound(_ bytes: [UInt8]) async throws {
         let events = try engine.receive(bytes)
         try await flushOutbound()
@@ -256,7 +266,9 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
                     state.headContinuation?
                         .resume(
                             throwing: HTTPClientError.malformedResponse(
-                                "HTTP/2 stream ended before headers"))
+                                "HTTP/2 stream ended before headers"
+                            )
+                        )
                     state.channel.finish()
 
                 case .streamReset(let id, let code):

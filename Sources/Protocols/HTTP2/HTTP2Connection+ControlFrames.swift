@@ -61,7 +61,7 @@ extension HTTP2Connection {
                 fieldBytes.append(frame.payload.loadU8(idx))
             }
         }
-        let parsed = HTTPPriority(field: String(decoding: fieldBytes, as: UTF8.self))
+        let parsed = HTTPPriority(field: String(decoding: fieldBytes, as: Unicode.UTF8.self))
         streams[targetID]?.urgency = parsed.urgency
     }
 

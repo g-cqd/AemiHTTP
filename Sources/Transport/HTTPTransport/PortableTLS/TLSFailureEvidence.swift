@@ -109,7 +109,7 @@
             }
             let octets = buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:))
             // `err.h` promises ASCII, but a rendering is evidence, not data — never trap over it.
-            return String(validating: octets, as: UTF8.self) ?? "unrenderable error \(code)"
+            return String(validating: octets, as: Unicode.UTF8.self) ?? "unrenderable error \(code)"
         }
 
         /// The calling thread's identity — the cheapest stable value each platform offers, and only

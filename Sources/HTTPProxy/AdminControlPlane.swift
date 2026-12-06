@@ -108,7 +108,7 @@ public final class AdminControlPlane: Sendable {
 
     /// Sends one HTTP/1.1 request over the local `AF_UNIX` admin socket and returns the raw wire
     /// reply (used by both `ah inspect` and integration tests).
-    public static func sendRequest(
+    public static func sendRequest(  // swiftlint:disable:this cyclomatic_complexity
         socketPath: String,
         method: String,
         path: String
@@ -126,9 +126,11 @@ public final class AdminControlPlane: Sendable {
         defer { close(fd) }
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         _ = unsafe setsockopt(
-            fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)
+        )
         _ = unsafe setsockopt(
-            fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)
+        )
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let pathBytes = Array(socketPath.utf8)
@@ -167,7 +169,9 @@ public final class AdminControlPlane: Sendable {
         var offset = 0
         while offset < wire.count {
             let written: Int = wire.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return -1 }
+                guard let base = raw.baseAddress else {
+                    return -1
+                }
                 return unsafe send(fd, base.advanced(by: offset), wire.count - offset, 0)
             }
             if written < 0 {
@@ -193,7 +197,8 @@ public final class AdminControlPlane: Sendable {
             }
             guard reply.count + n <= maxReplyBytes else {
                 throw TransportError.ioFailed(
-                    "admin socket reply exceeded \(maxReplyBytes) byte cap")
+                    "admin socket reply exceeded \(maxReplyBytes) byte cap"
+                )
             }
             reply.append(contentsOf: chunk.prefix(n))
         }

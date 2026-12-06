@@ -10,7 +10,7 @@
 
 internal import Crypto
 internal import Dispatch
-public import HTTPCore
+internal import HTTPCore
 public import HTTPTLS
 internal import HTTPTLSRSA
 public import HTTPTransport
@@ -49,11 +49,12 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
     private let state = Mutex(State())
 
     /// Actual UDP port bound once started (resolves ephemeral port `0`).
-    public var boundPort: UInt16 { state.withLock { $0.boundPort } }
+    public var boundPort: UInt16 { state.withLock(\.boundPort) }
     /// Bound UDP endpoint metadata once started.
-    public var boundEndpoint: BindEndpoint? { state.withLock { $0.boundEndpoint } }
+    public var boundEndpoint: BindEndpoint? { state.withLock(\.boundEndpoint) }
 
-    /// Creates a portable QUIC v1 server listener bound to `host:port` using `identity` and `alpnProtocols` (default `["h3"]`).
+    /// Creates a portable QUIC v1 server listener bound to `host:port` using `identity` and `alpnProtocols` (default
+    /// `["h3"]`).
     public init(
         host: String = "127.0.0.1",
         port: UInt16 = 0,
@@ -80,13 +81,14 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
     }
 
     /// Binds the UDP socket and begins accepting QUIC v1 connections.
-    public func start(
+    public func start(  // swiftlint:disable:this cyclomatic_complexity
         admission: ConnectionAdmission?
     ) async throws -> AsyncStream<any QUICConnection> {
         let (fd, actualPort) = try Self.bindUDPSocket(host: host, port: requestedPort)
         let (stream, continuation) = AsyncStream<any QUICConnection>.makeStream()
         let endpoint = BindEndpoint(
-            address: host, family: host.contains(":") ? .ipv6 : .ipv4, port: actualPort)
+            address: host, family: host.contains(":") ? .ipv6 : .ipv4, port: actualPort
+        )
 
         state.withLock { st in
             st.fd = fd
@@ -111,7 +113,9 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                 var storage = sockaddr_storage()
                 var addrLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
                 let n: Int = buf.withUnsafeMutableBytes { raw in
-                    guard let base = raw.baseAddress else { return -1 }
+                    guard let base = raw.baseAddress else {
+                        return -1
+                    }
                     return withUnsafeMutablePointer(to: &storage) { ptr in
                         unsafe ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                             #if canImport(Darwin)
@@ -140,17 +144,22 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
             #endif
         }
         source.resume()
-        let box = SendableReadSource(source)
+        let box = PortableQUICReadSource(source)
         let cancelSource: @Sendable () -> Void = { box.cancel() }
         state.withLock { $0.cancelReadSource = cancelSource }
 
+        // swiftlint:disable:next closure_body_length
         let task = Task { [weak self] in
             for await (dgram, peerBytes, peerAddr) in dgramStream {
-                guard let self else { return }
-                if self.state.withLock({ $0.closed }) { return }
+                guard let self else {
+                    return
+                }
+                if state.withLock(\.closed) {
+                    return
+                }
                 let key = PeerKey(addrBytes: peerBytes)
 
-                let existingSession = self.state.withLock { $0.sessions[key] }
+                let existingSession = state.withLock { $0.sessions[key] }
                 let session: PortableQUICServerConnection
                 let isNew: Bool
                 if let existingSession {
@@ -188,15 +197,14 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                         peer: peerAddr,
                         clientOriginalDCID: clientDCID,
                         clientSCID: clientSCID,
-                        identitySelector: self.identitySelector,
-                        alpnProtocols: self.alpnProtocols,
+                        identitySelector: identitySelector,
+                        alpnProtocols: alpnProtocols,
                         admissionTicket: ticket,
-                        sendDatagram: sendToPeer,
-                        onClose: { [weak self] in
-                            self?.state.withLock { _ = $0.sessions.removeValue(forKey: key) }
-                        }
-                    )
-                    self.state.withLock { st in
+                        sendDatagram: sendToPeer
+                    ) { [weak self] in
+                        self?.state.withLock { _ = $0.sessions.removeValue(forKey: key) }
+                    }
+                    state.withLock { st in
                         st.sessions[key] = conn
                     }
                     session = conn
@@ -207,13 +215,13 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                     let becameReady = try await session.handleDatagram(dgram)
                     if becameReady || (isNew && session.isReady) {
                         if session.markYielded() {
-                            self.state.withLock { $0.continuation }?.yield(session)
+                            state.withLock(\.continuation)?.yield(session)
                         }
                     }
                 }
                 catch {
                     await session.close(errorCode: 0x0101)
-                    self.state.withLock { _ = $0.sessions.removeValue(forKey: key) }
+                    state.withLock { _ = $0.sessions.removeValue(forKey: key) }
                 }
             }
         }
@@ -275,13 +283,15 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
         defer { unsafe freeaddrinfo(info) }
 
         let sock = socket(
-            info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
+            info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol
+        )
         guard sock >= 0 else {
             throw TransportError.bindFailed("UDP socket() failed (errno \(errno))")
         }
         var one: Int32 = 1
         _ = unsafe setsockopt(
-            sock, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+            sock, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size)
+        )
         guard unsafe bind(sock, info.pointee.ai_addr, info.pointee.ai_addrlen) == 0 else {
             let err = errno
             #if canImport(Darwin)
@@ -314,9 +324,13 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
     private static func sendUDP(fd: Int32, bytes: [UInt8], to addrBytes: [UInt8]) throws {
         guard fd >= 0 else { throw TransportError.closed }
         let sent: Int = bytes.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return 0 }
+            guard let base = raw.baseAddress else {
+                return 0
+            }
             return addrBytes.withUnsafeBytes { aRaw in
-                guard let aBase = aRaw.baseAddress else { return -1 }
+                guard let aBase = aRaw.baseAddress else {
+                    return -1
+                }
                 let sa = unsafe aBase.assumingMemoryBound(to: sockaddr.self)
                 #if canImport(Darwin)
                     return unsafe Darwin.sendto(fd, base, raw.count, 0, sa, socklen_t(aRaw.count))
@@ -348,595 +362,16 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
         }
         let host = hostBuf.withUnsafeBufferPointer { buf in
             let len = buf.firstIndex(of: 0) ?? buf.count
-            return String(decoding: buf.prefix(len).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            return String(
+                decoding: buf.prefix(len).map { UInt8(bitPattern: $0) }, as: Unicode.UTF8.self
+            )
         }
         return TransportAddress(host: host, port: port)
+    }
+
+    deinit {
+        // Cleanup is driven explicitly by close/shutdown.
     }
 }
 
 /// One server-side portable QUIC v1 connection implementing ``QUICConnection``.
-final class PortableQUICServerConnection: QUICConnection, @unchecked Sendable {
-    let peer: TransportAddress
-    let admissionTicket: AdmissionTicket?
-    private let sendDatagram: @Sendable ([UInt8]) throws -> Void
-    private let onClose: @Sendable () -> Void
-    private let inboundStream: AsyncStream<any QUICStream>
-    private let inboundCont: AsyncStream<any QUICStream>.Continuation
-
-    private struct CoreState {
-        var tls: TLSServerConnection
-        var serverSCID: [UInt8]
-        var clientSCID: [UInt8]
-        var initialClient: QUICPacketProtection
-        var initialServer: QUICPacketProtection
-        var handshakeClient: QUICPacketProtection?
-        var handshakeServer: QUICPacketProtection?
-        var appClient: QUICPacketProtection?
-        var appServer: QUICPacketProtection?
-        var appClientNext: QUICPacketProtection?
-        var appServerKeyPhase = false
-        var appClientKeyPhase = false
-        var nextPN: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0, .application: 0]
-        var largestRecvPN: [QUICPacketSpace: UInt64] = [:]
-        var hasRecvPN: [QUICPacketSpace: Bool] = [:]
-        var ackNeeded: [QUICPacketSpace: Bool] = [:]
-        var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] = [:]
-        var cryptoSendOffset: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0]
-        var nextServerBidi: UInt64 = 1
-        var nextServerUni: UInt64 = 3
-        var streamSendOffset: [QUICStreamID: UInt64] = [:]
-        var streamReassemblers: [QUICStreamID: QUICByteReassembler] = [:]
-        var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
-        var recovery = QUICLossRecovery()
-        var negotiatedALPN: String?
-        var handshakeComplete = false
-        var yielded = false
-        var closed = false
-    }
-
-    private let core: Mutex<CoreState>
-
-    var negotiatedApplicationProtocol: String? { core.withLock { $0.negotiatedALPN } }
-    var isReady: Bool { core.withLock { $0.handshakeComplete } }
-
-    func markYielded() -> Bool {
-        core.withLock { st in
-            guard !st.yielded else { return false }
-            st.yielded = true
-            return true
-        }
-    }
-
-    init(
-        peer: TransportAddress,
-        clientOriginalDCID: [UInt8],
-        clientSCID: [UInt8],
-        identitySelector: any TLSIdentitySelector,
-        alpnProtocols: [String],
-        admissionTicket: AdmissionTicket? = nil,
-        sendDatagram: @escaping @Sendable ([UInt8]) throws -> Void,
-        onClose: @escaping @Sendable () -> Void = {}
-    ) {
-        self.peer = peer
-        self.admissionTicket = admissionTicket
-        self.sendDatagram = sendDatagram
-        self.onClose = onClose
-        let (s, c) = AsyncStream<any QUICStream>.makeStream()
-        self.inboundStream = s
-        self.inboundCont = c
-
-        let scid = Array(TLSSystemEntropy().serverRandom().prefix(8))
-        var tlsConfig = TLSServerConfiguration()
-        tlsConfig.alpnProtocols = alpnProtocols
-        tlsConfig.certificateVerifier = TLSRSACertificateVerifier()
-        tlsConfig.quicTransportParameters = QUICTransportParameters(
-            originalDestinationConnectionID: clientOriginalDCID,
-            initialSourceConnectionID: scid
-        )
-        .encode()
-
-        let tls = TLSServerConnection(configuration: tlsConfig, identitySelector: identitySelector)
-        let (initClient, initServer) = QUICPacketProtection.initialProtectors(
-            destinationConnectionID: clientOriginalDCID)
-        self.core = Mutex(
-            CoreState(
-                tls: tls,
-                serverSCID: scid,
-                clientSCID: clientSCID,
-                initialClient: initClient,
-                initialServer: initServer
-            )
-        )
-    }
-
-    func inboundStreams() -> AsyncStream<any QUICStream> { inboundStream }
-
-    func openStream(direction: QUICStreamDirection) async throws -> any QUICStream {
-        core.withLock { st in
-            let rawID: UInt64
-            if direction == .bidirectional {
-                rawID = st.nextServerBidi
-                st.nextServerBidi += 4
-            }
-            else {
-                rawID = st.nextServerUni
-                st.nextServerUni += 4
-            }
-            let sid = QUICStreamID(rawID)
-            let box = PortableQUICStream(
-                id: sid,
-                direction: direction,
-                send: { [weak self] id, bytes, fin in
-                    guard let self else { throw TransportError.closed }
-                    try self.sendStreamData(streamID: id, bytes: bytes, fin: fin)
-                },
-                reset: { [weak self] id, code in
-                    self?.sendResetStream(streamID: id, errorCode: code)
-                }
-            )
-            st.streamBoxes[sid] = box
-            return box
-        }
-    }
-
-    func close(errorCode: UInt64) async {
-        let bye: [UInt8]? = core.withLock { st in
-            guard !st.closed else { return nil }
-            st.closed = true
-            let boxes = st.streamBoxes.values
-            st.streamBoxes.removeAll()
-            for box in boxes { box.fail(TransportError.closed) }
-            guard let app = st.appServer else { return nil }
-            let pn = st.nextPN[.application] ?? 0
-            st.nextPN[.application] = pn + 1
-            return try? QUICPacketCodec.encodeShortHeader(
-                dcid: st.clientSCID,
-                packetNumber: pn,
-                keyPhase: st.appServerKeyPhase,
-                frames: [
-                    .connectionClose(
-                        isApplication: true, errorCode: errorCode, frameType: nil, reason: "")
-                ],
-                protector: app
-            )
-        }
-        if let bye { try? sendDatagram(bye) }
-        inboundCont.finish()
-        onClose()
-    }
-
-    /// Processes an inbound UDP datagram from this peer; returns `true` on the packet that completes the handshake.
-    func handleDatagram(_ datagram: [UInt8]) async throws -> Bool {
-        let wasComplete = core.withLock { $0.handshakeComplete }
-        let snap = core.withLock { st in
-            (
-                st.serverSCID.count,
-                st.initialClient,
-                st.handshakeClient,
-                st.appClient,
-                st.appClientNext,
-                st.appClientKeyPhase,
-                st.largestRecvPN
-            )
-        }
-        let decoded = try QUICPacketCodec.decodeDatagram(
-            datagram,
-            localCIDLength: snap.0,
-            initialProtector: snap.1,
-            handshakeProtector: snap.2,
-            applicationProtector: snap.3,
-            nextApplicationProtector: snap.4,
-            currentKeyPhase: snap.5,
-            largestReceived: snap.6
-        )
-
-        var installedNewKeys = false
-        for pkt in decoded {
-            switch pkt {
-                case .initial(_, let scid, _, let pn, let frames):
-                    let hadHS = core.withLock { $0.handshakeClient != nil }
-                    core.withLock { st in
-                        if !scid.isEmpty { st.clientSCID = scid }
-                        recordRecvPN(pn, space: .initial, frames: frames, state: &st)
-                    }
-                    try await processFrames(frames, space: .initial)
-                    if !hadHS && core.withLock({ $0.handshakeClient != nil }) {
-                        installedNewKeys = true
-                    }
-
-                case .handshake(_, _, let pn, let frames):
-                    let hadApp = core.withLock { $0.appClient != nil }
-                    core.withLock {
-                        recordRecvPN(pn, space: .handshake, frames: frames, state: &$0)
-                    }
-                    try await processFrames(frames, space: .handshake)
-                    if !hadApp && core.withLock({ $0.appClient != nil }) { installedNewKeys = true }
-
-                case .shortHeader(let pn, let keyPhase, let frames):
-                    core.withLock { st in
-                        if keyPhase != st.appClientKeyPhase, let nextC = st.appClientNext {
-                            st.appClient = nextC
-                            st.appClientNext = nextC.updatedKeyPhase()
-                            st.appClientKeyPhase = keyPhase
-                            if let curS = st.appServer {
-                                st.appServer = curS.updatedKeyPhase()
-                                st.appServerKeyPhase.toggle()
-                            }
-                        }
-                        recordRecvPN(pn, space: .application, frames: frames, state: &st)
-                    }
-                    try await processFrames(frames, space: .application)
-
-                case .retry:
-                    break
-            }
-        }
-
-        if installedNewKeys {
-            let snap2 = core.withLock { st in
-                (
-                    st.serverSCID.count, st.handshakeClient, st.appClient, st.appClientNext,
-                    st.appClientKeyPhase, st.largestRecvPN
-                )
-            }
-            let pass2 = try QUICPacketCodec.decodeDatagram(
-                datagram,
-                localCIDLength: snap2.0,
-                initialProtector: nil,
-                handshakeProtector: snap2.1,
-                applicationProtector: snap2.2,
-                nextApplicationProtector: snap2.3,
-                currentKeyPhase: snap2.4,
-                largestReceived: snap2.5
-            )
-            for pkt in pass2 {
-                if case .handshake(_, _, let pn, let frames) = pkt {
-                    core.withLock {
-                        recordRecvPN(pn, space: .handshake, frames: frames, state: &$0)
-                    }
-                    try await processFrames(frames, space: .handshake)
-                }
-                else if case .shortHeader(let pn, _, let frames) = pkt {
-                    core.withLock {
-                        recordRecvPN(pn, space: .application, frames: frames, state: &$0)
-                    }
-                    try await processFrames(frames, space: .application)
-                }
-            }
-        }
-
-        try flushAcks()
-        return !wasComplete && core.withLock { $0.handshakeComplete }
-    }
-
-    private func recordRecvPN(
-        _ pn: UInt64, space: QUICPacketSpace, frames: [QUICFrame], state: inout CoreState
-    ) {
-        if state.hasRecvPN[space] != true || pn > (state.largestRecvPN[space] ?? 0) {
-            state.largestRecvPN[space] = pn
-            state.hasRecvPN[space] = true
-        }
-        let ackEliciting = frames.contains {
-            switch $0 {
-                case .ack, .padding, .connectionClose: false
-                default: true
-            }
-        }
-        if ackEliciting { state.ackNeeded[space] = true }
-    }
-
-    private func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws {
-        var cryptoChunks: [UInt8] = []
-        var newStreams: [PortableQUICStream] = []
-        var deliveries: [(PortableQUICStream, [UInt8], Bool)] = []
-        var lostToResend: [QUICFrame] = []
-        var closeErr: QUICProtocolError?
-
-        core.withLock { st in
-            for frame in frames {
-                switch frame {
-                    case .ack(let largest, let delay, let firstRange, let extra):
-                        let outcome = st.recovery.onAckReceived(
-                            space: space,
-                            largestAcked: largest,
-                            ackDelayMs: delay,
-                            firstRange: firstRange,
-                            extraRanges: extra
-                        )
-                        lostToResend.append(contentsOf: outcome.lostFrames)
-
-                    case .crypto(let offset, let data):
-                        var reasm = st.cryptoReassemblers[space] ?? QUICByteReassembler()
-                        let (ready, _) = reasm.insert(offset: offset, data: data)
-                        st.cryptoReassemblers[space] = reasm
-                        if !ready.isEmpty { cryptoChunks.append(contentsOf: ready) }
-
-                    case .stream(let rawID, let offset, let fin, let data):
-                        let sid = QUICStreamID(rawID)
-                        let box: PortableQUICStream
-                        if let existing = st.streamBoxes[sid] {
-                            box = existing
-                        }
-                        else {
-                            let dir: QUICStreamDirection =
-                                sid.isBidirectional ? .bidirectional : .unidirectional
-                            box = PortableQUICStream(
-                                id: sid,
-                                direction: dir,
-                                send: { [weak self] id, b, f in
-                                    guard let self else { throw TransportError.closed }
-                                    try self.sendStreamData(streamID: id, bytes: b, fin: f)
-                                },
-                                reset: { [weak self] id, code in
-                                    self?.sendResetStream(streamID: id, errorCode: code)
-                                }
-                            )
-                            st.streamBoxes[sid] = box
-                            newStreams.append(box)
-                        }
-                        var reasm = st.streamReassemblers[sid] ?? QUICByteReassembler()
-                        let (ready, reachedFin) = reasm.insert(offset: offset, data: data, fin: fin)
-                        st.streamReassemblers[sid] = reasm
-                        if !ready.isEmpty || reachedFin {
-                            deliveries.append((box, ready, reachedFin))
-                        }
-
-                    case .connectionClose(_, let code, _, let reason):
-                        closeErr = .connectionClosed(errorCode: code, reason: reason)
-
-                    case .resetStream(let rawID, let code, _):
-                        let sid = QUICStreamID(rawID)
-                        if let box = st.streamBoxes.removeValue(forKey: sid) {
-                            box.fail(
-                                QUICProtocolError.connectionClosed(
-                                    errorCode: code, reason: "stream reset"))
-                        }
-
-                    default:
-                        break
-                }
-            }
-        }
-
-        if let closeErr {
-            await close(errorCode: 0)
-            throw closeErr
-        }
-
-        for box in newStreams { inboundCont.yield(box) }
-        for (box, bytes, fin) in deliveries { box.deliver(bytes, fin: fin) }
-
-        if !lostToResend.isEmpty, space == .application {
-            try retransmitApplicationFrames(lostToResend)
-        }
-
-        if !cryptoChunks.isEmpty {
-            var tlsCopy = core.withLock { $0.tls }
-            let events = try await tlsCopy.receiveQUICCrypto(cryptoChunks)
-            let flights = tlsCopy.drainQUICHandshakeFlights()
-            let outboundPackets: [[UInt8]] = try core.withLock { st in
-                st.tls = tlsCopy
-                if let hs = tlsCopy.quicHandshakeSecrets, st.handshakeServer == nil {
-                    st.handshakeClient = QUICPacketProtection(
-                        suite: hs.suite, trafficSecret: hs.client)
-                    st.handshakeServer = QUICPacketProtection(
-                        suite: hs.suite, trafficSecret: hs.server)
-                }
-                if let app = tlsCopy.quicApplicationSecrets, st.appServer == nil {
-                    let cApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.client)
-                    let sApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.server)
-                    st.appClient = cApp
-                    st.appClientNext = cApp.updatedKeyPhase()
-                    st.appServer = sApp
-                }
-                var justCompleted = false
-                for ev in events {
-                    if case .handshakeCompleted(let params) = ev {
-                        st.negotiatedALPN = params.alpnProtocol
-                        st.handshakeComplete = true
-                        justCompleted = true
-                    }
-                }
-                var out: [[UInt8]] = []
-                for flight in flights {
-                    if flight.level == 0 {
-                        let pn = st.nextPN[.initial] ?? 0
-                        st.nextPN[.initial] = pn + 1
-                        let off = st.cryptoSendOffset[.initial] ?? 0
-                        st.cryptoSendOffset[.initial] = off + UInt64(flight.bytes.count)
-                        var f: [QUICFrame] = []
-                        if let largest = st.largestRecvPN[.initial] {
-                            f.append(
-                                .ack(
-                                    largest: largest, delay: 0, firstRange: largest, extraRanges: []
-                                ))
-                            st.ackNeeded[.initial] = false
-                        }
-                        f.append(.crypto(offset: off, data: flight.bytes))
-                        out.append(
-                            try QUICPacketCodec.encodeInitial(
-                                dcid: st.clientSCID,
-                                scid: st.serverSCID,
-                                packetNumber: pn,
-                                frames: f,
-                                protector: st.initialServer,
-                                minimumDatagramSize: 0
-                            )
-                        )
-                    }
-                    else if flight.level == 2, let hsSrv = st.handshakeServer {
-                        // Chunk Handshake CRYPTO flight into <= 1150-byte UDP packets so certs fit under MTU!
-                        var idx = 0
-                        while idx < flight.bytes.count {
-                            let end = min(idx + 1_150, flight.bytes.count)
-                            let slice = Array(flight.bytes[idx ..< end])
-                            let pn = st.nextPN[.handshake] ?? 0
-                            st.nextPN[.handshake] = pn + 1
-                            let off = st.cryptoSendOffset[.handshake] ?? 0
-                            st.cryptoSendOffset[.handshake] = off + UInt64(slice.count)
-                            out.append(
-                                try QUICPacketCodec.encodeHandshake(
-                                    dcid: st.clientSCID,
-                                    scid: st.serverSCID,
-                                    packetNumber: pn,
-                                    frames: [.crypto(offset: off, data: slice)],
-                                    protector: hsSrv
-                                )
-                            )
-                            idx = end
-                        }
-                    }
-                }
-                if justCompleted, let app = st.appServer {
-                    // RFC 9001 §4.1.2: Server sends HANDSHAKE_DONE in 1-RTT packet once client Finished verifies
-                    let pn = st.nextPN[.application] ?? 0
-                    st.nextPN[.application] = pn + 1
-                    let f: [QUICFrame] = [.handshakeDone]
-                    if let largest = st.largestRecvPN[.handshake], let hsSrv = st.handshakeServer {
-                        let hsPN = st.nextPN[.handshake] ?? 0
-                        st.nextPN[.handshake] = hsPN + 1
-                        st.ackNeeded[.handshake] = false
-                        out.append(
-                            try QUICPacketCodec.encodeHandshake(
-                                dcid: st.clientSCID,
-                                scid: st.serverSCID,
-                                packetNumber: hsPN,
-                                frames: [
-                                    .ack(
-                                        largest: largest, delay: 0, firstRange: largest,
-                                        extraRanges: [])
-                                ],
-                                protector: hsSrv
-                            )
-                        )
-                    }
-                    out.append(
-                        try QUICPacketCodec.encodeShortHeader(
-                            dcid: st.clientSCID,
-                            packetNumber: pn,
-                            keyPhase: st.appServerKeyPhase,
-                            frames: f,
-                            protector: app
-                        )
-                    )
-                }
-                return out
-            }
-            for pkt in outboundPackets { try sendDatagram(pkt) }
-        }
-    }
-
-    private func sendStreamData(streamID: QUICStreamID, bytes: [UInt8], fin: Bool) throws {
-        let maxChunk = 1_150
-        var idx = 0
-        repeat {
-            let end = min(idx + maxChunk, bytes.count)
-            let chunk = idx < end ? Array(bytes[idx ..< end]) : []
-            let isLast = end == bytes.count
-            let pkt: [UInt8] = try core.withLock { st in
-                guard !st.closed, let app = st.appServer else { throw TransportError.closed }
-                let off = st.streamSendOffset[streamID] ?? 0
-                st.streamSendOffset[streamID] = off + UInt64(chunk.count)
-                let pn = st.nextPN[.application] ?? 0
-                st.nextPN[.application] = pn + 1
-                var frames: [QUICFrame] = [
-                    .stream(id: streamID.rawValue, offset: off, fin: fin && isLast, data: chunk)
-                ]
-                if st.ackNeeded[.application] == true, let largest = st.largestRecvPN[.application]
-                {
-                    frames.append(.ack(largest: largest, delay: 0, firstRange: 0, extraRanges: []))
-                    st.ackNeeded[.application] = false
-                }
-                let encoded = try QUICPacketCodec.encodeShortHeader(
-                    dcid: st.clientSCID,
-                    packetNumber: pn,
-                    keyPhase: st.appServerKeyPhase,
-                    frames: frames,
-                    protector: app
-                )
-                st.recovery.onPacketSent(
-                    space: .application,
-                    packetNumber: pn,
-                    bytes: encoded.count,
-                    ackEliciting: true,
-                    frames: frames
-                )
-                return encoded
-            }
-            try sendDatagram(pkt)
-            idx = end
-        } while idx < bytes.count
-    }
-
-    private func retransmitApplicationFrames(_ frames: [QUICFrame]) throws {
-        for frame in frames {
-            let pkt: [UInt8]? = try core.withLock { st in
-                guard !st.closed, let app = st.appServer else { return nil }
-                let pn = st.nextPN[.application] ?? 0
-                st.nextPN[.application] = pn + 1
-                let encoded = try QUICPacketCodec.encodeShortHeader(
-                    dcid: st.clientSCID,
-                    packetNumber: pn,
-                    keyPhase: st.appServerKeyPhase,
-                    frames: [frame],
-                    protector: app
-                )
-                st.recovery.onPacketSent(
-                    space: .application,
-                    packetNumber: pn,
-                    bytes: encoded.count,
-                    ackEliciting: true,
-                    frames: [frame]
-                )
-                return encoded
-            }
-            if let pkt { try sendDatagram(pkt) }
-        }
-    }
-
-    private func sendResetStream(streamID: QUICStreamID, errorCode: UInt64) {
-        let pkt: [UInt8]? = core.withLock { st in
-            guard !st.closed, let app = st.appServer else { return nil }
-            let finalSize = st.streamSendOffset[streamID] ?? 0
-            let pn = st.nextPN[.application] ?? 0
-            st.nextPN[.application] = pn + 1
-            return try? QUICPacketCodec.encodeShortHeader(
-                dcid: st.clientSCID,
-                packetNumber: pn,
-                keyPhase: st.appServerKeyPhase,
-                frames: [
-                    .resetStream(
-                        streamID: streamID.rawValue, errorCode: errorCode, finalSize: finalSize)
-                ],
-                protector: app
-            )
-        }
-        if let pkt { try? sendDatagram(pkt) }
-    }
-
-    private func flushAcks() throws {
-        let pkt: [UInt8]? = try core.withLock { st in
-            guard st.ackNeeded[.application] == true,
-                let app = st.appServer,
-                let largest = st.largestRecvPN[.application]
-            else { return nil }
-            st.ackNeeded[.application] = false
-            let pn = st.nextPN[.application] ?? 0
-            st.nextPN[.application] = pn + 1
-            return try QUICPacketCodec.encodeShortHeader(
-                dcid: st.clientSCID,
-                packetNumber: pn,
-                keyPhase: st.appServerKeyPhase,
-                frames: [.ack(largest: largest, delay: 0, firstRange: 0, extraRanges: [])],
-                protector: app
-            )
-        }
-        if let pkt { try sendDatagram(pkt) }
-    }
-}
-
-private final class SendableReadSource: @unchecked Sendable {
-    private let source: any DispatchSourceRead
-    init(_ source: any DispatchSourceRead) { self.source = source }
-    func cancel() { source.cancel() }
-}

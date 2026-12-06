@@ -134,8 +134,9 @@ public struct TLSStatelessTicketVault: TLSTicketVault {
             issuedAt: UInt64(issuedHigh) << 32 | UInt64(issuedLow),
             lifetimeSeconds: lifetime,
             ageAdd: ageAdd,
-            serverName: sni.isEmpty ? nil : String(validating: Array(sni), as: UTF8.self),
-            alpnProtocol: alpn.isEmpty ? nil : String(validating: Array(alpn), as: UTF8.self)
+            serverName: sni.isEmpty ? nil : String(validating: Array(sni), as: Unicode.UTF8.self),
+            alpnProtocol: alpn.isEmpty
+                ? nil : String(validating: Array(alpn), as: Unicode.UTF8.self)
         )
     }
 }

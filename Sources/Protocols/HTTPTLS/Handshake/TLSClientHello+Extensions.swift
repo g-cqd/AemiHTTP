@@ -33,7 +33,8 @@ extension TLSClientHello {
                 recordSizeLimit = Int(try reader.u16("record_size_limit"))  // RFC 8449 §4
             case .quicTransportParameters:
                 quicTransportParameters = Array(
-                    try reader.slice(reader.remaining, "quic_transport_parameters"))
+                    try reader.slice(reader.remaining, "quic_transport_parameters")
+                )
             default:
                 try applyKeyExchangeExtension(type, reader: &reader)
                 return  // end checks live with the second dispatch half
@@ -86,7 +87,8 @@ extension TLSClientHello {
             guard serverName == nil else {
                 throw .malformed("server_name repeated")  // RFC 6066 §3: at most one per type
             }
-            guard !name.isEmpty, let host = String(validating: Array(name), as: UTF8.self) else {
+            guard !name.isEmpty, let host = String(validating: Array(name), as: Unicode.UTF8.self)
+            else {
                 throw .malformed("server_name host")
             }
             serverName = host
@@ -101,7 +103,7 @@ extension TLSClientHello {
         var protocols: [String] = []
         while !list.isAtEnd {
             let name = try list.vector8("alpn protocol_name")
-            guard !name.isEmpty, let value = String(validating: Array(name), as: UTF8.self)
+            guard !name.isEmpty, let value = String(validating: Array(name), as: Unicode.UTF8.self)
             else {
                 throw .malformed("alpn protocol_name")  // RFC 7301: <1..255>
             }

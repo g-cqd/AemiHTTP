@@ -11,7 +11,7 @@ struct QUICRecoveryAndSecurityTests {
         var i = clean.startIndex
         while i < clean.endIndex {
             let next = clean.index(i, offsetBy: 2)
-            out.append(UInt8(clean[i ..< next], radix: 16)!)
+            out.append(UInt8(clean[i ..< next], radix: 16) ?? 0)
             i = next
         }
         return out

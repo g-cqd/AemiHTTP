@@ -24,6 +24,7 @@ public enum HTTP2SettingsParameter: UInt16, Sendable, Equatable {
     case maxHeaderListSize = 0x06
     /// `SETTINGS_ENABLE_CONNECT_PROTOCOL` (0x08) — permits the Extended CONNECT method (RFC 8441 §3).
     case enableConnectProtocol = 0x08
-    /// `SETTINGS_NO_RFC7540_PRIORITIES` (0x09) — signals RFC 9218 prioritization instead of RFC 7540 trees (RFC 9218 §5.1).
+    /// `SETTINGS_NO_RFC7540_PRIORITIES` (0x09) — signals RFC 9218 prioritization instead of RFC 7540 trees (RFC 9218
+    /// §5.1).
     case noRFC7540Priorities = 0x09
 }

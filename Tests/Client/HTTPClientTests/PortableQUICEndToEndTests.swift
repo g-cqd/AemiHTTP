@@ -60,7 +60,8 @@ struct PortableQUICEndToEndTests {
                     return TransportConfiguration(host: "127.0.0.1", port: 0, backbone: .posixEpoll)
                 #else
                     return TransportConfiguration(
-                        host: "127.0.0.1", port: 0, backbone: .networkFramework)
+                        host: "127.0.0.1", port: 0, backbone: .networkFramework
+                    )
                 #endif
             }()
         )
@@ -72,12 +73,13 @@ struct PortableQUICEndToEndTests {
         )
         struct H3TestResponder: HTTPResponder {
             func respond(
-                to request: HTTPRequest, body: RequestBody, context: RequestContext
+                to request: HTTPRequest, body: RequestBody, context _: RequestContext
             ) async -> ServerResponse {
                 let bytes = await body.collect()
                 if request.path == "/ping" {
                     return ServerResponse(
-                        HTTPResponse(status: .ok), body: Array("pong-from-portable-h3".utf8))
+                        HTTPResponse(status: .ok), body: Array("pong-from-portable-h3".utf8)
+                    )
                 }
                 if request.path == "/echo" {
                     return ServerResponse(HTTPResponse(status: .created), body: bytes)
@@ -111,7 +113,7 @@ struct PortableQUICEndToEndTests {
             // 1. GET over real localhost UDP QUIC v1 + HTTP/3
             let getRes = try await client.get("https://localhost:\(port)/ping")
             #expect(getRes.status == .ok)
-            #expect(String(decoding: getRes.body, as: UTF8.self) == "pong-from-portable-h3")
+            #expect(String(decoding: getRes.body, as: Unicode.UTF8.self) == "pong-from-portable-h3")
 
             // 2. Concurrent multiplexed POST (8 KiB multi-datagram) + GET on the SAME QUIC connection!
             let postReq = HTTPRequest(
@@ -127,7 +129,7 @@ struct PortableQUICEndToEndTests {
             #expect(res1.status == .created)
             #expect(res1.body == payload)
             #expect(res2.status == .ok)
-            #expect(String(decoding: res2.body, as: UTF8.self) == "pong-from-portable-h3")
+            #expect(String(decoding: res2.body, as: Unicode.UTF8.self) == "pong-from-portable-h3")
         }
         catch {
             await client.shutdown()

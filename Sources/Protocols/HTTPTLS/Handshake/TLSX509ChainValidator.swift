@@ -13,13 +13,10 @@
 //  `bad_certificate`.
 //
 
-// swiftlint:disable sorted_imports - swift-format's OrderedImports places declaration imports last
 internal import SwiftASN1
 internal import X509
 
 internal import struct Foundation.Date
-
-// swiftlint:enable sorted_imports
 
 /// RFC 5280 §6 client-chain validation against pinned roots, via swift-certificates.
 public struct TLSX509ChainValidator: TLSClientChainValidator {

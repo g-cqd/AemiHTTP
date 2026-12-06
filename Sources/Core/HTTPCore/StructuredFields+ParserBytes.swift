@@ -43,6 +43,7 @@ extension StructuredFields.Parser {
 
     /// Strict UTF-8 sequence validator (RFC 3629) — rejects overlong encodings, UTF-16 surrogates,
     /// truncated sequences, and code points above `U+10FFFF` (RFC 9651 §4.2.10).
+    // swiftlint:disable:next cyclomatic_complexity
     static func isValidUTF8(_ bytes: [UInt8]) -> Bool {
         var i = 0
         let n = bytes.count
@@ -52,30 +53,48 @@ extension StructuredFields.Parser {
                 i += 1
             }
             else if b0 >= 0xC2, b0 <= 0xDF {
-                guard i + 1 < n else { return false }
+                guard i + 1 < n else {
+                    return false
+                }
                 let b1 = bytes[i + 1]
-                guard (b1 & 0xC0) == 0x80 else { return false }
+                guard (b1 & 0xC0) == 0x80 else {
+                    return false
+                }
                 i += 2
             }
             else if b0 >= 0xE0, b0 <= 0xEF {
-                guard i + 2 < n else { return false }
+                guard i + 2 < n else {
+                    return false
+                }
                 let b1 = bytes[i + 1]
                 let b2 = bytes[i + 2]
-                guard (b1 & 0xC0) == 0x80, (b2 & 0xC0) == 0x80 else { return false }
-                if b0 == 0xE0, b1 < 0xA0 { return false }  // overlong
-                if b0 == 0xED, b1 >= 0xA0 { return false }  // surrogate U+D800..U+DFFF
+                guard (b1 & 0xC0) == 0x80, (b2 & 0xC0) == 0x80 else {
+                    return false
+                }
+                if b0 == 0xE0, b1 < 0xA0 {
+                    return false
+                }  // overlong
+                if b0 == 0xED, b1 >= 0xA0 {
+                    return false
+                }  // surrogate U+D800..U+DFFF
                 i += 3
             }
             else if b0 >= 0xF0, b0 <= 0xF4 {
-                guard i + 3 < n else { return false }
+                guard i + 3 < n else {
+                    return false
+                }
                 let b1 = bytes[i + 1]
                 let b2 = bytes[i + 2]
                 let b3 = bytes[i + 3]
                 guard (b1 & 0xC0) == 0x80, (b2 & 0xC0) == 0x80, (b3 & 0xC0) == 0x80 else {
                     return false
                 }
-                if b0 == 0xF0, b1 < 0x90 { return false }  // overlong
-                if b0 == 0xF4, b1 > 0x8F { return false }  // > U+10FFFF
+                if b0 == 0xF0, b1 < 0x90 {
+                    return false
+                }  // overlong
+                if b0 == 0xF4, b1 > 0x8F {
+                    return false
+                }  // > U+10FFFF
                 i += 4
             }
             else {

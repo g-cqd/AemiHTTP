@@ -7,20 +7,6 @@
 
 internal import HTTPCore
 
-/// One additional gap/range entry in a QUIC ACK frame (RFC 9000 §19.3.1).
-public struct QUICACKRange: Sendable, Equatable {
-    /// Gap below the previous acknowledged range (minus 2).
-    public let gap: UInt64
-    /// Additional contiguous packets in this acknowledged range (minus 1).
-    public let length: UInt64
-
-    /// Creates an ACK range entry with `gap` and `length`.
-    public init(gap: UInt64, length: UInt64) {
-        self.gap = gap
-        self.length = length
-    }
-}
-
 /// A decoded or outbound QUIC v1 frame (RFC 9000 §19).
 public enum QUICFrame: Sendable, Equatable {
     case padding(count: Int)
@@ -47,7 +33,7 @@ public enum QUICFrame: Sendable, Equatable {
     case handshakeDone
 
     /// Encodes this frame in wire format onto `out`.
-    public func encode(into out: inout [UInt8]) {
+    public func encode(into out: inout [UInt8]) {  // swiftlint:disable:this cyclomatic_complexity
         switch self {
             case .padding(let count):
                 if count > 0 { out.append(contentsOf: repeatElement(0, count: count)) }
@@ -138,10 +124,13 @@ public enum QUICFrame: Sendable, Equatable {
         }
     }
 
+    // swiftlint:disable cyclomatic_complexity
     /// Decodes all QUIC frames from a decrypted packet payload.
-    public static func decodeAll(_ payload: [UInt8]) throws(QUICProtocolError) -> [QUICFrame] {
-        var frames: [QUICFrame] = []
+    public static func decodeAll(_ payload: [UInt8]) throws(QUICProtocolError) -> [Self] {
+        var frames: [Self] = []
+        // swiftlint:disable:next closure_body_length
         try payload.withUnsafeBytes { raw -> Result<Void, QUICProtocolError> in
+            // swiftlint:disable:next closure_body_length
             Result { () throws(QUICProtocolError) in
                 var reader = unsafe ByteReader(raw)
                 while reader.remaining > 0 {
@@ -176,15 +165,20 @@ public enum QUICFrame: Sendable, Equatable {
                             }
                             frames.append(
                                 .ack(
-                                    largest: largest, delay: delay, firstRange: firstRange,
-                                    extraRanges: extra))
+                                    largest: largest,
+                                    delay: delay,
+                                    firstRange: firstRange,
+                                    extraRanges: extra
+                                )
+                            )
                         case 0x04:
                             guard let sid = QUICVarint.decode(&reader),
                                 let code = QUICVarint.decode(&reader),
                                 let finalSize = QUICVarint.decode(&reader)
                             else { throw .malformedFrame("truncated RESET_STREAM") }
                             frames.append(
-                                .resetStream(streamID: sid, errorCode: code, finalSize: finalSize))
+                                .resetStream(streamID: sid, errorCode: code, finalSize: finalSize)
+                            )
                         case 0x05:
                             guard let sid = QUICVarint.decode(&reader),
                                 let code = QUICVarint.decode(&reader)
@@ -198,7 +192,8 @@ public enum QUICFrame: Sendable, Equatable {
                                 len <= UInt64(reader.remaining)
                             else { throw .malformedFrame("truncated CRYPTO") }
                             let data = try Self.requireBytes(
-                                &reader, count: Int(len), from: payload)
+                                &reader, count: Int(len), from: payload
+                            )
                             frames.append(.crypto(offset: offset, data: data))
                         case 0x07:
                             guard let len = QUICVarint.decode(&reader),
@@ -208,7 +203,9 @@ public enum QUICFrame: Sendable, Equatable {
                             }
                             frames.append(
                                 .newToken(
-                                    try Self.requireBytes(&reader, count: Int(len), from: payload)))
+                                    try Self.requireBytes(&reader, count: Int(len), from: payload)
+                                )
+                            )
                         case 0x08 ... 0x0F:
                             let hasOff = (frameType & 0x04) != 0
                             let hasLen = (frameType & 0x02) != 0
@@ -276,7 +273,8 @@ public enum QUICFrame: Sendable, Equatable {
                                 throw .malformedFrame("truncated STREAMS_BLOCKED")
                             }
                             frames.append(
-                                .streamsBlocked(bidirectional: frameType == 0x16, limit: l))
+                                .streamsBlocked(bidirectional: frameType == 0x16, limit: l)
+                            )
                         case 0x18:
                             guard let seq = QUICVarint.decode(&reader),
                                 let retire = QUICVarint.decode(&reader),
@@ -291,7 +289,8 @@ public enum QUICFrame: Sendable, Equatable {
                             frames.append(
                                 .newConnectionID(
                                     sequence: seq, retirePriorTo: retire, id: cid, resetToken: token
-                                ))
+                                )
+                            )
                         case 0x19:
                             guard let seq = QUICVarint.decode(&reader) else {
                                 throw .malformedFrame("truncated RETIRE_CID")
@@ -303,14 +302,18 @@ public enum QUICFrame: Sendable, Equatable {
                             }
                             frames.append(
                                 .pathChallenge(
-                                    try Self.requireBytes(&reader, count: 8, from: payload)))
+                                    try Self.requireBytes(&reader, count: 8, from: payload)
+                                )
+                            )
                         case 0x1B:
                             guard reader.remaining >= 8 else {
                                 throw .malformedFrame("truncated PATH_RESPONSE")
                             }
                             frames.append(
                                 .pathResponse(
-                                    try Self.requireBytes(&reader, count: 8, from: payload)))
+                                    try Self.requireBytes(&reader, count: 8, from: payload)
+                                )
+                            )
                         case 0x1C, 0x1D:
                             let isApp = frameType == 0x1D
                             guard let code = QUICVarint.decode(&reader) else {
@@ -327,17 +330,24 @@ public enum QUICFrame: Sendable, Equatable {
                                 ? ""
                                 : String(
                                     decoding: try Self.requireBytes(
-                                        &reader, count: Int(rLen), from: payload),
-                                    as: UTF8.self)
+                                        &reader, count: Int(rLen), from: payload
+                                    ),
+                                    as: Unicode.UTF8.self
+                                )
                             frames.append(
                                 .connectionClose(
-                                    isApplication: isApp, errorCode: code, frameType: ft,
-                                    reason: reason))
+                                    isApplication: isApp,
+                                    errorCode: code,
+                                    frameType: ft,
+                                    reason: reason
+                                )
+                            )
                         case 0x1E:
                             frames.append(.handshakeDone)
                         default:
                             throw .malformedFrame(
-                                "unsupported QUIC frame type 0x\(String(frameType, radix: 16))")
+                                "unsupported QUIC frame type 0x\(String(frameType, radix: 16))"
+                            )
                     }
                 }
             }
@@ -351,10 +361,13 @@ public enum QUICFrame: Sendable, Equatable {
         count: Int,
         from payload: [UInt8]
     ) throws(QUICProtocolError) -> [UInt8] {
-        guard count > 0 else { return [] }
+        guard count > 0 else {
+            return []
+        }
         guard let bytes = reader.takeBytes(count, from: payload) else {
             throw .malformedFrame("truncated frame payload")
         }
         return bytes
     }
+    // swiftlint:enable cyclomatic_complexity
 }

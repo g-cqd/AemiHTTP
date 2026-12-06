@@ -34,13 +34,7 @@ struct SCMRightsHandoffTests {
 
         var pair: [Int32] = [-1, -1]
         #if canImport(Darwin)
-            let pairRC = unsafe {
-                #if canImport(Glibc)
-                    return unsafe socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &pair)
-                #else
-                    return unsafe socketpair(AF_UNIX, SOCK_STREAM, 0, &pair)
-                #endif
-            }()
+            let pairRC = unsafe socketpair(AF_UNIX, SOCK_STREAM, 0, &pair)
         #else
             let pairRC = unsafe socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &pair)
         #endif

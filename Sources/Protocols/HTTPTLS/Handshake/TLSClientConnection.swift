@@ -42,6 +42,7 @@ public struct TLSClientConnection: Sendable {
     /// Derived TLS 1.3 secrets for QUIC packet protection (RFC 9001 §5).
     public internal(set) var quicHandshakeSecrets:
         (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
+    /// Derived TLS 1.3 application-traffic secrets for QUIC 1-RTT packet protection (RFC 9001 §5).
     public internal(set) var quicApplicationSecrets:
         (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
     var usedHelloRetry = false
@@ -210,32 +211,5 @@ public struct TLSClientConnection: Sendable {
             return nil
         }
         return candidate
-    }
-}
-
-extension TLSClientConnection {
-    /// Drains queued raw TLS handshake bytes (without TLS record framing) tagged with QUIC encryption
-    /// level (`0` = Initial, `2` = Handshake) for transmission in QUIC `CRYPTO` frames (RFC 9001 §4).
-    public mutating func drainQUICHandshakeFlights() -> [(level: Int, bytes: [UInt8])] {
-        var out: [(level: Int, bytes: [UInt8])] = []
-        swap(&out, &quicOutboundFlights)
-        return out
-    }
-
-    /// Feeds raw TLS handshake bytes received inside a QUIC `CRYPTO` frame (RFC 9001 §4.1.3).
-    public mutating func receiveQUICCrypto(
-        _ bytes: [UInt8]
-    ) async throws(TLSHandshakeError) -> [TLSClientEvent] {
-        guard state != .closed, state != .idle else {
-            throw .connectionClosed
-        }
-        var events: [TLSClientEvent] = []
-        do {
-            try await handle(.handshake(bytes), into: &events)
-            return events
-        }
-        catch {
-            throw fail(error)
-        }
     }
 }

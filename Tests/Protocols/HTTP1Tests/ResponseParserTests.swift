@@ -39,7 +39,9 @@ struct ResponseParserTests {
             path: "/tutorials/data/documentation/swiftui.json",
             headerFields: fields
         )
-        let getWire = String(validating: try RequestSerializer.serialize(getReq), as: UTF8.self)
+        let getWire = String(
+            validating: try RequestSerializer.serialize(getReq), as: Unicode.UTF8.self
+        )
         #expect(
             getWire == "GET /tutorials/data/documentation/swiftui.json HTTP/1.1\r\n"
                 + "host: developer.apple.com\r\n"

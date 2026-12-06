@@ -33,11 +33,13 @@ extension HTTPClient {
             case .http3(let driver, _):
                 let wire = preparedRequest(request, origin: origin, forBufferedExchange: false)
                 return try await driver.withStreamingResponse(
-                    request: wire, body: body, wrappedHandler)
+                    request: wire, body: body, wrappedHandler
+                )
             case .http2(let driver, _):
                 let wire = preparedRequest(request, origin: origin, forBufferedExchange: false)
                 return try await driver.withStreamingResponse(
-                    request: wire, body: body, wrappedHandler)
+                    request: wire, body: body, wrappedHandler
+                )
             case .http1(let connection, _):
                 return try await streamOverHTTP1(
                     connection: connection,

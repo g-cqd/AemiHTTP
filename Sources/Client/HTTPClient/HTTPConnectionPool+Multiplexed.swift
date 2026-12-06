@@ -28,7 +28,8 @@ extension HTTPConnectionPool {
             return NetworkQUICClientDialer()
         #else
             return PortableQUICClientDialer(
-                trustAnchors: trustAnchors(), addressFilter: configuration.connectAddressFilter)
+                trustAnchors: trustAnchors(), addressFilter: configuration.connectAddressFilter
+            )
         #endif
     }
 
@@ -56,7 +57,9 @@ extension HTTPConnectionPool {
         }
         let shouldWaitForH3: Bool = shards.withLock(forKey: origin) { shard in
             var st = shard.origins[origin, default: OriginState()]
-            if st.h3DialInFlight { return true }
+            if st.h3DialInFlight {
+                return true
+            }
             st.h3DialInFlight = true
             shard.origins[origin] = st
             return false

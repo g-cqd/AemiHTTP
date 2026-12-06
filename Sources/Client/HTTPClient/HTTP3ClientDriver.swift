@@ -43,6 +43,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         fastCanOpen.store(!isClosed && engine.canOpenStream, ordering: .relaxed)
         fastActiveCount.store(streams.count, ordering: .relaxed)
     }
+
     private var terminalError: any Error = HTTPClientError.connectionClosed
 
     init(origin: HTTPOrigin, quic: any QUICConnection, limits: HTTPLimits) {
@@ -58,7 +59,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         let incoming = quic.inboundStreams()
         inboundTask = Task { [weak self] in
             for await stream in incoming {
-                guard let self else { return }
+                guard let self else {
+                    return
+                }
                 Task { await self.pumpInboundUniStream(stream) }
             }
             await self?.handleTransportClosed()
@@ -98,13 +101,16 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         switch body {
             case .empty:
                 try engine.sendRequest(
-                    streamID: streamID, request: request, body: [], endStream: true)
+                    streamID: streamID, request: request, body: [], endStream: true
+                )
             case .bytes(let bytes):
                 try engine.sendRequest(
-                    streamID: streamID, request: request, body: bytes, endStream: true)
+                    streamID: streamID, request: request, body: bytes, endStream: true
+                )
             case .stream:
                 try engine.sendRequest(
-                    streamID: streamID, request: request, body: [], endStream: false)
+                    streamID: streamID, request: request, body: [], endStream: false
+                )
         }
         try await drainActions()
 
@@ -119,7 +125,8 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
             uploadTask = Task {
                 for try await chunk in source {
                     try await self.sendStreamData(
-                        streamID: streamID, bytes: chunk, endStream: false)
+                        streamID: streamID, bytes: chunk, endStream: false
+                    )
                 }
                 try await self.sendStreamData(streamID: streamID, bytes: [], endStream: true)
             }
@@ -158,7 +165,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
 
     /// Cancels `streamID` with `H3_REQUEST_CANCELLED`.
     func cancelStream(_ streamID: QUICStreamID) async {
-        guard let state = streams.removeValue(forKey: streamID) else { return }
+        guard let state = streams.removeValue(forKey: streamID) else {
+            return
+        }
         state.headContinuation?.resume(throwing: HTTPClientError.cancelled)
         state.channel.finish(throwing: HTTPClientError.cancelled)
         state.quicStream.reset(errorCode: HTTP3ErrorCode.h3RequestCancelled.rawValue)
@@ -169,7 +178,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
 
     /// Sends graceful `GOAWAY` and closes the QUIC connection (`H3_NO_ERROR`).
     func close() async {
-        guard !isClosed else { return }
+        guard !isClosed else {
+            return
+        }
         isClosed = true
         syncFastFlags()
         inboundTask?.cancel()
@@ -221,10 +232,14 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         let sid = stream.id
         while !isClosed, !Task.isCancelled {
             do {
-                guard let (bytes, fin) = try await stream.receive() else { return }
+                guard let (bytes, fin) = try await stream.receive() else {
+                    return
+                }
                 let events = try engine.receive(streamID: sid, bytes: bytes, fin: fin)
                 handleEvents(events)
-                if fin { return }
+                if fin {
+                    return
+                }
             }
             catch {
                 failAllStreams(with: error)
@@ -250,7 +265,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
                 }
                 let events = try engine.receive(streamID: sid, bytes: bytes, fin: fin)
                 handleEvents(events)
-                if fin { return }
+                if fin {
+                    return
+                }
             }
             catch {
                 if let state = streams.removeValue(forKey: sid) {
@@ -283,7 +300,8 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
                     state.headContinuation?
                         .resume(
                             throwing: HTTPClientError.malformedResponse(
-                                "HTTP/3 stream ended before headers")
+                                "HTTP/3 stream ended before headers"
+                            )
                         )
                     state.channel.finish()
                 case .goAway(let lastID):

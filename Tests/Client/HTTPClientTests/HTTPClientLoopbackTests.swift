@@ -129,7 +129,7 @@ struct HTTPClientLoopbackTests {
                 #expect(hello.headerFields[.etag] == "\"v1\"")
             }
             let chunked = try await client.get("http://127.0.0.1:\(port)/chunked")
-            #expect(String(validating: chunked.body, as: UTF8.self) == "alpha-beta-gamma")
+            #expect(String(validating: chunked.body, as: Unicode.UTF8.self) == "alpha-beta-gamma")
             #expect(peers.ports.withLock(\.count) == 1)
             await client.shutdown()
         }

@@ -73,20 +73,32 @@ public struct QUICTransportParameters: Sendable, Equatable {
 
     private static func varintKeyPath(
         for id: UInt64
-    ) -> WritableKeyPath<QUICTransportParameters, UInt64>? {
+    ) -> WritableKeyPath<Self, UInt64>? {
         switch id {
-            case 0x01: \.maxIdleTimeoutMs
-            case 0x03: \.maxUDPPayloadSize
-            case 0x04: \.initialMaxData
-            case 0x05: \.initialMaxStreamDataBidiLocal
-            case 0x06: \.initialMaxStreamDataBidiRemote
-            case 0x07: \.initialMaxStreamDataUni
-            case 0x08: \.initialMaxStreamsBidi
-            case 0x09: \.initialMaxStreamsUni
-            case 0x0A: \.ackDelayExponent
-            case 0x0B: \.maxAckDelayMs
-            case 0x0E: \.activeConnectionIDLimit
-            default: nil
+            case 0x01:
+                \.maxIdleTimeoutMs
+            case 0x03:
+                \.maxUDPPayloadSize
+            case 0x04:
+                \.initialMaxData
+            case 0x05:
+                \.initialMaxStreamDataBidiLocal
+            case 0x06:
+                \.initialMaxStreamDataBidiRemote
+            case 0x07:
+                \.initialMaxStreamDataUni
+            case 0x08:
+                \.initialMaxStreamsBidi
+            case 0x09:
+                \.initialMaxStreamsUni
+            case 0x0A:
+                \.ackDelayExponent
+            case 0x0B:
+                \.maxAckDelayMs
+            case 0x0E:
+                \.activeConnectionIDLimit
+            default:
+                nil
         }
     }
 
@@ -121,9 +133,8 @@ public struct QUICTransportParameters: Sendable, Equatable {
     }
 
     /// Decodes QUIC transport parameters from TLS extension `0x0039` bytes.
-    public static func decode(_ bytes: [UInt8]) throws(QUICProtocolError) -> QUICTransportParameters
-    {
-        var params = QUICTransportParameters(
+    public static func decode(_ bytes: [UInt8]) throws(QUICProtocolError) -> Self {
+        var params = Self(
             maxIdleTimeoutMs: 0,
             maxUDPPayloadSize: 65_527,
             initialMaxData: 0,
@@ -151,7 +162,8 @@ public struct QUICTransportParameters: Sendable, Equatable {
                                 var r = unsafe ByteReader(vr)
                                 guard let v = QUICVarint.decode(&r), r.remaining == 0 else {
                                     throw .malformedPacket(
-                                        "malformed varint transport parameter \(id)")
+                                        "malformed varint transport parameter \(id)"
+                                    )
                                 }
                                 return v
                             }

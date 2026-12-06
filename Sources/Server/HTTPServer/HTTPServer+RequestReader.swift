@@ -22,6 +22,7 @@ extension HTTPServer where C.Duration == Duration {
     ///
     /// Returns `true` to keep the persistent connection open for a following request, `false` to
     /// close (a parse error, a `Connection: close`, EOF, or a transport failure).
+    // swiftlint:disable:next cyclomatic_complexity
     func serveOne(
         _ connection: any TransportConnection,
         deadline: IdleDeadline,

@@ -52,7 +52,9 @@ public struct ServerResponse: Sendable, Equatable {
     /// Returns a copy of this response carrying a `103 Early Hints` informational block (RFC 8297)
     /// containing one `Link` header per entry in `links`.
     public func withEarlyHints(links: [String]) -> Self {
-        guard !links.isEmpty else { return self }
+        guard !links.isEmpty else {
+            return self
+        }
         var fields = HTTPFields()
         for link in links {
             _ = fields.append(link, for: .link)

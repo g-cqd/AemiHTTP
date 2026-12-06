@@ -71,7 +71,8 @@ public struct HTTP3ClientConnection {
         var controlBytes: [UInt8] = []
         QUICVarint.encode(0x00, into: &controlBytes)  // Control stream type
         HTTP3FrameWriter.append(
-            .settings, payload: localSettings.encodePayload(), to: &controlBytes)
+            .settings, payload: localSettings.encodePayload(), to: &controlBytes
+        )
         outboundActions.append(.openUniStream(role: .control, preamble: controlBytes))
 
         var encBytes: [UInt8] = []
@@ -103,7 +104,8 @@ public struct HTTP3ClientConnection {
         }
         guard streamID.isClientInitiated, streamID.isBidirectional else {
             throw .connection(
-                .h3IdError, "HTTP/3 client requests require client-initiated bidi stream IDs")
+                .h3IdError, "HTTP/3 client requests require client-initiated bidi stream IDs"
+            )
         }
         let headerBlock = qpackEncoder.encode(Self.encodeRequestFields(request))
         var wire = HTTP3FrameWriter.frame(.headers, payload: headerBlock)
@@ -146,12 +148,15 @@ public struct HTTP3ClientConnection {
         activeRequests.remove(streamID)
         inboundStreams.removeValue(forKey: streamID)
         outboundActions.append(
-            .resetStream(streamID: streamID, errorCode: HTTP3ErrorCode.h3RequestCancelled.rawValue))
+            .resetStream(streamID: streamID, errorCode: HTTP3ErrorCode.h3RequestCancelled.rawValue)
+        )
     }
 
     /// Sends client `GOAWAY` and marks the connection closed to new streams.
     public mutating func beginShutdown() {
-        guard !closed else { return }
+        guard !closed else {
+            return
+        }
         closed = true
         var payload: [UInt8] = []
         QUICVarint.encode(0, into: &payload)
@@ -160,7 +165,7 @@ public struct HTTP3ClientConnection {
     }
 
     /// Feeds inbound bytes delivered by QUIC on `streamID`, returning high-level client events.
-    public mutating func receive(
+    public mutating func receive(  // swiftlint:disable:this cyclomatic_complexity
         streamID: QUICStreamID,
         bytes: some Collection<UInt8>,
         fin: Bool
@@ -179,7 +184,9 @@ public struct HTTP3ClientConnection {
             let parsed: (type: UInt64, consumed: Int)? = stream.buffer.withUnsafeBytes { raw in
                 var reader = unsafe ByteReader(raw, startingAt: startOffset)
                 let before = reader.remaining
-                guard let rawType = QUICVarint.decode(&reader) else { return nil }
+                guard let rawType = QUICVarint.decode(&reader) else {
+                    return nil
+                }
                 return (rawType, before - reader.remaining)
             }
             guard let parsed else {
@@ -229,7 +236,8 @@ public struct HTTP3ClientConnection {
 
             case .request:
                 try drainRequestStreamFrames(
-                    streamID: streamID, stream: &stream, fin: fin, into: &events)
+                    streamID: streamID, stream: &stream, fin: fin, into: &events
+                )
                 if fin {
                     activeRequests.remove(streamID)
                     inboundStreams.removeValue(forKey: streamID)
@@ -284,7 +292,8 @@ public struct HTTP3ClientConnection {
             if !sawServerSettings {
                 guard frame.type == .settings else {
                     throw .connection(
-                        .h3MissingSettings, "first frame on control stream must be SETTINGS")
+                        .h3MissingSettings, "first frame on control stream must be SETTINGS"
+                    )
                 }
                 sawServerSettings = true
                 try frame.payload
@@ -316,6 +325,7 @@ public struct HTTP3ClientConnection {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private mutating func drainRequestStreamFrames(
         streamID: QUICStreamID,
         stream: inout InboundStream,
@@ -362,7 +372,8 @@ public struct HTTP3ClientConnection {
                         }
                         guard let code = statusCode, let status = HTTPStatus(code: code) else {
                             throw .connection(
-                                .h3MessageError, "missing or invalid :status in HTTP/3 response")
+                                .h3MessageError, "missing or invalid :status in HTTP/3 response"
+                            )
                         }
                         if code < 200 {
                             events.append(
@@ -372,7 +383,8 @@ public struct HTTP3ClientConnection {
                         else {
                             stream.receivedFinalHeaders = true
                             events.append(
-                                .responseHead(streamID: streamID, status: status, headers: headers))
+                                .responseHead(streamID: streamID, status: status, headers: headers)
+                            )
                         }
                     }
 

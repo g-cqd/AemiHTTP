@@ -7,14 +7,11 @@
 //  pins it — so a client opening many connections never re-decodes ~150 roots per handshake.
 //
 
-// swiftlint:disable sorted_imports - swift-format's OrderedImports places declaration imports last
 internal import SwiftASN1
 internal import X509
 
 internal import struct Foundation.Data
 internal import class Foundation.FileManager
-
-// swiftlint:enable sorted_imports
 
 /// A decoded set of trust anchors (RFC 5280 §6.1), shared across chain validations.
 public struct TLSTrustAnchors: Sendable {
@@ -73,7 +70,7 @@ public struct TLSTrustAnchors: Sendable {
     public static func systemBundle(paths: [String] = systemBundlePaths) -> Self? {
         for path in paths {
             guard let data = FileManager.default.contents(atPath: path),
-                let text = String(validating: Array(data), as: UTF8.self),
+                let text = String(validating: Array(data), as: Unicode.UTF8.self),
                 let anchors = try? Self(pemBundle: text)
             else { continue }
             return anchors

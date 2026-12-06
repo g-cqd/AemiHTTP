@@ -89,7 +89,7 @@ enum X509SubjectCommonName {
     private static func text(of element: DERReader.Element) -> String? {
         switch element.tag {
             case 0x0C, 0x13, 0x14, 0x16:
-                String(validating: Array(element.content), as: UTF8.self)
+                String(validating: Array(element.content), as: Unicode.UTF8.self)
             default:
                 nil
         }

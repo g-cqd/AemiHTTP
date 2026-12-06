@@ -97,8 +97,9 @@ struct AuditHardeningRegressionTests {
     func h3DialWaiterUnblocksOnShutdown() async throws {
         struct HangingDialer: QUICClientDialer {
             let started: AsyncStream<Void>.Continuation
+
             func connect(
-                host: String, port: UInt16, alpnProtocols: [String]
+                host _: String, port _: UInt16, alpnProtocols _: [String]
             ) async throws -> any QUICConnection {
                 started.yield(())
                 try await Task.sleep(for: .seconds(30))
@@ -139,8 +140,9 @@ struct AuditHardeningRegressionTests {
     func h3DialWaiterCancelsPromptly() async throws {
         struct HangingDialer: QUICClientDialer {
             let started: AsyncStream<Void>.Continuation
+
             func connect(
-                host: String, port: UInt16, alpnProtocols: [String]
+                host _: String, port _: UInt16, alpnProtocols _: [String]
             ) async throws -> any QUICConnection {
                 started.yield(())
                 try await Task.sleep(for: .seconds(30))

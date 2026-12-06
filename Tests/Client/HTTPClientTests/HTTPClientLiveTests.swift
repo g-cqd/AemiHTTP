@@ -83,7 +83,7 @@ struct HTTPClientLiveTests {
 
         let response = try await client.get("https://cloudflare.com/cdn-cgi/trace")
         #expect(response.status == .ok)
-        let body = String(decoding: response.body, as: UTF8.self)
+        let body = String(decoding: response.body, as: Unicode.UTF8.self)
         #expect(body.contains("http=http/3"))
     }
 }

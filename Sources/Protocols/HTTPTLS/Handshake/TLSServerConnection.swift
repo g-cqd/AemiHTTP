@@ -74,6 +74,7 @@ public struct TLSServerConnection: Sendable {
     /// Derived TLS 1.3 secrets for QUIC packet protection (RFC 9001 §5).
     public internal(set) var quicHandshakeSecrets:
         (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
+    /// Derived TLS 1.3 application-traffic secrets for QUIC 1-RTT packet protection (RFC 9001 §5).
     public internal(set) var quicApplicationSecrets:
         (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
     /// Whether the handshake resumed via PSK (§4.2.11).
@@ -259,7 +260,7 @@ public struct TLSServerConnection: Sendable {
     // MARK: record-event dispatch
 
     /// Routes one record event; §5.1's no-interleaving rule guards the non-handshake arms.
-    private mutating func handle(
+    mutating func handle(
         _ event: TLSRecordEvent, into events: inout [TLSServerEvent]
     ) async throws(TLSHandshakeError) {
         switch event {
@@ -373,33 +374,6 @@ public struct TLSServerConnection: Sendable {
         }
         catch {
             throw .record(error)
-        }
-    }
-}
-
-extension TLSServerConnection {
-    /// Drains queued raw TLS handshake bytes (without TLS record framing) tagged with QUIC encryption
-    /// level (`0` = Initial, `2` = Handshake) for transmission in QUIC `CRYPTO` frames (RFC 9001 §4).
-    public mutating func drainQUICHandshakeFlights() -> [(level: Int, bytes: [UInt8])] {
-        var out: [(level: Int, bytes: [UInt8])] = []
-        swap(&out, &quicOutboundFlights)
-        return out
-    }
-
-    /// Feeds raw TLS handshake bytes received inside a QUIC `CRYPTO` frame (RFC 9001 §4.1.3).
-    public mutating func receiveQUICCrypto(
-        _ bytes: [UInt8]
-    ) async throws(TLSHandshakeError) -> [TLSServerEvent] {
-        guard state != .closed else {
-            throw .connectionClosed
-        }
-        var events: [TLSServerEvent] = []
-        do {
-            try await handle(.handshake(bytes), into: &events)
-            return events
-        }
-        catch {
-            throw fail(error)
         }
     }
 }

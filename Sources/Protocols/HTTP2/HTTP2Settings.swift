@@ -65,6 +65,7 @@ public struct HTTP2Settings: Sendable, Equatable {
     }
 
     /// Validates and stores one parameter; unknown identifiers are ignored (RFC 9113 §6.5.2).
+    // swiftlint:disable:next cyclomatic_complexity
     private mutating func applyParameter(identifier: UInt16, value: UInt32) throws(HTTP2Error) {
         switch HTTP2SettingsParameter(rawValue: identifier) {
             case .headerTableSize:

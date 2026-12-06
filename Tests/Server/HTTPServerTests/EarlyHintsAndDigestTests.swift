@@ -128,7 +128,7 @@ struct EarlyHintsAndDigestTests {
             raw11.append(contentsOf: chunk)
         }
         await conn11.close()
-        let text11 = String(decoding: raw11, as: UTF8.self)
+        let text11 = String(decoding: raw11, as: Unicode.UTF8.self)
         #expect(text11.hasPrefix("HTTP/1.1 103 Early Hints\r\n"))
         #expect(text11.contains("link: </app.css>; rel=preload; as=style"))
         #expect(text11.contains("HTTP/1.1 200 OK\r\n"))
@@ -142,7 +142,7 @@ struct EarlyHintsAndDigestTests {
             raw10.append(contentsOf: chunk)
         }
         await conn10.close()
-        let text10 = String(decoding: raw10, as: UTF8.self)
+        let text10 = String(decoding: raw10, as: Unicode.UTF8.self)
         #expect(text10.hasPrefix("HTTP/1.1 200 OK\r\n"))
         #expect(!text10.contains("103 Early Hints"))
     }

@@ -12,7 +12,7 @@ struct QUICRFC9001VectorTests {
         var i = clean.startIndex
         while i < clean.endIndex {
             let next = clean.index(i, offsetBy: 2)
-            out.append(UInt8(clean[i ..< next], radix: 16)!)
+            out.append(UInt8(clean[i ..< next], radix: 16) ?? 0)
             i = next
         }
         return out
@@ -20,7 +20,7 @@ struct QUICRFC9001VectorTests {
 
     @Test(
         "RFC 9001 Appendix A.1 exact Initial secrets, key, IV, and hp for DCID 0x8394c8f03e515708")
-    func rfc9001AppendixA1Keys() throws {
+    func rfc9001AppendixA1Keys() {
         let dcid = Self.hex("8394c8f03e515708")
         let (client, server) = QUICPacketProtection.initialProtectors(destinationConnectionID: dcid)
 

@@ -6,22 +6,14 @@
 //  Verified bit-for-bit against RFC 9001 Appendix A.1/A.2 test vectors.
 //
 
+// swiftlint:disable sorted_imports - swift-format sorts underscore-prefixed modules last
 public import Crypto
 public import HTTPTLS
 internal import _CryptoExtras
 
 internal import struct Foundation.Data
 
-/// Errors raised by QUIC packet protection or framing.
-public enum QUICProtocolError: Error, Sendable, Equatable {
-    case decryptionFailed
-    case malformedPacket(String)
-    case malformedFrame(String)
-    case handshakeFailed(String)
-    case connectionClosed(errorCode: UInt64, reason: String)
-    case timedOut
-    case ioFailed(String)
-}
+// swiftlint:enable sorted_imports
 
 /// One direction's RFC 9001 §5 packet + header protection keys (`quic key`, `quic iv`, `quic hp`).
 public struct QUICPacketProtection: Sendable {
@@ -49,10 +41,12 @@ public struct QUICPacketProtection: Sendable {
         let keyLen = suite.keyLength
         let ivLen = suite.ivLength
         let k = suite.hash.expandLabel(
-            trafficSecret, label: "quic key", context: [], length: keyLen)
+            trafficSecret, label: "quic key", context: [], length: keyLen
+        )
         let iv = suite.hash.expandLabel(trafficSecret, label: "quic iv", context: [], length: ivLen)
         let hp = suite.hash.expandLabel(
-            trafficSecret, label: "quic hp", context: [], length: keyLen)
+            trafficSecret, label: "quic hp", context: [], length: keyLen
+        )
         self.trafficSecret = trafficSecret
         self.aeadKey = k
         self.hpKey = hp
@@ -80,7 +74,7 @@ public struct QUICPacketProtection: Sendable {
 
     /// RFC 9001 §6.1 Key Update: derives `secret_{n+1} = HKDF-Expand-Label(secret_n, "quic ku", "", Hash.length)`
     /// and fresh AEAD key + IV while preserving the header-protection key unchanged.
-    public func updatedKeyPhase() -> QUICPacketProtection {
+    public func updatedKeyPhase() -> Self {
         let nextSecret = suite.hash.expandLabel(
             trafficSecret,
             label: "quic ku",
@@ -88,11 +82,13 @@ public struct QUICPacketProtection: Sendable {
             length: suite.hash.digestByteCount
         )
         let nextKey = suite.hash.expandLabel(
-            nextSecret, label: "quic key", context: [], length: suite.keyLength)
+            nextSecret, label: "quic key", context: [], length: suite.keyLength
+        )
         let nextIV = suite.hash.expandLabel(
-            nextSecret, label: "quic iv", context: [], length: suite.ivLength)
+            nextSecret, label: "quic iv", context: [], length: suite.ivLength
+        )
         let nextIVBytes = unsafe nextIV.withUnsafeBytes { Array($0) }
-        return QUICPacketProtection(
+        return Self(
             suite: suite,
             trafficSecret: nextSecret,
             aeadKey: nextKey,
@@ -102,7 +98,8 @@ public struct QUICPacketProtection: Sendable {
         )
     }
 
-    /// RFC 9001 §5.8 fixed Retry Integrity Tag key (`be0c690b9f66575a1d766b54e368c84e`) & nonce (`461599d35d632bf2239825bb`).
+    /// RFC 9001 §5.8 fixed Retry Integrity Tag key (`be0c690b9f66575a1d766b54e368c84e`) & nonce
+    /// (`461599d35d632bf2239825bb`).
     private static let retryKeyBytes: [UInt8] = [
         0xBE, 0x0C, 0x69, 0x0B, 0x9F, 0x66, 0x57, 0x5A,
         0x1D, 0x76, 0x6B, 0x54, 0xE3, 0x68, 0xC8, 0x4E
@@ -140,7 +137,9 @@ public struct QUICPacketProtection: Sendable {
         _ fullRetryPacket: [UInt8],
         originalDestinationConnectionID: [UInt8]
     ) -> Bool {
-        guard fullRetryPacket.count > 16 else { return false }
+        guard fullRetryPacket.count > 16 else {
+            return false
+        }
         let body = Array(fullRetryPacket.dropLast(16))
         let tag = Array(fullRetryPacket.suffix(16))
         guard
@@ -157,7 +156,7 @@ public struct QUICPacketProtection: Sendable {
     /// Derives the RFC 9001 §5.2 Initial client and server packet protectors for `destinationConnectionID`.
     public static func initialProtectors(
         destinationConnectionID: [UInt8]
-    ) -> (client: QUICPacketProtection, server: QUICPacketProtection) {
+    ) -> (client: Self, server: Self) {
         let initialSecret = SymmetricKey(
             data: HKDF<SHA256>
                 .extract(
@@ -178,8 +177,8 @@ public struct QUICPacketProtection: Sendable {
             length: 32
         )
         return (
-            client: QUICPacketProtection(suite: .aes128GcmSha256, trafficSecret: clientSecret),
-            server: QUICPacketProtection(suite: .aes128GcmSha256, trafficSecret: serverSecret)
+            client: Self(suite: .aes128GcmSha256, trafficSecret: clientSecret),
+            server: Self(suite: .aes128GcmSha256, trafficSecret: serverSecret)
         )
     }
 
@@ -204,13 +203,19 @@ public struct QUICPacketProtection: Sendable {
             switch suite {
                 case .aes128GcmSha256, .aes256GcmSha384:
                     let box = try AES.GCM.seal(
-                        plaintext, using: aeadKey, nonce: AES.GCM.Nonce(data: n),
-                        authenticating: header)
+                        plaintext,
+                        using: aeadKey,
+                        nonce: AES.GCM.Nonce(data: n),
+                        authenticating: header
+                    )
                     return Array(box.ciphertext) + Array(box.tag)
                 case .chaCha20Poly1305Sha256:
                     let box = try ChaChaPoly.seal(
-                        plaintext, using: aeadKey, nonce: ChaChaPoly.Nonce(data: n),
-                        authenticating: header)
+                        plaintext,
+                        using: aeadKey,
+                        nonce: ChaChaPoly.Nonce(data: n),
+                        authenticating: header
+                    )
                     return Array(box.ciphertext) + Array(box.tag)
             }
         }
@@ -265,7 +270,8 @@ public struct QUICPacketProtection: Sendable {
                 do {
                     let nonce = try AES._CTR.Nonce(nonceBytes: sample)
                     let block = try AES._CTR.encrypt(
-                        [UInt8](repeating: 0, count: 16), using: hpKey, nonce: nonce)
+                        [UInt8](repeating: 0, count: 16), using: hpKey, nonce: nonce
+                    )
                     return Array(block.prefix(5))
                 }
                 catch {
@@ -329,7 +335,8 @@ public struct QUICPacketProtection: Sendable {
         return Array(out.prefix(5))
     }
 
-    /// Reconstructs the full packet number from a truncated `truncatedPN` of `pnLength` bytes (RFC 9000 Appendix A.3).
+    /// Reconstructs the full packet number from a truncated `truncatedPN` of `pnLength` bytes (RFC 9000 Appendix
+    /// A.3).
     public static func decodePacketNumber(
         truncated: UInt64,
         lengthBytes: Int,

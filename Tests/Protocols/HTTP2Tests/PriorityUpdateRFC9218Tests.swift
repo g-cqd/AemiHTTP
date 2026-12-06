@@ -46,7 +46,8 @@ struct PriorityUpdateRFC9218Tests {
         )
         client.sendPriorityUpdate(streamID: s1, priority: HTTPPriority(urgency: 7))
         client.sendPriorityUpdate(
-            streamID: s2, priority: HTTPPriority(urgency: 0, incremental: true))
+            streamID: s2, priority: HTTPPriority(urgency: 0, incremental: true)
+        )
         _ = try server.receive(client.outboundBytes())
 
         // Exhaust the 65,535-byte connection window: s1 drains 65,535 (leaving 4,465 pending),

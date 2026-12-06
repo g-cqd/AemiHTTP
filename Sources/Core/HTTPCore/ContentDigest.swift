@@ -22,8 +22,10 @@ public enum ContentDigest {
         /// Expected raw digest byte length for this algorithm.
         public var byteCount: Int {
             switch self {
-                case .sha256: 32
-                case .sha512: 64
+                case .sha256:
+                    32
+                case .sha512:
+                    64
             }
         }
     }
@@ -144,7 +146,9 @@ public enum ContentDigest {
 
     /// Constant-time byte comparison for digest verification (prevents timing side-channels).
     public static func constantTimeEqual(_ lhs: [UInt8], _ rhs: [UInt8]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
+        guard lhs.count == rhs.count else {
+            return false
+        }
         var diff: UInt8 = 0
         for i in lhs.indices {
             diff |= lhs[i] ^ rhs[i]

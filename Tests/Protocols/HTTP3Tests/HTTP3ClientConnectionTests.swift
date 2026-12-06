@@ -26,15 +26,20 @@ struct HTTP3ClientConnectionTests {
                     case .openUniStream(let role, let preamble):
                         events.append(
                             contentsOf: try server.receive(
-                                clientRoleIDs[role]!, preamble, fin: false))
+                                try #require(clientRoleIDs[role]), preamble, fin: false
+                            )
+                        )
                     case .send(let target, let bytes, let fin):
                         let id: QUICStreamID =
                             switch target {
-                                case .id(let sid): sid
-                                case .role(let role): clientRoleIDs[role]!
+                                case .id(let sid):
+                                    sid
+                                case .role(let role):
+                                    try #require(clientRoleIDs[role])
                             }
                         events.append(contentsOf: try server.receive(id, bytes, fin: fin))
-                    default: break
+                    default:
+                        break
                 }
             }
             return events
@@ -47,16 +52,24 @@ struct HTTP3ClientConnectionTests {
                     case .openUniStream(let role, let preamble):
                         events.append(
                             contentsOf: try client.receive(
-                                streamID: serverRoleIDs[role]!, bytes: preamble, fin: false))
+                                streamID: try #require(serverRoleIDs[role]),
+                                bytes: preamble,
+                                fin: false
+                            )
+                        )
                     case .send(let target, let bytes, let fin):
                         let id: QUICStreamID =
                             switch target {
-                                case .id(let sid): sid
-                                case .role(let role): serverRoleIDs[role]!
+                                case .id(let sid):
+                                    sid
+                                case .role(let role):
+                                    try #require(serverRoleIDs[role])
                             }
                         events.append(
-                            contentsOf: try client.receive(streamID: id, bytes: bytes, fin: fin))
-                    default: break
+                            contentsOf: try client.receive(streamID: id, bytes: bytes, fin: fin)
+                        )
+                    default:
+                        break
                 }
             }
             return events
@@ -68,12 +81,15 @@ struct HTTP3ClientConnectionTests {
 
         // Client sends two concurrent requests on client bidi stream IDs 0 and 4
         let req1 = HTTPRequest(
-            method: .get, scheme: "https", authority: "example.com", path: "/alpha")
+            method: .get, scheme: "https", authority: "example.com", path: "/alpha"
+        )
         let req2 = HTTPRequest(
-            method: .post, scheme: "https", authority: "example.com", path: "/beta")
+            method: .post, scheme: "https", authority: "example.com", path: "/beta"
+        )
         try client.sendRequest(streamID: QUICStreamID(0), request: req1, body: [], endStream: true)
         try client.sendRequest(
-            streamID: QUICStreamID(4), request: req2, body: Array("h3-body".utf8), endStream: true)
+            streamID: QUICStreamID(4), request: req2, body: Array("h3-body".utf8), endStream: true
+        )
 
         let serverEvents = try pumpClientToServer()
         #expect(serverEvents.count == 2)
@@ -87,7 +103,8 @@ struct HTTP3ClientConnectionTests {
                 #expect(req.path == "/beta")
                 #expect(body == Array("h3-body".utf8))
                 try server.respond(
-                    to: sid, HTTPResponse(status: .created), body: Array("h3-two".utf8))
+                    to: sid, HTTPResponse(status: .created), body: Array("h3-two".utf8)
+                )
             }
         }
 
@@ -97,11 +114,14 @@ struct HTTP3ClientConnectionTests {
         var ended: Set<QUICStreamID> = []
         for ev in clientEvents {
             switch ev {
-                case .responseHead(let sid, let status, _): statuses[sid] = status
+                case .responseHead(let sid, let status, _):
+                    statuses[sid] = status
                 case .responseData(let sid, let bytes):
                     bodies[sid, default: []].append(contentsOf: bytes)
-                case .responseEnd(let sid): ended.insert(sid)
-                default: break
+                case .responseEnd(let sid):
+                    ended.insert(sid)
+                default:
+                    break
             }
         }
         #expect(statuses[QUICStreamID(0)] == .ok)
@@ -135,7 +155,8 @@ struct HTTP3ClientConnectionTests {
                     for ev in try client.receive(streamID: sControl, bytes: bytes, fin: fin) {
                         if case .goAway = ev { sawGoAway = true }
                     }
-                default: break
+                default:
+                    break
             }
         }
         #expect(sawGoAway)

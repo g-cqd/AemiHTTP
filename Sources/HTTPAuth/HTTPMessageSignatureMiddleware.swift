@@ -12,12 +12,6 @@ internal import Foundation
 public import HTTPCore
 public import HTTPServer
 
-/// Context storage key exposing the verified RFC 9421 signature metadata to downstream handlers.
-public enum VerifiedMessageSignatureKey: RequestStorageKey {
-    /// The verified RFC 9421 signature record.
-    public typealias Value = HTTPMessageSignature.Verified
-}
-
 /// Middleware that verifies RFC 9421 HTTP Message Signatures on incoming requests.
 public struct HTTPMessageSignatureMiddleware: HTTPMiddleware {
     /// Default epoch-seconds wall clock.

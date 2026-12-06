@@ -141,7 +141,9 @@ actor HTTPClientConnection {
     }
 
     private func checkoutTLS() async -> TLSClientConnection? {
-        guard usesTLS else { return nil }
+        guard usesTLS else {
+            return nil
+        }
         while tls == nil {
             await withCheckedContinuation { tlsWaiters.append($0) }
         }
@@ -195,6 +197,7 @@ actor HTTPClientConnection {
     }
 
     /// Reads at least one more octet into ``plaintext``; returns `false` at EOF.
+    // swiftlint:disable:next cyclomatic_complexity
     func readMore() async throws -> Bool {
         while !reachedEOF {
             let received: [UInt8]?

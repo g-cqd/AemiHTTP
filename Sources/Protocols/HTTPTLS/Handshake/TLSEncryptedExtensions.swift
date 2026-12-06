@@ -21,6 +21,7 @@ enum TLSEncryptedExtensionsEncoder {
     ///   - acknowledgeServerName: Whether to append the empty `server_name` ack (RFC 6066 §3:
     ///     the server "SHALL include an extension of type 'server_name'... empty").
     ///   - alpnProtocol: The selected ALPN protocol (RFC 7301 §3.2), when negotiated.
+    ///   - quicTransportParameters: Optional encoded QUIC transport parameters (RFC 9001 §8.2).
     /// - Returns: The framed EncryptedExtensions message octets.
     static func encryptedExtensions(
         supportedGroupsHint: [TLSNamedGroup],

@@ -1,3 +1,4 @@
+// swiftlint:disable sorted_imports - swift-format sorts underscore-prefixed modules last
 import Crypto
 import Foundation
 import HTTPAuth
@@ -5,6 +6,8 @@ import HTTPCore
 import HTTPServer
 import Testing
 import _CryptoExtras
+
+// swiftlint:enable sorted_imports
 
 @Suite("RFC 9421 — HTTP Message Signatures")
 struct HTTPMessageSignatureTests {
@@ -34,7 +37,8 @@ struct HTTPMessageSignatureTests {
         )
         _ = req.headerFields.setValue("18", for: .contentLength)
         _ = req.headerFields.setValue(
-            #"sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519""#,
+            #"sig-b26=("date" "@method" "@path" "@authority" "content-type" "#
+                + #""content-length");created=1618884473;keyid="test-key-ed25519""#,
             for: .signatureInput
         )
         _ = req.headerFields.setValue(
@@ -58,10 +62,11 @@ struct HTTPMessageSignatureTests {
             #""@authority": example.com"#,
             #""content-type": application/json"#,
             #""content-length": 18"#,
-            #""@signature-params": ("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519""#
+            #""@signature-params": ("date" "@method" "@path" "@authority" "content-type" "#
+                + #""content-length");created=1618884473;keyid="test-key-ed25519""#
         ]
         .joined(separator: "\n")
-        #expect(String(decoding: base, as: UTF8.self) == expectedBase)
+        #expect(String(decoding: base, as: Unicode.UTF8.self) == expectedBase)
 
         // Derive Ed25519 key pair from official RFC 9421 Appendix B.1.4 `test-key-ed25519` private seed
         // Sign with private key and verify round-trip with pubKey as well:
@@ -254,7 +259,7 @@ struct HTTPMessageSignatureTests {
             to: req, body: .collected(Array("ok".utf8)), context: RequestContext(), next: handler
         )
         #expect(okRes.head.status == .ok)
-        #expect(String(decoding: okRes.body, as: UTF8.self) == "client-a:sig1")
+        #expect(String(decoding: okRes.body, as: Unicode.UTF8.self) == "client-a:sig1")
 
         // 2. Expired signature is rejected with 401
         var expiredReq = HTTPRequest(method: .post, path: "/webhooks")
@@ -269,7 +274,9 @@ struct HTTPMessageSignatureTests {
             parameters: .init(created: now - 500, expires: now - 100, keyID: "client-a")
         )
         let expRes = await middleware.respond(
-            to: expiredReq, body: .collected(Array("ok".utf8)), context: RequestContext(),
+            to: expiredReq,
+            body: .collected(Array("ok".utf8)),
+            context: RequestContext(),
             next: handler
         )
         #expect(expRes.head.status == .unauthorized)

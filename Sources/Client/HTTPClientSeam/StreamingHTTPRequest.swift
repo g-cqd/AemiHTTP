@@ -41,56 +41,11 @@ public struct StreamingHTTPRequest: Sendable, Equatable {
     }
 
     /// Compares two requests including ordered header fields.
-    public static func == (lhs: StreamingHTTPRequest, rhs: StreamingHTTPRequest) -> Bool {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
         (lhs.url, lhs.method, lhs.body, lhs.allowsRedirects)
             == (rhs.url, rhs.method, rhs.body, rhs.allowsRedirects)
             && lhs.headers.elementsEqual(rhs.headers) {
                 $0.name == $1.name && $0.value == $1.value
             }
     }
-}
-
-/// Errors raised while reading a ``StreamingHTTPResponse``.
-public enum StreamingHTTPTransportError: Error, Sendable, Equatable {
-    case failed(String)
-    case bodyTooLarge(limit: Int)
-}
-
-/// Inbound HTTP response whose body streams as byte chunks.
-public struct StreamingHTTPResponse: Sendable {
-    /// HTTP status code.
-    public let status: Int
-    /// Lowercased header map.
-    public let headers: [String: String]
-    /// Body byte-chunk stream.
-    public let body: AsyncThrowingStream<[UInt8], any Error>
-
-    /// Creates a streaming HTTP response.
-    public init(
-        status: Int,
-        headers: [String: String] = [:],
-        body: AsyncThrowingStream<[UInt8], any Error>
-    ) {
-        self.status = status
-        self.headers = headers
-        self.body = body
-    }
-
-    /// Collects the entire body up to `limit` bytes.
-    public func collect(limit: Int = 1 << 20) async throws -> [UInt8] {
-        var bytes: [UInt8] = []
-        for try await chunk in body {
-            bytes += chunk
-            guard bytes.count <= limit else {
-                throw StreamingHTTPTransportError.bodyTooLarge(limit: limit)
-            }
-        }
-        return bytes
-    }
-}
-
-/// Outbound streaming HTTP transport seam.
-public protocol StreamingHTTPTransport: Sendable {
-    /// Sends `request` and returns its streaming response.
-    func send(_ request: StreamingHTTPRequest) async throws -> StreamingHTTPResponse
 }

@@ -24,9 +24,13 @@ final class PullChunkChannel: Sendable {
     }
 
     func push(_ chunk: [UInt8]) {
-        guard !chunk.isEmpty else { return }
+        guard !chunk.isEmpty else {
+            return
+        }
         let waiter: CheckedContinuation<[UInt8]?, any Error>? = state.withLock { s in
-            guard !s.finished else { return nil }
+            guard !s.finished else {
+                return nil
+            }
             if let w = s.waiter {
                 s.waiter = nil
                 return w
@@ -39,7 +43,9 @@ final class PullChunkChannel: Sendable {
 
     func finish(throwing error: (any Error)? = nil) {
         let waiter: CheckedContinuation<[UInt8]?, any Error>? = state.withLock { s in
-            guard !s.finished else { return nil }
+            guard !s.finished else {
+                return nil
+            }
             s.finished = true
             s.terminalError = error
             let w = s.waiter
@@ -54,6 +60,7 @@ final class PullChunkChannel: Sendable {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     func next() async throws -> [UInt8]? {
         enum Immediate {
             case chunk([UInt8])
@@ -72,15 +79,20 @@ final class PullChunkChannel: Sendable {
                 return .chunk(c)
             }
             if s.finished {
-                if let err = s.terminalError { return .fail(err) }
+                if let err = s.terminalError {
+                    return .fail(err)
+                }
                 return .eof
             }
             return .suspend
         }
         switch immediate {
-            case .chunk(let c): return c
-            case .eof: return nil
-            case .fail(let err): throw err
+            case .chunk(let c):
+                return c
+            case .eof:
+                return nil
+            case .fail(let err):
+                throw err
             case .suspend:
                 return try await withCheckedThrowingContinuation { cont in
                     enum Fast {
@@ -96,19 +108,29 @@ final class PullChunkChannel: Sendable {
                             return .chunk(c)
                         }
                         if s.finished {
-                            if let err = s.terminalError { return .fail(err) }
+                            if let err = s.terminalError {
+                                return .fail(err)
+                            }
                             return .eof
                         }
                         s.waiter = cont
                         return .parked
                     }
                     switch fast {
-                        case .chunk(let c): cont.resume(returning: c)
-                        case .eof: cont.resume(returning: nil)
-                        case .fail(let err): cont.resume(throwing: err)
-                        case .parked: break
+                        case .chunk(let c):
+                            cont.resume(returning: c)
+                        case .eof:
+                            cont.resume(returning: nil)
+                        case .fail(let err):
+                            cont.resume(throwing: err)
+                        case .parked:
+                            break
                     }
                 }
         }
+    }
+
+    deinit {
+        // Cleanup is driven explicitly by close/shutdown.
     }
 }

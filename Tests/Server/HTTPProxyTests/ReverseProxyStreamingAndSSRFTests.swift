@@ -55,15 +55,14 @@ struct ReverseProxyStreamingAndSSRFTests {
         #expect(response.head.status == .ok)
         let stream = try #require(response.stream)
         let bytes = try #require(await stream.collect())
-        #expect(String(decoding: bytes, as: UTF8.self) == "chunk-1\nchunk-2\n")
+        #expect(String(decoding: bytes, as: Unicode.UTF8.self) == "chunk-1\nchunk-2\n")
     }
 
     @Test("PortableQUICClientDialer enforces addressFilter before UDP connect (SSRF guard)")
     func portableQUICEnforcesAddressFilter() async {
         let dialer = PortableQUICClientDialer(
-            handshakeTimeout: .seconds(2),
-            addressFilter: { _ in false }
-        )
+            handshakeTimeout: .seconds(2)
+        ) { _ in false }
         do {
             _ = try await dialer.connect(host: "127.0.0.1", port: 443, alpnProtocols: ["h3"])
             Issue.record("expected addressFilter to refuse 127.0.0.1")
