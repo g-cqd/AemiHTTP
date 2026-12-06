@@ -1,5 +1,6 @@
 internal import AemiRuntime
 internal import Crypto
+internal import Dispatch
 internal import HTTPCore
 internal import HTTPQUIC
 public import HTTPTLS
@@ -129,6 +130,9 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
 
     private let core: Mutex<CoreState>
     private let recvLoopTask = Mutex<Task<Void, Never>?>(nil)
+    private let cancelReadSource = Mutex<(@Sendable () -> Void)?>(nil)
+    private let inboundDatagrams: AsyncStream<[UInt8]>
+    private let inboundDatagramCont: AsyncStream<[UInt8]>.Continuation
 
     var negotiatedApplicationProtocol: String? {
         core.withLock { $0.negotiatedALPN }
@@ -146,7 +150,12 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
         let (uniS, uniC) = AsyncStream<any QUICStream>.makeStream()
         self.inboundUniStream = uniS
         self.inboundUniCont = uniC
+        let (dgS, dgC) = AsyncStream<[UInt8]>.makeStream(bufferingPolicy: .bufferingNewest(1_024))
+        self.inboundDatagrams = dgS
+        self.inboundDatagramCont = dgC
         self.fd = fd
+        let flags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
 
         // Random 8-byte DCID & SCID
         let entropy = TLSSystemEntropy()
@@ -212,31 +221,62 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
         }
         try sendUDP(initialDatagram)
 
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        var lastSend = ContinuousClock.now
-        var buf = [UInt8](repeating: 0, count: 65_536)
+        startReadSource()
+        let hsWaiter = Mutex<CheckedContinuation<Void, any Error>?>(nil)
+        let hsOutcome = Mutex<Result<Void, any Error>?>(nil)
+        let settleHS: @Sendable (Result<Void, any Error>) -> Void = { outcome in
+            let w = hsWaiter.withLock { waiter -> CheckedContinuation<Void, any Error>? in
+                guard hsOutcome.withLock({ $0 == nil }) else { return nil }
+                hsOutcome.withLock { $0 = outcome }
+                let c = waiter
+                waiter = nil
+                return c
+            }
+            w?.resume(with: outcome)
+        }
+        startBackgroundReceiveLoop(
+            onHandshakeComplete: { settleHS(.success(())) },
+            onFailure: { err in settleHS(.failure(err)) }
+        )
 
-        while ContinuousClock.now < deadline {
-            if core.withLock({ $0.handshakeComplete }) {
-                startBackgroundReceiveLoop()
-                return
-            }
-            if let datagram = try readUDPNonBlocking(buffer: &buf, timeoutMs: 25) {
-                try await handleIncomingDatagram(datagram)
-            }
-            else if ContinuousClock.now - lastSend >= .milliseconds(250) {
-                // RFC 9002 PTO retransmit of Initial before handshake keys arrive
-                let retry = core.withLock { st -> [UInt8]? in
+        let ptoTask = Task { [weak self] in
+            let deadline = ContinuousClock.now.advanced(by: timeout)
+            while !Task.isCancelled, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled else { return }
+                if self.core.withLock({ $0.handshakeComplete || $0.closed }) { return }
+                let retry = self.core.withLock { st -> [UInt8]? in
                     st.handshakeClient == nil ? st.lastInitialDatagram : nil
                 }
                 if let retry, !retry.isEmpty {
-                    try? sendUDP(retry)
-                    lastSend = ContinuousClock.now
+                    try? self.sendUDP(retry)
                 }
             }
+            settleHS(.failure(QUICProtocolError.timedOut))
         }
-        await close(errorCode: 0)
-        throw QUICProtocolError.timedOut
+        defer { ptoTask.cancel() }
+
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation {
+                    (cont: CheckedContinuation<Void, any Error>) in
+                    let existing = hsWaiter.withLock { waiter -> Result<Void, any Error>? in
+                        if let res = hsOutcome.withLock({ $0 }) { return res }
+                        if core.withLock({ $0.handshakeComplete }) { return .success(()) }
+                        if Task.isCancelled { return .failure(CancellationError()) }
+                        waiter = cont
+                        return nil
+                    }
+                    if let existing { cont.resume(with: existing) }
+                }
+            } onCancel: {
+                settleHS(.failure(CancellationError()))
+            }
+        }
+        catch {
+            await close(errorCode: 0)
+            throw error
+        }
     }
 
     func openStream(direction: QUICStreamDirection) async throws -> any QUICStream {
@@ -289,12 +329,23 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
             )
         }
         if let bye { try? sendUDP(bye) }
+        let cancelSource = cancelReadSource.withLock { s -> (@Sendable () -> Void)? in
+            let existing = s
+            s = nil
+            return existing
+        }
+        if let cancelSource {
+            cancelSource()
+        }
+        else {
+            inboundDatagramCont.finish()
+            _ = Self.closeDescriptor(fd)
+        }
         recvLoopTask.withLock { t in
             t?.cancel()
             t = nil
         }
         inboundUniCont.finish()
-        _ = Self.closeDescriptor(fd)
     }
 
     // MARK: - Outbound STREAM & RESET_STREAM
@@ -363,21 +414,61 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
 
     // MARK: - Inbound Datagram Processing
 
-    private func startBackgroundReceiveLoop() {
-        let task = Task.detached { [weak self] in
+    private func startReadSource() {
+        let sockFD = fd
+        let cont = inboundDatagramCont
+        let ioQueue = DispatchQueue(label: "aemi.quic.client.udp", qos: .userInitiated)
+        let source = DispatchSource.makeReadSource(fileDescriptor: sockFD, queue: ioQueue)
+        source.setEventHandler {
             var buf = [UInt8](repeating: 0, count: 65_536)
-            while !Task.isCancelled {
+            while true {
+                let n = buf.withUnsafeMutableBytes { raw -> Int in
+                    guard let base = raw.baseAddress else { return -1 }
+                    #if canImport(Darwin)
+                        return unsafe Darwin.recv(sockFD, base, raw.count, 0)
+                    #else
+                        return unsafe Glibc.recv(sockFD, base, raw.count, 0)
+                    #endif
+                }
+                guard n > 0 else { break }
+                cont.yield(Array(buf.prefix(n)))
+            }
+        }
+        source.setCancelHandler {
+            cont.finish()
+            _ = Self.closeDescriptor(sockFD)
+        }
+        source.resume()
+        let box = SendableReadSource(source)
+        let cancelSource: @Sendable () -> Void = { box.cancel() }
+        cancelReadSource.withLock { $0 = cancelSource }
+    }
+
+    private func startBackgroundReceiveLoop(
+        onHandshakeComplete: @escaping @Sendable () -> Void,
+        onFailure: @escaping @Sendable (any Error) -> Void
+    ) {
+        let stream = inboundDatagrams
+        let task = Task { [weak self] in
+            var signaledReady = false
+            for await dgram in stream {
                 guard let self else { return }
                 if self.core.withLock({ $0.closed }) { return }
                 do {
-                    if let dgram = try self.readUDPNonBlocking(buffer: &buf, timeoutMs: 50) {
-                        try await self.handleIncomingDatagram(dgram)
+                    try await self.handleIncomingDatagram(dgram)
+                    if !signaledReady, self.core.withLock({ $0.handshakeComplete }) {
+                        signaledReady = true
+                        onHandshakeComplete()
                     }
                 }
                 catch {
+                    if !signaledReady { onFailure(error) }
                     await self.close(errorCode: 0)
                     return
                 }
+            }
+            if !signaledReady {
+                onFailure(TransportError.closed)
             }
         }
         recvLoopTask.withLock { $0 = task }
@@ -915,22 +1006,6 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
         }
     }
 
-    private func readUDPNonBlocking(buffer: inout [UInt8], timeoutMs: Int32) throws -> [UInt8]? {
-        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        let ready = unsafe poll(&pfd, 1, timeoutMs)
-        if ready <= 0 { return nil }
-        let n = buffer.withUnsafeMutableBytes { raw -> Int in
-            guard let base = raw.baseAddress else { return -1 }
-            #if canImport(Darwin)
-                return unsafe Darwin.recv(fd, base, raw.count, 0)
-            #else
-                return unsafe Glibc.recv(fd, base, raw.count, 0)
-            #endif
-        }
-        guard n > 0 else { return nil }
-        return Array(buffer.prefix(n))
-    }
-
     private static func closeDescriptor(_ fd: Int32) -> Int32 {
         #if canImport(Darwin)
             return Darwin.close(fd)
@@ -938,4 +1013,10 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
             return Glibc.close(fd)
         #endif
     }
+}
+
+private final class SendableReadSource: @unchecked Sendable {
+    private let source: any DispatchSourceRead
+    init(_ source: any DispatchSourceRead) { self.source = source }
+    func cancel() { source.cancel() }
 }

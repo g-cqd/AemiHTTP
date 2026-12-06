@@ -172,4 +172,49 @@ struct AuditHardeningRegressionTests {
         firstDial.cancel()
         await pool.shutdown()
     }
+
+    @Test("Route.query handles HTTP QUERY method with request body end-to-end via HTTPClient")
+    func queryMethodEndToEnd() async throws {
+        #if canImport(Darwin)
+            let backbone = TransportBackbone.posixKqueue
+        #else
+            let backbone = TransportBackbone.posixEpoll
+        #endif
+        let transport = try TransportFactory.make(
+            TransportConfiguration(host: "127.0.0.1", port: 0, backbone: backbone)
+        )
+        let router = Router {
+            Route.query("/search") { _, body, _ in
+                let bytes = await body.collect()
+                return ServerResponse(HTTPResponse(status: .ok), body: bytes)
+            }
+        }
+        let server = HTTPServer(transport: transport, responder: router)
+        let serverTask = Task { try? await server.run() }
+        var port: UInt16 = 0
+        for _ in 0 ..< 400 where port == 0 {
+            port = transport.boundPort
+            if port == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        try #require(port != 0)
+        defer {
+            Task {
+                await server.shutdown(within: .milliseconds(100))
+                serverTask.cancel()
+            }
+        }
+
+        let client = HTTPClient()
+        defer { Task { await client.shutdown() } }
+        let payload = Array(#"{"filter":"active"}"#.utf8)
+        let req = HTTPRequest(
+            method: .query,
+            scheme: "http",
+            authority: "127.0.0.1:\(port)",
+            path: "/search"
+        )
+        let res = try await client.execute(req, body: payload)
+        #expect(res.status == .ok)
+        #expect(res.body == payload)
+    }
 }

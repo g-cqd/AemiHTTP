@@ -29,7 +29,7 @@ public struct Route: Sendable {
     /// The method this route matches.
     public let method: HTTPMethod
     let segments: [Segment]
-    /// Canonical pattern string (e.g. `"/items/:id"`) for low-cardinality metrics & tracing.
+    /// Canonical pattern string (for example, `"/items/:id"`) for low-cardinality metrics & tracing.
     public let pattern: String
     let handler: Handler
     /// Middleware scoped to this route by an enclosing ``RouteGroup`` (outermost first); empty for a
@@ -114,7 +114,7 @@ public struct Route: Sendable {
             middleware.isEmpty ? nil : GroupTerminal(handler: handler).wrapped(by: middleware)
     }
 
-    /// Formats `segments` back into a canonical route pattern (e.g. `"/"`, `"/items/:id"`).
+    /// Formats `segments` back into a canonical route pattern (for example, `"/"`, `"/items/:id"`).
     private static func formatPattern(_ segments: [Segment]) -> String {
         guard !segments.isEmpty else {
             return "/"
@@ -290,5 +290,10 @@ public struct Route: Sendable {
     /// `OPTIONS` response.
     public static func options(_ pattern: String, handler: @escaping Handler) -> Self {
         Self(.options, pattern, handler: handler)
+    }
+
+    /// A `QUERY` route (`draft-ietf-httpbis-safe-method-w-body`) — safe, idempotent request carrying a query payload.
+    public static func query(_ pattern: String, handler: @escaping Handler) -> Self {
+        Self(.query, pattern, handler: handler)
     }
 }

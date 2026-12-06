@@ -17,6 +17,7 @@ struct HTTPMethodTests {
         #expect(HTTPMethod.post.rawValue == "POST")
         #expect(HTTPMethod.delete.rawValue == "DELETE")
         #expect(HTTPMethod.patch.rawValue == "PATCH")
+        #expect(HTTPMethod.query.rawValue == "QUERY")
     }
 
     @Test("a token round-trips and equals the matching constant")
@@ -38,7 +39,7 @@ struct HTTPMethodTests {
     @Test(
         "classifies safe methods (RFC 9110 §9.2.1)",
         arguments: [
-            (HTTPMethod.get, true), (.head, true), (.options, true), (.trace, true),
+            (HTTPMethod.get, true), (.head, true), (.options, true), (.trace, true), (.query, true),
             (.post, false), (.put, false), (.delete, false), (.patch, false), (.connect, false)
         ]
     )
@@ -49,12 +50,21 @@ struct HTTPMethodTests {
     @Test(
         "classifies idempotent methods (RFC 9110 §9.2.2)",
         arguments: [
-            (HTTPMethod.get, true), (.head, true), (.options, true), (.trace, true),
+            (HTTPMethod.get, true), (.head, true), (.options, true), (.trace, true), (.query, true),
             (.put, true), (.delete, true),
             (.post, false), (.patch, false), (.connect, false)
         ]
     )
     func idempotent(_ method: HTTPMethod, _ expected: Bool) {
         #expect(method.isIdempotent == expected)
+    }
+
+    @Test("validates QUERY via RawSpan fast path")
+    func queryRawSpan() {
+        let bytes = Array("QUERY".utf8)
+        let parsed = bytes.withUnsafeBytes { raw in
+            HTTPMethod(validating: raw.bytes)
+        }
+        #expect(parsed == .query)
     }
 }

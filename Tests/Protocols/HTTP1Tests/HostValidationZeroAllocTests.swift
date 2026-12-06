@@ -46,6 +46,8 @@ struct HostValidationZeroAllocTests {
             "[::1]extra",
             "[::g]:80",
             "[::1]:65536",
+            "example.com:",
+            "[::1]:",
             #"host\slash"#
         ]
         for host in invalid {

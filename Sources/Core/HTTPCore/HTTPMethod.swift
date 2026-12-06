@@ -44,7 +44,8 @@ public struct HTTPMethod: Sendable, Hashable, RawRepresentable {
         ("OPTIONS", .options),
         ("PATCH", .patch),
         ("CONNECT", .connect),
-        ("TRACE", .trace)
+        ("TRACE", .trace),
+        ("QUERY", .query)
     ]
 
     private static func matchStandard(_ bytes: UnsafeRawBufferPointer) -> Self? {
@@ -106,14 +107,16 @@ public struct HTTPMethod: Sendable, Hashable, RawRepresentable {
     public static let trace = Self(unchecked: "TRACE")
     /// `PATCH` (RFC 5789).
     public static let patch = Self(unchecked: "PATCH")
+    /// `QUERY` (`draft-ietf-httpbis-safe-method-w-body`) — safe, idempotent method with a request body.
+    public static let query = Self(unchecked: "QUERY")
 
     /// Whether the method is "safe" — essentially read-only semantics (RFC 9110 §9.2.1).
     ///
-    /// The registered safe methods are `GET`, `HEAD`, `OPTIONS`, and `TRACE`. Unknown/custom
+    /// The registered safe methods are `GET`, `HEAD`, `OPTIONS`, `TRACE`, and `QUERY`. Unknown/custom
     /// methods are treated as unsafe (the conservative default).
     public var isSafe: Bool {
         switch self {
-            case .get, .head, .options, .trace:
+            case .get, .head, .options, .trace, .query:
                 true
             default:
                 false

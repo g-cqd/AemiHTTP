@@ -106,9 +106,16 @@ struct ServiceStackTests {
             shutdownGraceSeconds: 1
         )
         await supervisor.reconcile(to: [specA.toSupervisorSpec()])
-        try await Task.sleep(for: .milliseconds(200))
-
-        let running1 = await supervisor.statuses()
+        var running1: [ProcessSupervisor.InstanceStatus] = []
+        for _ in 0 ..< 80 {
+            running1 = await supervisor.statuses()
+            if running1.count == 2, running1.allSatisfy(\.running),
+                running1.compactMap(\.pid).count == 2
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
         #expect(running1.count == 2)
         let allRunning = running1.allSatisfy(\.running)
         #expect(allRunning)

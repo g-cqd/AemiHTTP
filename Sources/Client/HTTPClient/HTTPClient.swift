@@ -93,7 +93,7 @@ public final class HTTPClient: Sendable {
         let canRetryStale: Bool =
             switch body {
                 case .empty, .bytes:
-                    [.get, .head, .put, .delete, .options].contains(request.method)
+                    request.method.isIdempotent
                 case .stream:
                     false
             }
@@ -322,7 +322,7 @@ public final class HTTPClient: Sendable {
         origin: HTTPOrigin
     ) async throws -> HTTPClientConnection.RawResponse {
         let wireRequest = preparedRequest(request, origin: origin, forBufferedExchange: true)
-        let idempotent = [.get, .head, .put, .delete, .options].contains(request.method)
+        let idempotent = request.method.isIdempotent
         var attempt = 0
         while true {
             attempt += 1

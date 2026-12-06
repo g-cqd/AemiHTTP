@@ -9,6 +9,7 @@
 //
 
 internal import Crypto
+internal import Dispatch
 public import HTTPCore
 public import HTTPTLS
 internal import HTTPTLSRSA
@@ -40,6 +41,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
         var boundEndpoint: BindEndpoint?
         var sessions: [PeerKey: PortableQUICServerConnection] = [:]
         var loopTask: Task<Void, Never>?
+        var cancelReadSource: (@Sendable () -> Void)?
         var continuation: AsyncStream<any QUICConnection>.Continuation?
         var closed = false
     }
@@ -93,15 +95,19 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
             st.continuation = continuation
         }
 
-        let task = Task.detached { [weak self] in
+        // Mark UDP socket non-blocking and drive reads via event-driven DispatchSource so we never
+        // occupy a Swift cooperative pool thread with blocking poll(2) calls.
+        let flags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        let (dgramStream, dgramCont) = AsyncStream<
+            (dgram: [UInt8], peerBytes: [UInt8], peerAddr: TransportAddress)
+        >
+        .makeStream(bufferingPolicy: .bufferingNewest(1_024))
+        let ioQueue = DispatchQueue(label: "aemi.quic.server.udp", qos: .userInitiated)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ioQueue)
+        source.setEventHandler {
             var buf = [UInt8](repeating: 0, count: 65_536)
-            while !Task.isCancelled {
-                guard let self else { return }
-                if self.state.withLock({ $0.closed }) { return }
-                var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                let ready = unsafe poll(&pfd, 1, 25)
-                if ready <= 0 { continue }
-
+            while true {
                 var storage = sockaddr_storage()
                 var addrLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
                 let n: Int = buf.withUnsafeMutableBytes { raw in
@@ -116,13 +122,33 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                         }
                     }
                 }
-                guard n > 0 else { continue }
+                guard n > 0 else { break }
                 let dgram = Array(buf.prefix(n))
                 let peerBytes: [UInt8] = withUnsafeBytes(of: &storage) {
                     Array($0.prefix(Int(addrLen)))
                 }
-                let key = PeerKey(addrBytes: peerBytes)
                 let peerAddr = Self.extractTransportAddress(storage: storage)
+                dgramCont.yield((dgram, peerBytes, peerAddr))
+            }
+        }
+        source.setCancelHandler {
+            dgramCont.finish()
+            #if canImport(Darwin)
+                _ = Darwin.close(fd)
+            #else
+                _ = Glibc.close(fd)
+            #endif
+        }
+        source.resume()
+        let box = SendableReadSource(source)
+        let cancelSource: @Sendable () -> Void = { box.cancel() }
+        state.withLock { $0.cancelReadSource = cancelSource }
+
+        let task = Task { [weak self] in
+            for await (dgram, peerBytes, peerAddr) in dgramStream {
+                guard let self else { return }
+                if self.state.withLock({ $0.closed }) { return }
+                let key = PeerKey(addrBytes: peerBytes)
 
                 let existingSession = self.state.withLock { $0.sessions[key] }
                 let session: PortableQUICServerConnection
@@ -197,26 +223,29 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
 
     /// Stops accepting datagrams and closes the bound UDP socket and active sessions.
     public func shutdown() async {
-        let (fd, sessions, cont, task) = state.withLock {
+        let (fd, cancelSource, sessions, cont, task) = state.withLock {
             st -> (
-                Int32, [PortableQUICServerConnection],
+                Int32, (@Sendable () -> Void)?, [PortableQUICServerConnection],
                 AsyncStream<any QUICConnection>.Continuation?, Task<Void, Never>?
             ) in
             st.closed = true
             let f = st.fd
             st.fd = -1
+            let src = st.cancelReadSource
+            st.cancelReadSource = nil
             let s = Array(st.sessions.values)
             st.sessions.removeAll()
             let c = st.continuation
             st.continuation = nil
             let t = st.loopTask
             st.loopTask = nil
-            return (f, s, c, t)
+            return (f, src, s, c, t)
         }
+        cancelSource?()
         task?.cancel()
         for s in sessions { await s.close(errorCode: 0x0100) }
         cont?.finish()
-        if fd >= 0 {
+        if cancelSource == nil, fd >= 0 {
             #if canImport(Darwin)
                 _ = Darwin.close(fd)
             #else
@@ -904,4 +933,10 @@ final class PortableQUICServerConnection: QUICConnection, @unchecked Sendable {
         }
         if let pkt { try sendDatagram(pkt) }
     }
+}
+
+private final class SendableReadSource: @unchecked Sendable {
+    private let source: any DispatchSourceRead
+    init(_ source: any DispatchSourceRead) { self.source = source }
+    func cancel() { source.cancel() }
 }

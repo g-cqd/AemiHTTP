@@ -190,8 +190,11 @@ extension RequestParser {
         _ utf8: String.UTF8View,
         range: Range<String.UTF8View.Index>?
     ) -> Bool {
-        guard let range, range.lowerBound < range.upperBound else {
+        guard let range else {
             return true
+        }
+        guard range.lowerBound < range.upperBound else {
+            return false
         }
         var digits = 0
         var value = 0

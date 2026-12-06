@@ -39,7 +39,7 @@ public struct RetryClientMiddleware: HTTPClientMiddleware {
         body: [UInt8],
         next: @Sendable (HTTPRequest, [UInt8]) async throws(HTTPClientError) -> HTTPClientResponse
     ) async throws(HTTPClientError) -> HTTPClientResponse {
-        guard Self.isIdempotent(request.method), maxRetries > 0 else {
+        guard request.method.isIdempotent, maxRetries > 0 else {
             return try await next(request, body)
         }
         var attempt = 0
@@ -89,15 +89,6 @@ public struct RetryClientMiddleware: HTTPClientMiddleware {
         let capped = min(rawDelay, maxDelay)
         let jitterFactor = Double.random(in: 0.5 ... 1.0)
         return capped * jitterFactor
-    }
-
-    private static func isIdempotent(_ method: HTTPMethod) -> Bool {
-        switch method {
-            case .get, .head, .put, .delete, .options, .trace:
-                true
-            default:
-                false
-        }
     }
 
     private static func isTransient(_ error: HTTPClientError) -> Bool {
