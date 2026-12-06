@@ -147,7 +147,13 @@ enum POSIXSocket {
             close(rawFD)
             throw TransportError.bindFailed("bind(\(path)) errno \(captured)")
         }
-        _ = path.withCString { unsafe chmod($0, mode_t(0o600)) }
+        let chmodStatus = path.withCString { unsafe chmod($0, mode_t(0o600)) }
+        guard chmodStatus == 0 else {
+            let captured = errno
+            close(rawFD)
+            unsafe unlink(path)
+            throw TransportError.bindFailed("chmod(\(path), 0600) errno \(captured)")
+        }
         guard listen(rawFD, backlog) == 0 else {
             let captured = errno
             close(rawFD)

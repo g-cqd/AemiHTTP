@@ -41,7 +41,8 @@ final class HTTPConnectionPool: Sendable {
 
         var isEmpty: Bool {
             idle.isEmpty && leased == 0 && waiters.isEmpty && h2Drivers.isEmpty
-                && h2DialWaiters.isEmpty && h3Drivers.isEmpty
+                && !h2DialInFlight && h2DialWaiters.isEmpty && h3Drivers.isEmpty
+                && !h3DialInFlight && h3DialWaiters.isEmpty
         }
     }
 
@@ -153,6 +154,7 @@ final class HTTPConnectionPool: Sendable {
             let waiters =
                 shard.origins.values.flatMap(\.waiters).map(\.continuation)
                 + shard.origins.values.flatMap(\.h2DialWaiters).map(\.continuation)
+                + shard.origins.values.flatMap(\.h3DialWaiters).map(\.continuation)
             shard.origins.removeAll()
             return (idle, h2, h3, waiters)
         }

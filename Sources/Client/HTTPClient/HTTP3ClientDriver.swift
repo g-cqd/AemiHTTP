@@ -93,6 +93,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
             headContinuation: nil,
             channel: channel
         )
+        syncFastFlags()
 
         switch body {
             case .empty:
@@ -162,6 +163,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         state.channel.finish(throwing: HTTPClientError.cancelled)
         state.quicStream.reset(errorCode: HTTP3ErrorCode.h3RequestCancelled.rawValue)
         engine.cancelStream(streamID)
+        syncFastFlags()
         try? await drainActions()
     }
 
@@ -240,6 +242,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
             do {
                 guard let (bytes, fin) = try await stream.receive() else {
                     if let state = streams.removeValue(forKey: sid) {
+                        syncFastFlags()
                         state.headContinuation?.resume(throwing: HTTPClientError.connectionClosed)
                         state.channel.finish()
                     }
@@ -251,6 +254,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
             }
             catch {
                 if let state = streams.removeValue(forKey: sid) {
+                    syncFastFlags()
                     state.headContinuation?.resume(throwing: error)
                     state.channel.finish(throwing: error)
                 }
@@ -293,6 +297,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
                     }
             }
         }
+        syncFastFlags()
     }
 
     private func handleTransportClosed() {

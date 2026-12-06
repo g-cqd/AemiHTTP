@@ -95,6 +95,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             case environmentPolicy, allowedEnvironmentKeys
             case instances, portEnvVar, basePort, readyPath, readyTimeoutSeconds
             case restartBackoffSeconds, maxRestartBackoffSeconds, shutdownGraceSeconds
+            case maxRestarts, restartWindowSeconds
         }
 
         /// Creates a new configuration instance.
@@ -122,6 +123,10 @@ public struct ServiceStack: Codable, Sendable, Equatable {
                 try c.decodeIfPresent(Double.self, forKey: .maxRestartBackoffSeconds) ?? 30
             self.shutdownGraceSeconds =
                 try c.decodeIfPresent(Double.self, forKey: .shutdownGraceSeconds) ?? 5
+            self.maxRestarts = try c.decodeIfPresent(Int.self, forKey: .maxRestarts)
+            self.restartWindowSeconds = try c.decodeIfPresent(
+                Double.self, forKey: .restartWindowSeconds
+            )
         }
     }
 

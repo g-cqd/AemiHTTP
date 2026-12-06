@@ -102,6 +102,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
             headContinuation: nil,
             channel: channel
         )
+        syncFastFlags()
         try await flushOutbound()
 
         // If body is streamed, pump upload chunks concurrently so response headers can arrive mid-upload.
@@ -153,6 +154,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
         state.headContinuation?.resume(throwing: HTTPClientError.cancelled)
         state.channel.finish(throwing: HTTPClientError.cancelled)
         engine.cancelStream(streamID, code: .cancel)
+        syncFastFlags()
         try? await flushOutbound()
     }
 
@@ -275,6 +277,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
                     }
             }
         }
+        syncFastFlags()
     }
 
     private func failAllStreams(with error: any Error) {

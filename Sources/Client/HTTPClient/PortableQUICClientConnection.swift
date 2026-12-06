@@ -1,3 +1,4 @@
+internal import AemiRuntime
 internal import Crypto
 internal import HTTPCore
 internal import HTTPQUIC
@@ -33,6 +34,8 @@ public struct PortableQUICClientDialer: QUICClientDialer {
     /// Optional post-DNS IP address filter enforced before UDP `connect(2)` (SSRF guard).
     public let addressFilter: (@Sendable (IPAddress) -> Bool)?
 
+    private static let dialOffloadPool = BlockingOffloadPool(width: 4, maxDepth: 256)
+
     /// Creates a portable QUIC v1 client dialer.
     public init(
         trustAnchors: TLSTrustAnchors? = nil,
@@ -55,12 +58,22 @@ public struct PortableQUICClientDialer: QUICClientDialer {
             throw TransportError.tlsConfigurationFailed(
                 "no system trust anchors available for QUIC client")
         }
-        let conn = try PortableQUICClientConnection(
+        let filter = addressFilter
+        let fd: Int32 = try await Self.dialOffloadPool
+            .run {
+                Result {
+                    try PortableQUICClientConnection.openConnectedUDPSocket(
+                        host: host, port: port, addressFilter: filter
+                    )
+                }
+            }
+            .get()
+        let conn = PortableQUICClientConnection(
             host: host,
             port: port,
+            fd: fd,
             alpnProtocols: alpnProtocols,
-            anchors: anchors,
-            addressFilter: addressFilter
+            anchors: anchors
         )
         try await conn.performHandshake(timeout: handshakeTimeout)
         return conn
@@ -124,19 +137,16 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
     init(
         host: String,
         port: UInt16,
+        fd: Int32,
         alpnProtocols: [String],
-        anchors: TLSTrustAnchors,
-        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
-    ) throws {
+        anchors: TLSTrustAnchors
+    ) {
         self.peer = TransportAddress(host: host, port: port)
         self.alpnProtocols = alpnProtocols
         let (uniS, uniC) = AsyncStream<any QUICStream>.makeStream()
         self.inboundUniStream = uniS
         self.inboundUniCont = uniC
-
-        // Connect a non-blocking IPv4/IPv6 UDP socket via getaddrinfo
-        self.fd = try Self.openConnectedUDPSocket(
-            host: host, port: port, addressFilter: addressFilter)
+        self.fd = fd
 
         // Random 8-byte DCID & SCID
         let entropy = TLSSystemEntropy()
@@ -799,7 +809,7 @@ final class PortableQUICClientConnection: QUICConnection, @unchecked Sendable {
 
     // MARK: - POSIX UDP Socket
 
-    private static func openConnectedUDPSocket(
+    static func openConnectedUDPSocket(
         host: String, port: UInt16, addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
     ) throws -> Int32 {
         var hints = unsafe addrinfo()

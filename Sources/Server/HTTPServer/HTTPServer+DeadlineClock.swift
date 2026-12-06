@@ -34,10 +34,18 @@ extension HTTPServer {
             return raw
         }
         let quantum: Int64 = 50_000_000  // 50 ms in nanoseconds
-        let nanos =
-            raw.components.seconds &* 1_000_000_000
-            &+ raw.components.attoseconds / 1_000_000_000
-        return nanos >= quantum ? .nanoseconds((nanos / quantum) * quantum) : raw
+        let (secNanos, mulOverflow) = raw.components.seconds.multipliedReportingOverflow(
+            by: 1_000_000_000
+        )
+        guard !mulOverflow else {
+            return raw
+        }
+        let subNanos = raw.components.attoseconds / 1_000_000_000
+        let (nanos, addOverflow) = secNanos.addingReportingOverflow(subNanos)
+        guard !addOverflow, nanos >= quantum else {
+            return raw
+        }
+        return .nanoseconds((nanos / quantum) * quantum)
     }
 
     /// The wheel key for "now" — what the watchdog fires against.

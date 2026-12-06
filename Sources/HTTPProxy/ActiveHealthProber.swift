@@ -54,16 +54,15 @@ enum ActiveHealthProber {
                 }
                 for await (upstream, ok) in group {
                     var detector = detectors[upstream] ?? PhiAccrualDetector(threshold: 8.0)
+                    let now = LiveClock.monotonicNanoseconds()
                     if ok {
-                        let now = LiveClock.monotonicNanoseconds()
                         detector.heartbeat(at: now)
                         pool.markActiveHealth(upstream, healthy: true)
                     }
-                    else {
-                        // Accrual check: mark unhealthy when phi crosses threshold OR on consecutive failure
-                        pool.markActiveHealth(
-                            upstream,
-                            healthy: detector.isAvailable(at: LiveClock.monotonicNanoseconds()))
+                    else if !detector.hasBaseline || !detector.isAvailable(at: now) {
+                        // Never reset passive ejection on a failed probe; mark unhealthy immediately
+                        // when no baseline exists yet or φ crosses the suspicion threshold.
+                        pool.markActiveHealth(upstream, healthy: false)
                     }
                     detectors[upstream] = detector
                 }

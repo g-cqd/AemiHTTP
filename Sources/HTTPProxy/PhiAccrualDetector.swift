@@ -57,6 +57,9 @@ public struct PhiAccrualDetector: Sendable, Equatable {
         intervalSumSquares += deltaSec * deltaSec
     }
 
+    /// Whether at least two heartbeats have established an inter-arrival baseline.
+    public var hasBaseline: Bool { !intervals.isEmpty }
+
     /// Computes the current suspicion value φ at monotonic timestamp `now`.
     ///
     /// Returns `0.0` before at least two heartbeats establish an initial baseline.

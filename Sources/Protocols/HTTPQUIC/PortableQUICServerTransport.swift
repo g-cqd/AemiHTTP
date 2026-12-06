@@ -124,22 +124,36 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                 let key = PeerKey(addrBytes: peerBytes)
                 let peerAddr = Self.extractTransportAddress(storage: storage)
 
-                let (session, isNew): (PortableQUICServerConnection?, Bool) = self.state.withLock {
-                    st in
-                    if let existing = st.sessions[key] {
-                        return (existing, false)
-                    }
+                let existingSession = self.state.withLock { $0.sessions[key] }
+                let session: PortableQUICServerConnection
+                let isNew: Bool
+                if let existingSession {
+                    session = existingSession
+                    isNew = false
+                }
+                else {
                     // Only create a new server session on an Initial long-header packet (RFC 9000 §17.2.2)
                     guard dgram.count >= 7, (dgram[0] & 0xC0) == 0xC0, ((dgram[0] & 0x30) >> 4) == 0
                     else {
-                        return (nil, false)
+                        continue
                     }
                     let dcidLen = Int(dgram[5])
-                    guard 6 + dcidLen + 1 <= dgram.count else { return (nil, false) }
+                    guard 6 + dcidLen + 1 <= dgram.count else { continue }
                     let clientDCID = Array(dgram[6 ..< (6 + dcidLen)])
                     let scidLen = Int(dgram[6 + dcidLen])
-                    guard 7 + dcidLen + scidLen <= dgram.count else { return (nil, false) }
+                    guard 7 + dcidLen + scidLen <= dgram.count else { continue }
                     let clientSCID = Array(dgram[(7 + dcidLen) ..< (7 + dcidLen + scidLen)])
+
+                    // Enforce admission BEFORE allocating TLS/QUIC state (CWE-400 / audit F8).
+                    let ticket: AdmissionTicket?
+                    switch admission?.admit(host: peerAddr.host) {
+                        case .rejectedTotal, .rejectedHost:
+                            continue
+                        case .admitted(let charged, _):
+                            ticket = charged
+                        case nil:
+                            ticket = nil
+                    }
 
                     let sendToPeer: @Sendable ([UInt8]) throws -> Void = { bytes in
                         try Self.sendUDP(fd: fd, bytes: bytes, to: peerBytes)
@@ -150,24 +164,22 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
                         clientSCID: clientSCID,
                         identitySelector: self.identitySelector,
                         alpnProtocols: self.alpnProtocols,
-                        sendDatagram: sendToPeer
+                        admissionTicket: ticket,
+                        sendDatagram: sendToPeer,
+                        onClose: { [weak self] in
+                            self?.state.withLock { _ = $0.sessions.removeValue(forKey: key) }
+                        }
                     )
-                    st.sessions[key] = conn
-                    return (conn, true)
+                    self.state.withLock { st in
+                        st.sessions[key] = conn
+                    }
+                    session = conn
+                    isNew = true
                 }
 
-                guard let session else { continue }
                 do {
                     let becameReady = try await session.handleDatagram(dgram)
                     if becameReady || (isNew && session.isReady) {
-                        if let admission {
-                            let decision = admission.admit(host: peerAddr.host)
-                            if case .rejectedTotal = decision {
-                                await session.close(errorCode: 0x0107)
-                                self.state.withLock { _ = $0.sessions.removeValue(forKey: key) }
-                                continue
-                            }
-                        }
                         if session.markYielded() {
                             self.state.withLock { $0.continuation }?.yield(session)
                         }
@@ -316,7 +328,9 @@ public final class PortableQUICServerTransport: QUICServerTransport, @unchecked 
 /// One server-side portable QUIC v1 connection implementing ``QUICConnection``.
 final class PortableQUICServerConnection: QUICConnection, @unchecked Sendable {
     let peer: TransportAddress
+    let admissionTicket: AdmissionTicket?
     private let sendDatagram: @Sendable ([UInt8]) throws -> Void
+    private let onClose: @Sendable () -> Void
     private let inboundStream: AsyncStream<any QUICStream>
     private let inboundCont: AsyncStream<any QUICStream>.Continuation
 
@@ -370,10 +384,14 @@ final class PortableQUICServerConnection: QUICConnection, @unchecked Sendable {
         clientSCID: [UInt8],
         identitySelector: any TLSIdentitySelector,
         alpnProtocols: [String],
-        sendDatagram: @escaping @Sendable ([UInt8]) throws -> Void
+        admissionTicket: AdmissionTicket? = nil,
+        sendDatagram: @escaping @Sendable ([UInt8]) throws -> Void,
+        onClose: @escaping @Sendable () -> Void = {}
     ) {
         self.peer = peer
+        self.admissionTicket = admissionTicket
         self.sendDatagram = sendDatagram
+        self.onClose = onClose
         let (s, c) = AsyncStream<any QUICStream>.makeStream()
         self.inboundStream = s
         self.inboundCont = c
@@ -455,6 +473,7 @@ final class PortableQUICServerConnection: QUICConnection, @unchecked Sendable {
         }
         if let bye { try? sendDatagram(bye) }
         inboundCont.finish()
+        onClose()
     }
 
     /// Processes an inbound UDP datagram from this peer; returns `true` on the packet that completes the handshake.

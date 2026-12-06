@@ -62,8 +62,7 @@ extension HTTPConnectionPool {
             return false
         }
         if shouldWaitForH3 {
-            await waitForH3Dial(origin)
-            try Task.checkCancellation()
+            try await waitForH3Dial(origin)
             if let existing = findReadyH3Driver(for: origin) {
                 return .http3(existing, fresh: false)
             }
@@ -249,15 +248,40 @@ extension HTTPConnectionPool {
         }
     }
 
-    private func waitForH3Dial(_ origin: HTTPOrigin) async {
-        await withCheckedContinuation { continuation in
-            let resumeNow = shards.withLock(forKey: origin) { shard -> Bool in
-                guard var st = shard.origins[origin], st.h3DialInFlight else { return true }
-                st.h3DialWaiters.append(Waiter(id: 0, continuation: continuation))
-                shard.origins[origin] = st
-                return false
+    private func waitForH3Dial(_ origin: HTTPOrigin) async throws {
+        let waiterID = nextWaiterID(for: origin)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let wakeNow = shards.withLock(forKey: origin) { shard -> Bool in
+                    if isShutDown.load(ordering: .acquiring) || Task.isCancelled {
+                        return true
+                    }
+                    guard var st = shard.origins[origin], st.h3DialInFlight else {
+                        return true
+                    }
+                    st.h3DialWaiters.append(Waiter(id: waiterID, continuation: continuation))
+                    shard.origins[origin] = st
+                    return false
+                }
+                if wakeNow { continuation.resume() }
             }
-            if resumeNow { continuation.resume() }
+        } onCancel: {
+            let cancelled = shards.withLock(forKey: origin) {
+                shard -> CheckedContinuation<Void, Never>? in
+                guard var st = shard.origins[origin],
+                    let idx = st.h3DialWaiters.firstIndex(where: { $0.id == waiterID })
+                else {
+                    return nil
+                }
+                let entry = st.h3DialWaiters.remove(at: idx)
+                shard.origins[origin] = st
+                return entry.continuation
+            }
+            cancelled?.resume()
+        }
+        try Task.checkCancellation()
+        guard !isShutDown.load(ordering: .acquiring) else {
+            throw HTTPClientError.connectionClosed
         }
     }
 

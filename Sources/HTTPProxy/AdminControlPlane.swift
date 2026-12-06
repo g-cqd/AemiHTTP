@@ -153,19 +153,44 @@ public final class AdminControlPlane: Sendable {
                 "cannot connect to admin socket '\(socketPath)' (errno \(errno))"
             )
         }
+        let isInvalidToken: (String) -> Bool = { value in
+            value.isEmpty
+                || value.utf8.contains { $0 <= 0x20 || $0 == 0x7F }
+        }
+        guard !isInvalidToken(method), !isInvalidToken(path) else {
+            throw TransportError.ioFailed("invalid admin request method or path")
+        }
         let wire = Array(
             "\(method) \(path) HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
                 .utf8
         )
-        _ = wire.withUnsafeBytes { unsafe send(fd, $0.baseAddress, $0.count, 0) }
+        var offset = 0
+        while offset < wire.count {
+            let written: Int = wire.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return -1 }
+                return unsafe send(fd, base.advanced(by: offset), wire.count - offset, 0)
+            }
+            if written < 0 {
+                if errno == EINTR { continue }
+                throw TransportError.ioFailed("admin socket send failed (errno \(errno))")
+            }
+            if written == 0 {
+                throw TransportError.ioFailed("admin socket closed during send")
+            }
+            offset += written
+        }
         var reply: [UInt8] = []
         var chunk = [UInt8](repeating: 0, count: 4_096)
+        let maxReplyBytes = 1 << 20
         while true {
             let n = chunk.withUnsafeMutableBytes { unsafe recv(fd, $0.baseAddress, $0.count, 0) }
-            if n <= 0 {
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw TransportError.ioFailed("admin socket recv failed (errno \(errno))")
+            }
+            if n == 0 {
                 break
             }
-            let maxReplyBytes = 1 << 20
             guard reply.count + n <= maxReplyBytes else {
                 throw TransportError.ioFailed(
                     "admin socket reply exceeded \(maxReplyBytes) byte cap")
