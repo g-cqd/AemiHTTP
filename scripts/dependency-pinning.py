@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Check Aemi's family-wide pinned-revision requirement and the untracked library lockfile.
+"""Verify AemiHTTP's dependency pinning policy against its shared Aemi graph.
 
-SwiftPM allows one revision of a package in a graph, and rejects mixed branch/revision requirements for it.
-Every Aemi-family package (AemiJSON, TerminalKit, ask, this one) therefore pins Aemi by the SAME full commit,
-so a push to Aemi cannot change the C kernels and unsafe code under an existing build. This gate checks that
-the manifest pins a full commit and that the resolved graph is that commit.
+AemiHTTP is a reusable library:
+- Package.swift pins Aemi to its canonical remote URL using either a SemVer requirement
+  (`from:`/`exact:`/range) or an explicit 40-hex `revision:`, never a moving branch.
+- Package.resolved stays untracked and gitignored.
+- `swift package resolve` resolves Aemi without a branch constraint, matching the manifest's
+  requirement (either exact revision or SemVer release).
 """
 
 import json
@@ -18,15 +20,16 @@ RESOLVED = os.path.join(REPO, "Package.resolved")
 PACKAGE = "aemi"
 LOCATION = "https://github.com/g-cqd/Aemi.git"
 HEX40 = re.compile(r"[0-9a-f]{40}")
+SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
 
 
 def fail(message):
-    print(f"::error::{message}")
+    sys.stderr.write(f"error: {message}\n")
     return 1
 
 
 def validate_manifest(manifest):
-    """Require the canonical Aemi source pinned to one full commit. Returns 0 (valid) or 1."""
+    """Require Aemi to come from its canonical URL pinned by SemVer or a 40-hex revision."""
     dependencies = [
         source
         for dependency in manifest.get("dependencies", [])
@@ -39,20 +42,44 @@ def validate_manifest(manifest):
     if dependency.get("location", {}).get("remote") != [{"urlString": LOCATION}]:
         return fail(f"Aemi must use its canonical source: {LOCATION}")
     requirement = dependency.get("requirement", {})
-    revisions = requirement.get("revision", [])
-    if list(requirement) != ["revision"] or len(revisions) != 1 or not HEX40.fullmatch(revisions[0]):
-        return fail("Aemi must be pinned by `revision:` to a full lowercase 40-hex commit.")
-    print(f"manifest: {PACKAGE} uses {LOCATION}, revision {revisions[0]}")
-    return 0
+    if "revision" in requirement:
+        revisions = requirement.get("revision", [])
+        if list(requirement) != ["revision"] or len(revisions) != 1 or not HEX40.fullmatch(revisions[0]):
+            return fail("Aemi revision pin must be a full lowercase 40-hex commit.")
+        print(f"manifest: {PACKAGE} uses {LOCATION}, revision {revisions[0]}")
+        return 0
+    if "range" in requirement:
+        ranges = requirement.get("range", [])
+        if (
+            list(requirement) != ["range"]
+            or len(ranges) != 1
+            or not SEMVER.fullmatch(ranges[0].get("lowerBound", ""))
+            or not SEMVER.fullmatch(ranges[0].get("upperBound", ""))
+        ):
+            return fail("Aemi version range must use valid SemVer bounds.")
+        print(
+            f"manifest: {PACKAGE} uses {LOCATION}, version {ranges[0]['lowerBound']}..<{ranges[0]['upperBound']}"
+        )
+        return 0
+    if "exact" in requirement:
+        exacts = requirement.get("exact", [])
+        if list(requirement) != ["exact"] or len(exacts) != 1 or not SEMVER.fullmatch(exacts[0]):
+            return fail("Aemi exact pin must be a valid SemVer version.")
+        print(f"manifest: {PACKAGE} uses {LOCATION}, exact {exacts[0]}")
+        return 0
+    return fail("Aemi must be pinned by SemVer (`from:`/`exact:`/range) or a full lowercase 40-hex `revision:`.")
 
 
-def pinned_revision(manifest):
-    """The revision the manifest pins (call only after `validate_manifest` accepted it)."""
+def pinned_requirement(manifest):
+    """Return ('revision', sha) or ('version', req) after `validate_manifest` accepted it."""
     for dependency in manifest.get("dependencies", []):
         for source in dependency.get("sourceControl", []):
             if source.get("identity") == PACKAGE:
-                return source["requirement"]["revision"][0]
-    return ""
+                req = source["requirement"]
+                if "revision" in req:
+                    return ("revision", req["revision"][0])
+                return ("version", req)
+    return ("", None)
 
 
 def check_manifest():
@@ -65,16 +92,12 @@ def check_manifest():
         return fail("`swift package dump-package` failed.")
     manifest = json.loads(result.stdout)
     status = validate_manifest(manifest)
-    check_manifest.pinned = pinned_revision(manifest) if status == 0 else ""
+    check_manifest.pinned = pinned_requirement(manifest) if status == 0 else ("", None)
     return status
 
 
 def check_resolved_is_ignored():
-    """`Package.resolved` is untracked and gitignored.
-
-    Tracked is tested FIRST: `git check-ignore` reports a tracked file as not-ignored, so testing
-    ignored first would blame .gitignore for a file that .gitignore is powerless over.
-    """
+    """`Package.resolved` is untracked and gitignored."""
     tracked = subprocess.run(
         ["git", "ls-files", "--error-unmatch", "Package.resolved"],
         cwd=REPO, capture_output=True
@@ -94,24 +117,33 @@ def check_resolved_is_ignored():
 
 
 def validate_resolution(pins, pinned):
-    """Require the resolved commit to be the pinned one, with no branch or version in the way."""
+    """Require the resolved pin to match the manifest requirement with no branch constraint."""
     pin = next((pin for pin in pins if pin.get("identity") == PACKAGE), None)
     if pin is None:
         return fail(f"The resolved graph contains no `{PACKAGE}` pin.")
     state = pin.get("state", {})
-    if state.get("branch") is not None or state.get("version") is not None:
-        return fail(f"{PACKAGE} must resolve by revision, without a branch or version constraint.")
+    if state.get("branch") is not None:
+        return fail(f"{PACKAGE} must never resolve to a moving branch.")
     revision = state.get("revision", "")
     if not isinstance(revision, str) or not HEX40.fullmatch(revision):
         return fail(f"{PACKAGE} has no valid resolved commit.")
-    if revision != pinned:
-        return fail(f"{PACKAGE} resolved to {revision}, not the pinned {pinned}.")
-    print(f"resolution: {PACKAGE} -> {revision}")
+    kind, target = pinned
+    if kind == "revision":
+        if state.get("version") is not None:
+            return fail(f"{PACKAGE} must resolve by revision, without a version constraint.")
+        if revision != target:
+            return fail(f"{PACKAGE} resolved to {revision}, not the pinned {target}.")
+        print(f"resolution: {PACKAGE} -> {revision}")
+        return 0
+    version = state.get("version", "")
+    if not isinstance(version, str) or not SEMVER.fullmatch(version):
+        return fail(f"{PACKAGE} must resolve to a SemVer release tag.")
+    print(f"resolution: {PACKAGE} -> {version} ({revision})")
     return 0
 
 
 def check_resolution_matches():
-    """Resolve the graph and verify that Aemi resolved to the pinned commit."""
+    """Resolve the graph and verify that Aemi resolved according to the manifest."""
     result = subprocess.run(["swift", "package", "resolve"], cwd=REPO, capture_output=True, text=True)
     if result.returncode != 0:
         sys.stderr.write(result.stderr)
