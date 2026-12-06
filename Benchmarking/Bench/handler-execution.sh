@@ -71,7 +71,7 @@ BIN="$SCRATCH/release/httpd-example"
 
 start_server() {
     HTTPD_QUIET=1 HTTPD_MAX_CONN=1000000 HTTPD_EXEC_ROUTES=1 HTTPD_HANDLER_EXEC="$1" \
-        "$BIN" "$PORT" "$BACKBONE" >"$RESULTS_DIR/server-$1.log" 2>&1 &
+        "$BIN" "$PORT" "$BACKBONE" >"$RESULTS_DIR/server-${1//:/_}.log" 2>&1 &
     SERVER_PID=$!
     for _ in $(seq 1 100); do
         curl -fsS -o /dev/null "http://127.0.0.1:$PORT/exec/trivial" 2>/dev/null && return 0
