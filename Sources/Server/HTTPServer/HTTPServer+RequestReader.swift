@@ -135,6 +135,29 @@ extension HTTPServer where C.Duration == Duration {
             context: context,
             following: plan
         )
+        // Emit any 1xx informational blocks (for example, 103 Early Hints, RFC 8297) on HTTP/1.1+.
+        // RFC 9110 §15.2 forbids sending 1xx to HTTP/1.0 clients.
+        if !response.informational.isEmpty, framed.parsed.version.major == 1,
+            framed.parsed.version.minor >= 1
+        {
+            guard await flushPendingOutput(&pendingOutput, on: connection, deadline: deadline)
+            else {
+                return false
+            }
+            for info in response.informational
+            where info.status.code >= 100 && info.status.code < 200 && info.status.code != 101 {
+                let bytes = ResponseSerializer.serialize(info, body: [], omitBody: true)
+                deadline.arm(deadlineKey(after: limits.idleTimeout))
+                do {
+                    try await connection.send(bytes)
+                }
+                catch {
+                    deadline.disarm()
+                    return false
+                }
+                deadline.disarm()
+            }
+        }
         var head = withAltSvc(response.head)
         // Graceful shutdown: signal this is the last exchange (RFC 9110 §7.6.1) and close after it.
         let draining = applyHTTP1Drain(to: &head)

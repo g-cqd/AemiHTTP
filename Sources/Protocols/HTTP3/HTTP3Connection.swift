@@ -37,7 +37,7 @@ public struct HTTP3Connection {
         /// stream whose head surfaced as ``requestHead``.
         case requestEnd(streamID: QUICStreamID)
         /// An Extended CONNECT opened a tunnel on a request stream (RFC 9220 / RFC 8441 §4) — `protocol`
-        /// names it (e.g. `"websocket"`). The driver accepts with ``acceptTunnel(_:secWebSocketExtensions:)``
+        /// names it (for example, `"websocket"`). The driver accepts with ``acceptTunnel(_:secWebSocketExtensions:)``
         /// or resets the stream. Surfaced as soon as the CONNECT HEADERS decode — it does not await FIN.
         case extendedConnect(streamID: QUICStreamID, request: HTTPRequest, protocol: String)
         /// Opaque bytes arrived on a tunnel stream's DATA frames (RFC 9220 / RFC 8441 §5).
@@ -50,7 +50,7 @@ public struct HTTP3Connection {
 
     /// Where an outbound `send` is directed: a realized stream id, or a not-yet-opened role.
     public enum StreamTarget: Sendable, Equatable {
-        /// A stream by its realized QUIC id (e.g. a request stream we are responding on).
+        /// A stream by its realized QUIC id (for example, a request stream we are responding on).
         case id(QUICStreamID)
         /// A stream by role — the driver resolves it to the id it minted for that role (RFC 9114 §3.2).
         case role(HTTP3StreamRole)
@@ -114,7 +114,7 @@ public struct HTTP3Connection {
         /// Extended CONNECT (RFC 9220): this request stream is a tunnel — its DATA frames are opaque
         /// tunnel bytes (not a request body), and FIN is `tunnelClosed`, not end-of-request.
         var isTunnel = false
-        /// The Extended CONNECT `:protocol` (e.g. `"websocket"`), surfaced with `extendedConnect`.
+        /// The Extended CONNECT `:protocol` (for example, `"websocket"`), surfaced with `extendedConnect`.
         var connectProtocol: String?
         /// Whether the `extendedConnect` event has been surfaced (emit-once guard for the tunnel open).
         var tunnelAnnounced = false
@@ -226,6 +226,8 @@ public struct HTTP3Connection {
     var sentGoAway = false
     /// The highest MAX_PUSH_ID received — it must not decrease (RFC 9114 §7.2.7).
     var maxPushID: UInt64?
+    /// Dynamic RFC 9218 §7.2 priorities updated via `PRIORITY_UPDATE` frames, keyed by request stream ID.
+    var streamPriorities: [QUICStreamID: HTTPPriority] = [:]
     /// The injected monotonic clock the reset rolling window is measured against (RFC 9114 §8.1).
     let now: MonotonicNowProvider
     /// The rolling window the reset budget decays over (`limits.streamResetInterval`).
@@ -346,6 +348,7 @@ public struct HTTP3Connection {
     @discardableResult
     mutating func retireRecord(_ id: QUICStreamID) -> StreamState? {
         let removed = streams.removeValue(forKey: id)
+        streamPriorities.removeValue(forKey: id)
         retiredStreams.retire(id)
         return removed
     }
@@ -358,6 +361,12 @@ public struct HTTP3Connection {
     /// reachable so the request can still be answered on it (audit addendum P0.3).
     public func isBlocked(_ streamID: QUICStreamID) -> Bool {
         streams[streamID]?.blockedSection != nil
+    }
+
+    /// Returns the most recent RFC 9218 priority signalled for `streamID` via `PRIORITY_UPDATE`,
+    /// or `nil` if no dynamic update has been received for it.
+    public func updatedPriority(of streamID: QUICStreamID) -> HTTPPriority? {
+        streamPriorities[streamID]
     }
 
     /// What this connection still retains, in the quantities a peer can grow (audit REG-3).

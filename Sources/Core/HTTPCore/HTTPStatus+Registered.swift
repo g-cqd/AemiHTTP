@@ -13,6 +13,8 @@ extension HTTPStatus {
     public static let `continue` = HTTPStatus(unchecked: 100)
     /// `101 Switching Protocols` (RFC 9110 §15.2.2) — used by the WebSocket upgrade.
     public static let switchingProtocols = HTTPStatus(unchecked: 101)
+    /// `103 Early Hints` (RFC 8297) — informational preload hints sent ahead of a final response.
+    public static let earlyHints = HTTPStatus(unchecked: 103)
 
     // MARK: 2xx Successful
 
@@ -55,7 +57,7 @@ extension HTTPStatus {
     /// `405 Method Not Allowed` (RFC 9110 §15.5.6).
     public static let methodNotAllowed = HTTPStatus(unchecked: 405)
     /// `406 Not Acceptable` (RFC 9110 §15.5.7) — no available representation matches the proactive
-    /// negotiation headers, e.g. an `Accept-Encoding` that excludes `identity` with no coded
+    /// negotiation headers, for example an `Accept-Encoding` that excludes `identity` with no coded
     /// representation on hand (§12.5.3).
     public static let notAcceptable = HTTPStatus(unchecked: 406)
     /// `412 Precondition Failed` (RFC 9110 §15.5.13) — an `If-Match` / `If-Unmodified-Since` failure.
@@ -74,6 +76,10 @@ extension HTTPStatus {
     public static let expectationFailed = HTTPStatus(unchecked: 417)
     /// `421 Misdirected Request` (RFC 9110 §15.5.20).
     public static let misdirectedRequest = HTTPStatus(unchecked: 421)
+    /// `422 Unprocessable Content` (RFC 9110 §15.5.21).
+    public static let unprocessableContent = HTTPStatus(unchecked: 422)
+    /// `425 Too Early` (RFC 8470 §5.2) — refuses a request that might be replayed in TLS 0-RTT early data.
+    public static let tooEarly = HTTPStatus(unchecked: 425)
     /// `426 Upgrade Required` (RFC 9110 §15.5.22) — rejects a WebSocket handshake naming a version.
     public static let upgradeRequired = HTTPStatus(unchecked: 426)
     /// `429 Too Many Requests` (RFC 6585 §4).

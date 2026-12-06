@@ -101,6 +101,10 @@ extension HTTPServer {
         /// Returns the frame bytes for the driver to send and FIN itself, or nil if the engine rejects
         /// it (an unknown stream — not expected for a just-emitted request). The body DATA + FIN follow
         /// off-actor, framed by ``HTTP3Connection/dataFrame(_:)``.
+        func encodeInformational(to id: QUICStreamID, _ info: HTTPResponse) -> [UInt8]? {
+            connection.encodeInformational(to: id, info)
+        }
+
         func respondHeaders(to id: QUICStreamID, _ head: HTTPResponse) -> [UInt8]? {
             try? connection.respondHeaders(to: id, head)
         }
@@ -468,6 +472,11 @@ extension HTTPServer {
         stream: any QUICStream,
         in scope: HTTP3ConnectionScope
     ) async {
+        for info in response.informational {
+            if let frameBytes = await scope.engine.encodeInformational(to: id, info) {
+                try? await stream.send(frameBytes, fin: false)
+            }
+        }
         guard let bodyStream = response.stream else {
             let actions = await scope.engine.respond(to: id, response.head, body: response.body)
             await applyHTTP3(actions, in: scope)

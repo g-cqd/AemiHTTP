@@ -2,15 +2,15 @@
 //  StructuredFields+Parsing.swift
 //  HTTPCore
 //
-//  RFC 8941 §4.2 — the fail-closed parser for the three top-level field types (List, Dictionary,
+//  RFC 9651 §4.2 — the fail-closed parser for the three top-level field types (List, Dictionary,
 //  Item). It runs over the field value's ASCII octets through a bounded cursor: every step either
 //  consumes input or stops, so it cannot loop forever, and it never traps — malformed input is a typed
 //  ``StructuredFields/ParseError``. There is no recursion: an inner list nests exactly one level and
-//  contains only items (RFC 8941 §3.1.1), so it is parsed inline.
+//  contains only items (RFC 9651 §3.1.1), so it is parsed inline.
 //
 
 extension StructuredFields {
-    /// Parses a single Item field value (RFC 8941 §4.2, field type "item").
+    /// Parses a single Item field value (RFC 9651 §4.2, field type "item").
     public static func parseItem(_ source: String) throws(ParseError) -> Item {
         var source = source
         let outcome: Result<Item, ParseError> = source.withUTF8 { buffer in
@@ -31,7 +31,7 @@ extension StructuredFields {
         return try outcome.get()
     }
 
-    /// Parses a List field value (RFC 8941 §4.2, field type "list"); an empty value is an empty list.
+    /// Parses a List field value (RFC 9651 §4.2, field type "list"); an empty value is an empty list.
     public static func parseList(_ source: String) throws(ParseError) -> [Member] {
         var source = source
         let outcome: Result<[Member], ParseError> = source.withUTF8 { buffer in
@@ -49,7 +49,7 @@ extension StructuredFields {
         return try outcome.get()
     }
 
-    /// Parses a Dictionary field value (RFC 8941 §4.2, field type "dictionary"); empty → empty.
+    /// Parses a Dictionary field value (RFC 9651 §4.2, field type "dictionary"); empty → empty.
     public static func parseDictionary(_ source: String) throws(ParseError) -> [DictionaryEntry] {
         var source = source
         let outcome: Result<[DictionaryEntry], ParseError> = source.withUTF8 { buffer in
@@ -67,7 +67,7 @@ extension StructuredFields {
         return try outcome.get()
     }
 
-    /// A bounded forward cursor over a field value's ASCII octets (RFC 8941 §4.2).
+    /// A bounded forward cursor over a field value's ASCII octets (RFC 9651 §4.2).
     ///
     /// Backed by a borrowed ``ByteReader`` (a `~Escapable` cursor over a `RawSpan`) rather than an owned
     /// `[UInt8]`, so parsing reads the field value's UTF-8 in place — no `Array(source.utf8)` copy. The
@@ -241,6 +241,12 @@ extension StructuredFields {
             if character == Self.question {
                 return try parseBoolean()
             }
+            if character == Self.atSign {
+                return try parseDate()
+            }
+            if character == Self.percent {
+                return try parseDisplayString()
+            }
             throw .invalidBareItem
         }
 
@@ -349,6 +355,75 @@ extension StructuredFields {
                 return .boolean(false)
             }
             throw .invalidBoolean
+        }
+
+        /// Parses an RFC 9651 §4.2.9 Date (`@<integer>`).
+        private mutating func parseDate() throws(ParseError) -> BareItem {
+            advance()  // consume "@"
+            var sign: Int64 = 1
+            if current == Self.dash {
+                advance()
+                sign = -1
+            }
+            guard let first = current, Self.isDigit(first) else {
+                throw .invalidDate
+            }
+            var digits: [UInt8] = []
+            while let character = current, Self.isDigit(character) {
+                digits.append(character)
+                advance()
+                if digits.count > 15 {
+                    throw .integerOutOfRange
+                }
+            }
+            // RFC 9651 §4.2.9: a decimal point immediately after a date is invalid (not a decimal).
+            if current == Self.dot {
+                throw .invalidDate
+            }
+            let text = String(decoding: digits, as: Unicode.UTF8.self)
+            guard let magnitude = Int64(text) else {
+                throw .integerOutOfRange
+            }
+            return .date(sign * magnitude)
+        }
+
+        /// Parses an RFC 9651 §4.2.10 Display String (`%"..."` with lowercase `%xx` UTF-8 escapes).
+        private mutating func parseDisplayString() throws(ParseError) -> BareItem {
+            advance()  // consume "%"
+            guard current == Self.dquote else {
+                throw .invalidDisplayString
+            }
+            advance()  // consume opening DQUOTE
+            var bytes: [UInt8] = []
+            while let character = current {
+                advance()
+                if character == Self.dquote {
+                    guard Self.isValidUTF8(bytes) else {
+                        throw .invalidDisplayString
+                    }
+                    return .displayString(String(decoding: bytes, as: Unicode.UTF8.self))
+                }
+                if character < 0x20 || character >= 0x7F {
+                    throw .invalidDisplayString
+                }
+                if character == Self.percent {
+                    guard let hiByte = current else { throw .invalidDisplayString }
+                    advance()
+                    guard let loByte = current else { throw .invalidDisplayString }
+                    advance()
+                    guard
+                        let hi = Self.decodeLowerHexNibble(hiByte),
+                        let lo = Self.decodeLowerHexNibble(loByte)
+                    else {
+                        throw .invalidDisplayString
+                    }
+                    bytes.append((hi << 4) | lo)
+                }
+                else {
+                    bytes.append(character)
+                }
+            }
+            throw .unterminatedDisplayString
         }
     }
 }

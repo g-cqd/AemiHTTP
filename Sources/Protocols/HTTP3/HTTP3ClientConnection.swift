@@ -128,6 +128,19 @@ public struct HTTP3ClientConnection {
         outboundActions.append(.send(stream: .id(streamID), bytes: wire, fin: endStream))
     }
 
+    /// Queues an RFC 9218 §7.2 `PRIORITY_UPDATE` frame (`0xF0700`) on the client control stream
+    /// to dynamically reprioritize `streamID`.
+    public mutating func sendPriorityUpdate(
+        streamID: QUICStreamID,
+        priority: HTTPPriority
+    ) {
+        var payload: [UInt8] = []
+        QUICVarint.encode(streamID.rawValue, into: &payload)
+        payload.append(contentsOf: priority.fieldValue.utf8)
+        let frame = HTTP3FrameWriter.frame(.priorityUpdateRequest, payload: payload)
+        outboundActions.append(.send(stream: .role(.control), bytes: frame, fin: false))
+    }
+
     /// Cancels `streamID` with `H3_REQUEST_CANCELLED` (RFC 9114 §8.1).
     public mutating func cancelStream(_ streamID: QUICStreamID) {
         activeRequests.remove(streamID)

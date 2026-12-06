@@ -2,7 +2,7 @@
 //  StructuredFields+Serialization.swift
 //  HTTPCore
 //
-//  RFC 8941 §4.1 — serialize a value back to its canonical field-value string. The inverse of the
+//  RFC 9651 §4.1 — serialize a value back to its canonical field-value string. The inverse of the
 //  parser: it validates that each value the model holds is representable on the wire (integer range,
 //  decimal digits, string / token / key grammar) and fails with a typed ``StructuredFields/
 //  SerializeError`` otherwise. Grammar predicates are reused from the parser so there is one source of
@@ -10,12 +10,12 @@
 //
 
 extension StructuredFields {
-    /// Serializes an Item to its canonical field value (RFC 8941 §4.1.3).
+    /// Serializes an Item to its canonical field value (RFC 9651 §4.1.3).
     public static func serialize(_ item: Item) throws(SerializeError) -> String {
         try serializeItem(item)
     }
 
-    /// Serializes a List to its canonical field value (RFC 8941 §4.1.1).
+    /// Serializes a List to its canonical field value (RFC 9651 §4.1.1).
     public static func serialize(list members: [Member]) throws(SerializeError) -> String {
         var parts: [String] = []
         for member in members {
@@ -24,7 +24,7 @@ extension StructuredFields {
         return parts.joined(separator: ", ")
     }
 
-    /// Serializes a Dictionary to its canonical field value (RFC 8941 §4.1.2).
+    /// Serializes a Dictionary to its canonical field value (RFC 9651 §4.1.2).
     public static func serialize(
         dictionary entries: [DictionaryEntry]
     ) throws(SerializeError) -> String {
@@ -96,6 +96,10 @@ extension StructuredFields {
                 return ":\(base64Encode(value)):"
             case .boolean(let value):
                 return value ? "?1" : "?0"
+            case .date(let seconds):
+                return "@\(try serializeInteger(seconds))"
+            case .displayString(let value):
+                return serializeDisplayString(value)
         }
     }
 
@@ -149,7 +153,7 @@ extension StructuredFields {
         guard value.isFinite else {
             throw .invalidDecimal
         }
-        // scale to thousandths, rounding ties to even (RFC 8941 §4.1.3.2)
+        // scale to thousandths, rounding ties to even (RFC 9651 §4.1.3.2)
         let scaled = (value * 1_000).rounded(.toNearestOrEven)
         guard scaled.magnitude < 9.0e18 else {  // stays within Int64 before conversion
             throw .invalidDecimal
@@ -157,7 +161,7 @@ extension StructuredFields {
         let thousandths = Int64(scaled)
         let magnitude = thousandths.magnitude
         let integerPart = magnitude / 1_000
-        // ≤ 12 integer digits (RFC 8941 §4.1.3.2) ⇔ < 10¹² — counted arithmetically, no `String` alloc.
+        // ≤ 12 integer digits (RFC 9651 §4.1.3.2) ⇔ < 10¹² — counted arithmetically, no `String` alloc.
         guard integerPart < 1_000_000_000_000 else {
             throw .invalidDecimal
         }
@@ -168,6 +172,25 @@ extension StructuredFields {
         }
         let sign = thousandths < 0 ? "-" : ""
         return "\(sign)\(integerPart).\(fraction)"
+    }
+
+    /// Serializes an RFC 9651 §4.1.10 Display String (`%"..."` with lowercase `%xx` escapes).
+    private static func serializeDisplayString(_ value: String) -> String {
+        let hex: [UInt8] = Array("0123456789abcdef".utf8)
+        var out: [UInt8] = [Parser.percent, Parser.dquote]
+        out.reserveCapacity(value.utf8.count + 4)
+        for byte in value.utf8 {
+            if byte == Parser.percent || byte == Parser.dquote || byte < 0x20 || byte >= 0x7F {
+                out.append(Parser.percent)
+                out.append(hex[Int(byte >> 4)])
+                out.append(hex[Int(byte & 0x0F)])
+            }
+            else {
+                out.append(byte)
+            }
+        }
+        out.append(Parser.dquote)
+        return String(decoding: out, as: Unicode.UTF8.self)
     }
 
     private static func base64Encode(_ bytes: [UInt8]) -> String {

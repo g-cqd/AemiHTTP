@@ -152,6 +152,9 @@ extension HTTP3Connection {
             case .maxPushID:
                 try chargeControlFrame()
                 try handleMaxPushID(frame.payload)
+            case .priorityUpdateRequest:
+                try chargeControlFrame()
+                try handlePriorityUpdate(frame.payload)
             default:
                 // Unknown / GREASE frame types are ignored (RFC 9114 §9), but charging them prevents
                 // an unbounded control-stream CPU flood.
@@ -192,6 +195,38 @@ extension HTTP3Connection {
             throw .connection(.h3IdError, "MAX_PUSH_ID decreased")
         }
         maxPushID = id
+    }
+
+    /// RFC 9218 §7.2 — decodes a request-stream `PRIORITY_UPDATE` frame (`0xF0700`) on the control
+    /// stream: Prioritized Element ID (varint, must be a client-initiated bidirectional stream ID)
+    /// followed by the Priority Field Value bytes.
+    private mutating func handlePriorityUpdate(_ payload: RawSpan) throws(HTTP3Error) {
+        var reader = ByteReader(payload)
+        guard let rawStreamID = QUICVarint.decode(&reader) else {
+            throw .connection(.h3FrameError, "malformed PRIORITY_UPDATE stream id")
+        }
+        let targetID = QUICStreamID(rawStreamID)
+        // RFC 9218 §7.2 / RFC 9000 §2.1: client-initiated bidirectional stream IDs satisfy `id % 4 == 0`.
+        guard rawStreamID.isMultiple(of: 4) else {
+            throw .connection(.h3IdError, "PRIORITY_UPDATE must target a client request stream")
+        }
+        guard !isRetired(targetID) else {
+            return
+        }
+        let remaining = reader.remaining
+        var fieldBytes: [UInt8] = []
+        if remaining > 0 {
+            fieldBytes.reserveCapacity(remaining)
+            for _ in 0 ..< remaining {
+                if let b = reader.readByte() { fieldBytes.append(b) }
+            }
+        }
+        // Bound map growth against updates targeting far-future never-opened streams.
+        if streamPriorities[targetID] != nil || streamPriorities.count < 256 {
+            streamPriorities[targetID] = HTTPPriority(
+                field: String(decoding: fieldBytes, as: UTF8.self)
+            )
+        }
     }
 
     // MARK: QPACK streams (RFC 9204 §4.2)

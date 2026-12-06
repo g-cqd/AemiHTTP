@@ -86,7 +86,7 @@ public struct HTTP2Connection {
         var pendingOffset = 0
         var pendingEndStream = false
         /// Whether this stream is an Extended CONNECT tunnel (RFC 8441 §5): its DATA carries opaque
-        /// tunnel bytes (e.g. WebSocket frames) rather than an HTTP request/response body.
+        /// tunnel bytes (for example, WebSocket frames) rather than an HTTP request/response body.
         var isTunnel = false
         /// The stream's RFC 9218 §4 urgency (0 = most urgent … 7 = least; default 3), cached from the
         /// request's `Priority` field at creation so the send-side flusher can release a congested
@@ -462,6 +462,8 @@ public struct HTTP2Connection {
                 try receiveWindowUpdate(frame)
             case .priority:
                 try receivePriority(frame)
+            case .priorityUpdate:
+                try receivePriorityUpdate(frame)
             case .goAway:
                 try receiveGoAway(frame)
             case .pushPromise:

@@ -38,4 +38,6 @@ public struct HTTP2FrameType: Sendable, Equatable, Hashable, RawRepresentable, H
     public static let windowUpdate = Self(rawValue: 0x8)
     /// `CONTINUATION` (RFC 9113 §6.10).
     public static let continuation = Self(rawValue: 0x9)
+    /// `PRIORITY_UPDATE` for request streams (RFC 9218 §7.1).
+    public static let priorityUpdate = Self(rawValue: 0x10)
 }

@@ -161,6 +161,22 @@ public struct HTTP2ClientConnection {
         streams[streamID] = stream
     }
 
+    /// Queues an RFC 9218 §7.1 `PRIORITY_UPDATE` frame (type `0x10`) on stream 0 to dynamically
+    /// reprioritize `streamID`.
+    public mutating func sendPriorityUpdate(
+        streamID: HTTP2StreamID,
+        priority: HTTPPriority
+    ) {
+        var payload: [UInt8] = []
+        let raw = streamID.rawValue & 0x7FFF_FFFF
+        payload.append(UInt8((raw >> 24) & 0xFF))
+        payload.append(UInt8((raw >> 16) & 0xFF))
+        payload.append(UInt8((raw >> 8) & 0xFF))
+        payload.append(UInt8(raw & 0xFF))
+        payload.append(contentsOf: priority.fieldValue.utf8)
+        writer.writeFrame(.priorityUpdate, flags: [], streamID: .connection, payload: payload)
+    }
+
     /// Sends `RST_STREAM(CANCEL)` and removes `streamID` from local tracking (RFC 9113 §6.4).
     public mutating func cancelStream(_ streamID: HTTP2StreamID, code: HTTP2ErrorCode = .cancel) {
         guard streams.removeValue(forKey: streamID) != nil else { return }

@@ -12,6 +12,23 @@ public import HTTPCore
 internal import QPACK
 
 extension HTTP3Connection {
+    /// Encodes an informational `1xx` response (for example, `103 Early Hints`, RFC 8297) as an
+    /// HTTP/3 HEADERS frame without retiring `streamID` (RFC 9114 §4.1).
+    ///
+    /// Returns `nil` for non-`1xx` statuses, `101 Switching Protocols` (forbidden in HTTP/3), or an
+    /// unknown stream. The caller sends the returned bytes with `fin: false` before the final response.
+    public mutating func encodeInformational(
+        to streamID: QUICStreamID,
+        _ response: HTTPResponse
+    ) -> [UInt8]? {
+        guard response.status.code >= 100, response.status.code < 200, response.status.code != 101,
+            streams[streamID] != nil
+        else {
+            return nil
+        }
+        return HTTP3FrameWriter.frame(.headers, payload: encodeResponseSection(response))
+    }
+
     /// Queues a response on `streamID`: a QPACK HEADERS frame, an optional DATA frame, and FIN
     /// (RFC 9114 §4.1).
     ///

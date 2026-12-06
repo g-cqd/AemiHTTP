@@ -120,7 +120,8 @@ struct StructuredFieldsTests {
         "a malformed item is rejected with its specific error",
         arguments: [
             (input: "1 2", error: SF.ParseError.trailingCharacters),
-            (input: "%", error: .invalidBareItem),
+            (input: "#", error: .invalidBareItem),
+            (input: "%", error: .invalidDisplayString),
             (input: "\"oops", error: .unterminatedString),
             (input: "\"\\x\"", error: .invalidEscapeSequence),
             (input: ":!:", error: .invalidByteSequence),

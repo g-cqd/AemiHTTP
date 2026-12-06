@@ -35,6 +35,8 @@ public struct HTTP3FrameType: Sendable, Equatable, Hashable, RawRepresentable, H
     public static let goAway = Self(rawValue: 0x07)
     /// `MAX_PUSH_ID` (RFC 9114 §7.2.7).
     public static let maxPushID = Self(rawValue: 0x0D)
+    /// `PRIORITY_UPDATE` for request streams (RFC 9218 §7.2).
+    public static let priorityUpdateRequest = Self(rawValue: 0xF0700)
 
     /// Whether this type is a reserved value that maps to an HTTP/2 frame, invalid in HTTP/3.
     ///

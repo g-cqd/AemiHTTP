@@ -54,6 +54,14 @@ extension HTTPServer {
         guard engine.isStreamOpen(streamID) else {
             return false
         }
+        for info in response.informational {
+            do {
+                try engine.sendInformational(to: streamID, info)
+            }
+            catch {
+                return error.isConnectionError
+            }
+        }
         guard let bodyStream = response.stream else {
             do {
                 try engine.respond(to: streamID, withAltSvc(response.head), body: response.body)

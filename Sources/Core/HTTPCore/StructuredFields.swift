@@ -2,7 +2,7 @@
 //  StructuredFields.swift
 //  HTTPCore
 //
-//  RFC 8941 Structured Field Values — the typed data model. A growing set of HTTP headers (RFC 9218
+//  RFC 9651 Structured Field Values — the typed data model. A growing set of HTTP headers (RFC 9218
 //  `Priority`, `Accept-CH`, `Cache-Status`, `Proxy-Status`, …) are defined as Structured Fields rather
 //  than ad-hoc grammars, so a server that parses them needs one rigorous, fail-closed parser instead
 //  of a bespoke one per header. This namespace holds the model; `StructuredFields+Parsing.swift` is the
@@ -12,9 +12,9 @@
 //  inline), and never traps — malformed input is a typed ``StructuredFields/ParseError``.
 //
 
-/// RFC 8941 Structured Field Values: the model plus (in `+Parsing`) a fail-closed parser.
+/// RFC 9651 Structured Field Values: the model plus (in `+Parsing`) a fail-closed parser.
 public enum StructuredFields {
-    /// A bare item — the leaf value of the grammar (RFC 8941 §3.3), before any parameters.
+    /// A bare item — the leaf value of the grammar (RFC 9651 §3.3), before any parameters.
     public enum BareItem: Sendable, Equatable {
         /// An integer in the range ±(10¹⁵ − 1) (§3.3.1).
         case integer(Int64)
@@ -28,11 +28,15 @@ public enum StructuredFields {
         case byteSequence([UInt8])
         /// A boolean (§3.3.6).
         case boolean(Bool)
+        /// A date expressed as Unix epoch seconds in ±(10¹⁵ − 1) (RFC 9651 §3.3.7).
+        case date(Int64)
+        /// A Unicode display string carrying UTF-8 text (RFC 9651 §3.3.8).
+        case displayString(String)
     }
 
     /// One parameter: a key bound to a bare item (a bare key defaults to boolean `true`) (§3.1.2).
     public struct Parameter: Sendable, Equatable {
-        /// The parameter key (lowercase-leading; see RFC 8941 §3.1.2 key grammar).
+        /// The parameter key (lowercase-leading; see RFC 9651 §3.1.2 key grammar).
         public let key: String
         /// The parameter value.
         public let value: BareItem
@@ -60,7 +64,7 @@ public enum StructuredFields {
             entries.first { $0.key == key }?.value
         }
 
-        /// Binds `key` to `value`, overwriting in place if the key already exists (RFC 8941 §4.2.3.2).
+        /// Binds `key` to `value`, overwriting in place if the key already exists (RFC 9651 §4.2.3.2).
         public mutating func set(_ key: String, to value: BareItem) {
             if let index = entries.firstIndex(where: { $0.key == key }) {
                 entries[index] = Parameter(key: key, value: value)
@@ -121,7 +125,7 @@ public enum StructuredFields {
         }
     }
 
-    /// Why parsing a Structured Field value failed (RFC 8941 §4.2) — always fail-closed, never a trap.
+    /// Why parsing a Structured Field value failed (RFC 9651 §4.2) — always fail-closed, never a trap.
     public enum ParseError: Error, Sendable, Equatable {
         /// The field value was empty (or only whitespace) where a value was required.
         case empty
@@ -155,9 +159,15 @@ public enum StructuredFields {
         case trailingComma
         /// An inner-list item was not delimited by a space or closing paren (§4.2.1.2).
         case invalidInnerList
+        /// A date did not start with `@` followed by a valid integer in range (RFC 9651 §4.2.9).
+        case invalidDate
+        /// A display string had no closing quote (RFC 9651 §4.2.10).
+        case unterminatedDisplayString
+        /// A display string had an invalid character, uppercase/bad `%xx` escape, or ill-formed UTF-8 (RFC 9651 §4.2.10).
+        case invalidDisplayString
     }
 
-    /// Why serializing a value to a Structured Field string failed (RFC 8941 §4.1) — a value the model
+    /// Why serializing a value to a Structured Field string failed (RFC 9651 §4.1) — a value the model
     /// can hold but the wire grammar cannot represent.
     public enum SerializeError: Error, Sendable, Equatable {
         /// An integer was outside ±(10¹⁵ − 1) (§4.1.3.1).

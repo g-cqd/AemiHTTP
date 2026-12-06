@@ -1,4 +1,5 @@
 internal import AemiKernel
+internal import HTTPCore
 
 //
 //  HTTP2Connection+ControlFrames.swift
@@ -28,6 +29,40 @@ extension HTTP2Connection {
         // A well-formed PRIORITY does no useful work; charge it so a flood trips ENHANCE_YOUR_CALM
         // (CVE-2019-9513). A malformed one already failed above as a stream/connection error.
         try chargeControlFrame()
+    }
+
+    /// Applies an RFC 9218 §7.1 `PRIORITY_UPDATE` frame (type `0x10`) to dynamically reprioritize
+    /// an active request stream's flow-control scheduling urgency.
+    ///
+    /// Wire format: 4-octet Prioritized Element ID (high bit reserved/cleared) followed by the
+    /// UTF-8 RFC 9218 `Priority` Structured Field Dictionary bytes. Must arrive on stream 0, carry
+    /// at least 4 octets, and name a non-zero stream ID (§7.1). Charged against the control-frame
+    /// flood budget so repeated updates cannot bypass ENHANCE_YOUR_CALM.
+    mutating func receivePriorityUpdate(_ frame: HTTP2FrameView) throws(HTTP2Error) {
+        guard frame.header.streamID == .connection else {
+            throw .connection(.protocolError, "PRIORITY_UPDATE must be sent on stream 0")
+        }
+        guard frame.payload.byteCount >= 4 else {
+            throw .connection(.frameSizeError, "PRIORITY_UPDATE must be at least 4 octets")
+        }
+        let targetRaw = frame.payload.loadBE32(0) & 0x7FFF_FFFF
+        guard targetRaw != 0 else {
+            throw .connection(.protocolError, "PRIORITY_UPDATE element id must be non-zero")
+        }
+        try chargeControlFrame()
+        let targetID = HTTP2StreamID(rawValue: targetRaw)
+        guard streams[targetID] != nil else {
+            return  // RFC 9218 §7.1: updates for closed or not-yet-seen streams are safely ignored
+        }
+        var fieldBytes: [UInt8] = []
+        if frame.payload.byteCount > 4 {
+            fieldBytes.reserveCapacity(frame.payload.byteCount - 4)
+            for idx in 4 ..< frame.payload.byteCount {
+                fieldBytes.append(frame.payload.loadU8(idx))
+            }
+        }
+        let parsed = HTTPPriority(field: String(decoding: fieldBytes, as: UTF8.self))
+        streams[targetID]?.urgency = parsed.urgency
     }
 
     /// Validates a received GOAWAY (RFC 9113 §6.8); a client GOAWAY is informational to a server,

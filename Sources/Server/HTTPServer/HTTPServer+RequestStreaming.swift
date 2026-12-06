@@ -119,6 +119,23 @@ extension HTTPServer where C.Duration == Duration {
         responseBuffer: inout [UInt8]
     ) async -> Bool {
         let request = pending.head.request
+        if !response.informational.isEmpty, pending.head.version.major == 1,
+            pending.head.version.minor >= 1
+        {
+            for info in response.informational
+            where info.status.code >= 100 && info.status.code < 200 && info.status.code != 101 {
+                let bytes = ResponseSerializer.serialize(info, body: [], omitBody: true)
+                deadline.arm(deadlineKey(after: limits.idleTimeout))
+                do {
+                    try await connection.send(bytes)
+                }
+                catch {
+                    deadline.disarm()
+                    return false
+                }
+                deadline.disarm()
+            }
+        }
         var head = withAltSvc(response.head)
         let draining = applyHTTP1Drain(to: &head)
         if let stream = response.stream {

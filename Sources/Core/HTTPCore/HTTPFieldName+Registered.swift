@@ -108,6 +108,29 @@ extension HTTPFieldName {
     public static let altSvc = HTTPFieldName(unchecked: "alt-svc")
     /// `Priority` (RFC 9218) — the client's stream urgency / incremental preference.
     public static let priority = HTTPFieldName(unchecked: "priority")
+    /// `Accept-Query` (`draft-ietf-httpbis-safe-method-w-body`) — media types accepted on `QUERY`.
+    public static let acceptQuery = HTTPFieldName(unchecked: "accept-query")
+    /// `CDN-Cache-Control` (RFC 9213) — targeted cache-control directives for CDNs/intermediaries.
+    public static let cdnCacheControl = HTTPFieldName(unchecked: "cdn-cache-control")
+    /// `Use-As-Dictionary` (RFC 9842) — advertises a response as a compression dictionary.
+    public static let useAsDictionary = HTTPFieldName(unchecked: "use-as-dictionary")
+    /// `Available-Dictionary` (RFC 9842) — SHA-256 hash of a client-cached compression dictionary.
+    public static let availableDictionary = HTTPFieldName(unchecked: "available-dictionary")
+
+    // MARK: Integrity & message signatures (RFC 9530 / RFC 9421)
+
+    /// `Content-Digest` (RFC 9530 §2) — Structured Field Dictionary of content integrity digests.
+    public static let contentDigest = HTTPFieldName(unchecked: "content-digest")
+    /// `Repr-Digest` (RFC 9530 §3) — Structured Field Dictionary of representation integrity digests.
+    public static let reprDigest = HTTPFieldName(unchecked: "repr-digest")
+    /// `Want-Content-Digest` (RFC 9530 §4) — preferred algorithms for `Content-Digest`.
+    public static let wantContentDigest = HTTPFieldName(unchecked: "want-content-digest")
+    /// `Want-Repr-Digest` (RFC 9530 §4) — preferred algorithms for `Repr-Digest`.
+    public static let wantReprDigest = HTTPFieldName(unchecked: "want-repr-digest")
+    /// `Signature` (RFC 9421 §4.2) — Structured Field Dictionary of HTTP message signatures.
+    public static let signature = HTTPFieldName(unchecked: "signature")
+    /// `Signature-Input` (RFC 9421 §4.1) — Structured Field Dictionary of signature metadata/covered components.
+    public static let signatureInput = HTTPFieldName(unchecked: "signature-input")
 
     // MARK: Authentication & state
 
@@ -224,7 +247,7 @@ extension HTTPFieldName {
 
     // MARK: Correlation, sessions & rate limiting
 
-    /// `Retry-After` (RFC 9110 §10.2.3) — how long to wait before retrying (e.g. after a 429 / 503).
+    /// `Retry-After` (RFC 9110 §10.2.3) — how long to wait before retrying (for example, after a 429 / 503).
     public static let retryAfter = HTTPFieldName(unchecked: "retry-after")
     /// `RateLimit` (IETF draft-ietf-httpapi-ratelimit-headers) — remaining quota & reset window.
     public static let rateLimit = HTTPFieldName(unchecked: "ratelimit")

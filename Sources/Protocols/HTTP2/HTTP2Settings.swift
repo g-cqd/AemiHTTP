@@ -32,6 +32,9 @@ public struct HTTP2Settings: Sendable, Equatable {
     ///
     /// A server advertises `true`; the default is `false`.
     public var enableConnectProtocol = false
+    /// Whether the peer opts out of deprecated RFC 7540 priority trees in favor of RFC 9218
+    /// `PRIORITY_UPDATE` frames (`SETTINGS_NO_RFC7540_PRIORITIES`, 0x09).
+    public var noRFC7540Priorities = false
 
     /// Creates a settings set at the protocol defaults.
     public init() {
@@ -90,6 +93,11 @@ public struct HTTP2Settings: Sendable, Equatable {
                     throw .connection(.protocolError, "ENABLE_CONNECT_PROTOCOL must be 0 or 1")
                 }
                 enableConnectProtocol = value == 1
+            case .noRFC7540Priorities:
+                guard value <= 1 else {
+                    throw .connection(.protocolError, "NO_RFC7540_PRIORITIES must be 0 or 1")
+                }
+                noRFC7540Priorities = value == 1
             case nil:
                 break  // unknown identifier — ignore (§6.5.2)
         }
@@ -113,6 +121,9 @@ public struct HTTP2Settings: Sendable, Equatable {
         }
         if enableConnectProtocol {
             append(.enableConnectProtocol, 1, to: &output)
+        }
+        if noRFC7540Priorities {
+            append(.noRFC7540Priorities, 1, to: &output)
         }
         return output
     }

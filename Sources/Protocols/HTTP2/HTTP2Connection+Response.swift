@@ -11,6 +11,26 @@ internal import HPACK
 public import HTTPCore
 
 extension HTTP2Connection {
+    /// Queues an informational `1xx` response (for example, `103 Early Hints`, RFC 8297) on
+    /// `streamID` as a HEADERS frame with `END_HEADERS` and without `END_STREAM` (RFC 9113 §8.1).
+    ///
+    /// Leaves the stream open so the final response HEADERS and DATA follow on the same stream.
+    /// Non-`1xx` statuses and `101 Switching Protocols` (forbidden in HTTP/2, §8.1) are ignored.
+    public mutating func sendInformational(
+        to streamID: HTTP2StreamID,
+        _ response: HTTPResponse
+    ) throws(HTTP2Error) {
+        guard response.status.code >= 100, response.status.code < 200, response.status.code != 101
+        else {
+            return
+        }
+        guard streams[streamID] != nil else {
+            throw .connection(.internalError, "informational response for an unknown stream")
+        }
+        let block = encodeResponseSection(response)
+        writer.writeFrame(.headers, flags: .endHeaders, streamID: streamID, payload: block)
+    }
+
     /// Queues a response on `streamID`: a HEADERS frame and, if present, DATA frames (RFC 9113 §8.3.2).
     ///
     /// The header block is HPACK-encoded with `:status` first; the body is split into DATA frames no
