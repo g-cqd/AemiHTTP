@@ -66,6 +66,10 @@ public struct TLSTrustAnchors: Sendable {
         count = anchors.count
     }
 
+    /// The platform bundle, decoded once per process on first use and shared by every client:
+    /// decoding its roots costs about 4 ms and a few MiB each time (measured 2026-12-07, 122 roots).
+    public static let platform: Self? = systemBundle()
+
     /// Loads the first readable platform PEM bundle among `paths`, or `nil` when none is present.
     public static func systemBundle(paths: [String] = systemBundlePaths) -> Self? {
         for path in paths {

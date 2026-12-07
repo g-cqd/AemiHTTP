@@ -31,7 +31,7 @@ public struct PortableQUICClientDialer: QUICClientDialer {
         port: UInt16,
         alpnProtocols: [String] = ["h3"]
     ) async throws -> any QUICConnection {
-        let anchors = trustAnchors ?? TLSTrustAnchors.systemBundle()
+        let anchors = trustAnchors ?? TLSTrustAnchors.platform
         guard let anchors else {
             throw TransportError.tlsConfigurationFailed(
                 "no system trust anchors available for QUIC client"

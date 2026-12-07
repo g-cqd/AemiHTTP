@@ -52,11 +52,6 @@ final class HTTPConnectionPool: Sendable {
         var nextWaiterID: UInt64 = 0
     }
 
-    struct AnchorCache {
-        var anchors: TLSTrustAnchors?
-        var loaded: Bool
-    }
-
     private enum AcquireOutcome {
         case reused(HTTPClientConnection, expired: [HTTPClientConnection])
         case dial(expired: [HTTPClientConnection], markedH2Dial: Bool)
@@ -69,7 +64,6 @@ final class HTTPConnectionPool: Sendable {
     let taskProvider: any TaskProvider
     let shards = ShardedMutex<ShardState>(shards: 16) { _ in ShardState() }
     let altSvc = Mutex<AltSvcCache>(AltSvcCache())
-    let anchorCache: Mutex<AnchorCache>
     let isShutDown = Atomic<Bool>(false)
 
     init(
@@ -80,12 +74,6 @@ final class HTTPConnectionPool: Sendable {
         self.configuration = configuration
         self.limits = limits
         self.taskProvider = taskProvider
-        self.anchorCache = Mutex(
-            AnchorCache(
-                anchors: configuration.trustAnchors,
-                loaded: configuration.trustAnchors != nil
-            )
-        )
     }
 
     deinit {
@@ -322,14 +310,9 @@ final class HTTPConnectionPool: Sendable {
         return nextWaiter
     }
 
+    /// The configured anchors, else the platform bundle every client in the process shares.
     func trustAnchors() -> TLSTrustAnchors? {
-        anchorCache.withLock { cache in
-            if !cache.loaded {
-                cache.anchors = TLSTrustAnchors.systemBundle()
-                cache.loaded = true
-            }
-            return cache.anchors
-        }
+        configuration.trustAnchors ?? TLSTrustAnchors.platform
     }
 
     private func closeInBackground(_ expired: [HTTPClientConnection]) {
