@@ -21,75 +21,6 @@
 
     @Suite("HTTPClient — platform and portable TLS stacks", .realNetwork, .serialized)
     struct HTTPClientTLSStackTests {
-        /// One identity per process: minting it shells out to `openssl`.
-        private static let identity = Mutex<(tls: TransportTLS, certificateDER: [UInt8])?>(nil)
-
-        private static func serverIdentity() throws -> (
-            tls: TransportTLS, certificateDER: [UInt8]
-        ) {
-            if let cached = identity.withLock(\.self) {
-                return cached
-            }
-            let fresh = try DevTLSIdentity.selfSignedWithCertificate()
-            identity.withLock { $0 = fresh }
-            return fresh
-        }
-
-        private static func withServer(
-            maxVersion: TLSVersion = .tlsV13,
-            advertisingHTTP3: Bool = false,
-            _ body: @Sendable (UInt16, [UInt8]) async throws -> Void
-        ) async throws {
-            var (tls, certificate) = try serverIdentity()
-            tls.minVersion = .tlsV12
-            tls.maxVersion = maxVersion
-            let transport = try TransportFactory.make(
-                TransportConfiguration(
-                    host: "127.0.0.1",
-                    port: 0,
-                    backbone: .networkFramework,
-                    tls: tls
-                )
-            )
-            let server = HTTPServer(
-                transport: transport,
-                responder: ClosureResponder { request, _, _ in
-                    if request.path == "/stall" {
-                        // One chunk, then silence: a stream whose server stopped sending.
-                        return ServerResponse(
-                            HTTPResponse(status: .ok),
-                            stream: ResponseStream { writer in
-                                try await writer.write(Array("first".utf8))
-                                try? await Task.sleep(for: .seconds(30))
-                            }
-                        )
-                    }
-                    var head = HTTPResponse(status: .ok)
-                    if advertisingHTTP3, let altSvc = HTTPFieldName("alt-svc") {
-                        _ = head.headerFields.append("h3=\":9\"; ma=60", for: altSvc)
-                    }
-                    return ServerResponse(head, body: Array("secure".utf8))
-                }
-            )
-            let runTask = Task { try? await server.run() }
-            var port: UInt16 = 0
-            for _ in 0 ..< 400 where port == 0 {
-                port = transport.boundPort
-                if port == 0 { try await Task.sleep(for: .milliseconds(5)) }
-            }
-            try #require(port != 0)
-            do {
-                try await body(port, certificate)
-            }
-            catch {
-                await server.shutdown(within: .milliseconds(100))
-                runTask.cancel()
-                throw error
-            }
-            await server.shutdown(within: .milliseconds(100))
-            runTask.cancel()
-        }
-
         private static func client(
             stack: HTTPClientTLSStack,
             pinning certificate: [UInt8]?
@@ -105,7 +36,7 @@
             "both stacks reach a server whose certificate they pin, by name and by IP literal",
             arguments: [HTTPClientTLSStack.platform, .portable])
         func pinnedServerIsReached(stack: HTTPClientTLSStack) async throws {
-            try await Self.withServer { port, certificate in
+            try await HTTPSTestServer.withServer { port, certificate in
                 let client = try Self.client(stack: stack, pinning: certificate)
                 for host in ["localhost", "127.0.0.1"] {
                     let response = try await client.get("https://\(host):\(port)/")
@@ -131,7 +62,7 @@
             "both stacks refuse a self-signed server they do not pin",
             arguments: [HTTPClientTLSStack.platform, .portable])
         func unpinnedServerIsRefused(stack: HTTPClientTLSStack) async throws {
-            try await Self.withServer { port, _ in
+            try await HTTPSTestServer.withServer { port, _ in
                 let client = try Self.client(stack: stack, pinning: nil)
                 await #expect {
                     _ = try await client.get("https://localhost:\(port)/")
@@ -147,7 +78,7 @@
 
         @Test("only the platform stack reaches a TLS 1.2-only server")
         func tls12OnlyServer() async throws {
-            try await Self.withServer(maxVersion: .tlsV12) { port, certificate in
+            try await HTTPSTestServer.withServer(maxVersion: .tlsV12) { port, certificate in
                 let platform = try Self.client(stack: .platform, pinning: certificate)
                 let reached = try await platform.get("https://localhost:\(port)/")
                 #expect(reached.status == .ok && reached.tlsVersion == .tls12)
@@ -166,7 +97,7 @@
             .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)),
             arguments: [HTTPClientProtocol.http2, .http1_1])
         func silentStreamTimesOut(protocol wire: HTTPClientProtocol) async throws {
-            try await Self.withServer { port, certificate in
+            try await HTTPSTestServer.withServer { port, certificate in
                 var configuration = HTTPClientConfiguration()
                 configuration.trustAnchors = try TLSTrustAnchors(rootsDER: [certificate])
                 configuration.preferredProtocols = [wire]
@@ -214,7 +145,7 @@
             "an HTTP/3 dial that never answers costs no request: TCP carries it within the delay",
             .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)))
         func unansweredHTTP3FallsBackToTCP() async throws {
-            try await Self.withServer(advertisingHTTP3: true) { port, certificate in
+            try await HTTPSTestServer.withServer(advertisingHTTP3: true) { port, certificate in
                 let cancelled = AsyncEventProbe<Bool>()
                 var configuration = HTTPClientConfiguration()
                 configuration.trustAnchors = try TLSTrustAnchors(rootsDER: [certificate])
@@ -243,7 +174,7 @@
 
         @Test("the platform stack never dials an address the filter refuses")
         func addressFilterHolds() async throws {
-            try await Self.withServer { port, certificate in
+            try await HTTPSTestServer.withServer { port, certificate in
                 var configuration = HTTPClientConfiguration()
                 configuration.tlsStack = .platform
                 configuration.trustAnchors = try TLSTrustAnchors(rootsDER: [certificate])

@@ -23,19 +23,19 @@ struct AltSvcCache: Sendable {
         for origin: HTTPOrigin,
         now: ContinuousClock.Instant = .now
     ) {
-        let trimmed = Self.trimASCIIWhitespace(headerValue[...])
+        let trimmed = headerValue[...].trimmingASCIIWhitespace()
         if trimmed.lowercased() == "clear" {
             entries.removeValue(forKey: origin)
             return
         }
         for part in trimmed.split(separator: ",") {
-            let segments = part.split(separator: ";").map { Self.trimASCIIWhitespace($0) }
+            let segments = part.split(separator: ";").map { $0.trimmingASCIIWhitespace() }
             guard let first = segments.first,
                 let eq = first.firstIndex(of: "=")
             else { continue }
-            let proto = Self.trimASCIIWhitespace(first[..<eq])
+            let proto = first[..<eq].trimmingASCIIWhitespace()
             guard proto == "h3" else { continue }
-            var authority = String(Self.trimASCIIWhitespace(first[first.index(after: eq)...]))
+            var authority = String(first[first.index(after: eq)...].trimmingASCIIWhitespace())
             if authority.hasPrefix("\""), authority.hasSuffix("\""), authority.count >= 2 {
                 authority = String(authority.dropFirst().dropLast())
             }
@@ -112,12 +112,5 @@ struct AltSvcCache: Sendable {
             }
         }
         negativeUntil[origin] = now.advanced(by: cooldown)
-    }
-
-    private static func trimASCIIWhitespace(_ s: Substring) -> Substring {
-        var view = s
-        while let first = view.first, first == " " || first == "\t" { view = view.dropFirst() }
-        while let last = view.last, last == " " || last == "\t" { view = view.dropLast() }
-        return view
     }
 }

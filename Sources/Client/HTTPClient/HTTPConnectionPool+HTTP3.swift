@@ -44,15 +44,13 @@ extension HTTPConnectionPool {
         }
         let h3Only = configuration.preferredProtocols == [.http3]
         let (dialer, enforcesAddressFilter) = resolvedQUICDialer
-        guard configuration.connectAddressFilter == nil || enforcesAddressFilter else {
-            // An address the filter refuses must not be reachable over UDP either: fail closed.
+        let refusal = try await http3Refusal(origin, enforcesAddressFilter: enforcesAddressFilter)
+        if let refusal {
             guard h3Only else {
                 return nil
             }
-            throw HTTPClientError.connectFailed(
-                "\(origin): its QUIC dialer cannot enforce the address filter, "
-                    + "and HTTP/3 is the only protocol"
-            )
+            let reason = "\(origin): \(refusal), and HTTP/3 is the only protocol"
+            throw HTTPClientError.connectFailed(reason)
         }
         let discovered = altSvc.withLock { $0.endpoint(for: origin) }
         guard h3Only || discovered != nil else {
@@ -93,6 +91,21 @@ extension HTTPConnectionPool {
             altSvc.withLock { $0.recordQUICFailure(for: origin) }
             throw error
         }
+    }
+
+    /// Why `origin` cannot use HTTP/3 here, or `nil` when it can: QUIC cannot go through an HTTP
+    /// CONNECT or SOCKS5 proxy, and an address the filter refuses must not be reachable over UDP.
+    private func http3Refusal(
+        _ origin: HTTPOrigin,
+        enforcesAddressFilter: Bool
+    ) async throws -> String? {
+        if try await router.route(for: origin) != nil {
+            return "HTTP/3 cannot go through a proxy"
+        }
+        if configuration.connectAddressFilter != nil, !enforcesAddressFilter {
+            return "its QUIC dialer cannot enforce the address filter"
+        }
+        return nil
     }
 
     /// Dials QUIC to `target` and starts an HTTP/3 driver on it for `origin`.

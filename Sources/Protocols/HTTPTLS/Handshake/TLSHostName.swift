@@ -8,10 +8,10 @@
 //  §4.2.1.6).
 //
 
-/// Host-name classification for SNI and server identity.
-enum TLSHostName {
+/// Host-name classification for SNI and server identity, and for the client's proxy bypass list.
+package enum TLSHostName {
     /// `host` without the brackets an IPv6 literal carries in a URL authority (RFC 3986 §3.2.2).
-    static func unbracketed(_ host: String) -> String {
+    package static func unbracketed(_ host: String) -> String {
         guard host.hasPrefix("["), host.hasSuffix("]"), host.count >= 2 else {
             return host
         }
@@ -19,7 +19,7 @@ enum TLSHostName {
     }
 
     /// Whether `host` is an IPv4 dotted quad or an IPv6 literal rather than a DNS name.
-    static func isIPAddressLiteral(_ host: String) -> Bool {
+    package static func isIPAddressLiteral(_ host: String) -> Bool {
         let bare = unbracketed(host)
         if bare.contains(":") {
             return true

@@ -39,7 +39,8 @@ public final class HTTPClient: Sendable {
         self.pool = HTTPConnectionPool(
             configuration: configuration,
             limits: builtLimits,
-            taskProvider: taskProvider
+            taskProvider: taskProvider,
+            router: ProxyRouter(policy: configuration.proxy)
         )
     }
 
@@ -88,7 +89,9 @@ public final class HTTPClient: Sendable {
             authority: request.authority ?? request.effectiveAuthority
         )
         let (headBytes, expectContinue) = try serializeStreamingHead(
-            request, body: body, origin: origin
+            try await proxied(request, origin: origin),
+            body: body,
+            origin: origin
         )
         let canRetryStale: Bool =
             switch body {
@@ -328,6 +331,7 @@ public final class HTTPClient: Sendable {
         origin: HTTPOrigin
     ) async throws -> HTTPClientConnection.RawResponse {
         let wireRequest = preparedRequest(request, origin: origin, forBufferedExchange: true)
+        let http1Request = try await proxied(request, origin: origin)
         let idempotent = request.method.isIdempotent
         var attempt = 0
         while true {
@@ -371,7 +375,7 @@ public final class HTTPClient: Sendable {
                         throw error
                     }
                 case .http1(let connection, let fresh):
-                    let bytes = try serialize(request, body: body, origin: origin)
+                    let bytes = try serialize(http1Request, body: body, origin: origin)
                     do {
                         let raw = try await connection.exchange(
                             bytes,

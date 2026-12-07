@@ -67,15 +67,19 @@ final class HTTPConnectionPool: Sendable {
     let shards = ShardedMutex<ShardState>(shards: 16) { _ in ShardState() }
     let altSvc = Mutex<AltSvcCache>(AltSvcCache())
     let isShutDown = Atomic<Bool>(false)
+    /// The proxy each origin goes through, shared with the client so requests and dials agree.
+    let router: ProxyRouter
 
     init(
         configuration: HTTPClientConfiguration,
         limits: HTTPLimits = .default,
-        taskProvider: any TaskProvider = LiveTaskProvider()
+        taskProvider: any TaskProvider = LiveTaskProvider(),
+        router: ProxyRouter? = nil
     ) {
         self.configuration = configuration
         self.limits = limits
         self.taskProvider = taskProvider
+        self.router = router ?? ProxyRouter(policy: configuration.proxy)
     }
 
     deinit {

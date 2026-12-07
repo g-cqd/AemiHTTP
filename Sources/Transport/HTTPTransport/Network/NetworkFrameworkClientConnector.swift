@@ -59,11 +59,12 @@
             host: String,
             port: UInt16,
             tls: TLSOptions,
-            addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
+            addressFilter: (@Sendable (IPAddress) -> Bool)? = nil,
+            proxy: ProxyHop? = nil
         ) async throws -> NetworkFrameworkConnection {
             guard let addressFilter else {
                 let endpoint = NWEndpoint.hostPort(host: .init(host), port: endpointPort(port))
-                return try await dial(endpoint, tls: tls)
+                return try await dial(endpoint, tls: tls, proxy: proxy)
             }
             let candidates = try await TCPClientConnector.permittedCandidates(
                 host: host,
@@ -80,10 +81,34 @@
                         host: .init(addresses[rank].canonicalText),
                         port: Self.endpointPort(port)
                     )
-                    return try await dial(endpoint, tls: tls)
+                    return try await dial(endpoint, tls: tls, proxy: proxy)
                 },
                 discard: { $0.cancel() }
             )
+        }
+
+        /// A privacy context whose only route is `proxy`; failover to a direct connection stays off.
+        private static func privacyContext(
+            routingThrough proxy: ProxyHop
+        ) -> NWParameters.PrivacyContext {
+            let endpoint = NWEndpoint.hostPort(
+                host: .init(proxy.host),
+                port: endpointPort(proxy.port)
+            )
+            var configuration =
+                switch proxy.kind {
+                    case .http:
+                        ProxyConfiguration(httpCONNECTProxy: endpoint)
+                    case .socks5:
+                        ProxyConfiguration(socksv5Proxy: endpoint)
+                }
+            if let user = proxy.username {
+                configuration.applyCredential(username: user, password: proxy.password ?? "")
+            }
+            configuration.allowFailover = false
+            let context = NWParameters.PrivacyContext(description: "HTTP client proxy")
+            context.proxyConfigurations = [configuration]
+            return context
         }
 
         private static func endpointPort(_ value: UInt16) -> NWEndpoint.Port {
@@ -92,11 +117,15 @@
 
         private static func dial(
             _ endpoint: NWEndpoint,
-            tls: TLSOptions
+            tls: TLSOptions,
+            proxy: ProxyHop?
         ) async throws -> NetworkFrameworkConnection {
             let parameters = NWParameters(tls: options(tls), tcp: NWProtocolTCP.Options())
             // A proxy is the client's decision (its proxy configuration), never an implicit one.
             parameters.preferNoProxies = true
+            if let proxy {
+                parameters.setPrivacyContext(privacyContext(routingThrough: proxy))
+            }
             let connection = NWConnection(to: endpoint, using: parameters)
             let settled = Mutex(false)
             return try await withTaskCancellationHandler {

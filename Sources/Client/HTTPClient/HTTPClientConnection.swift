@@ -60,7 +60,8 @@ actor HTTPClientConnection {
         origin: HTTPOrigin,
         tls: HTTPClientTLSSettings,
         alpnProtocols: [String] = ["h2", "http/1.1"],
-        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
+        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil,
+        proxy: ProxyHop? = nil
     ) async throws -> HTTPClientConnection {
         #if canImport(Network) && canImport(Security)
             if origin.isSecure, tls.stack == .platform {
@@ -68,18 +69,15 @@ actor HTTPClientConnection {
                     origin: origin,
                     tls: tls,
                     alpnProtocols: alpnProtocols,
-                    addressFilter: addressFilter
+                    addressFilter: addressFilter,
+                    proxy: proxy
                 )
             }
         #endif
         let anchors = origin.isSecure ? tls.anchors ?? TLSTrustAnchors.platform : nil
         let transport: any TransportConnection
         do {
-            transport = try await TCPClientConnector.connect(
-                host: origin.host,
-                port: origin.port,
-                addressFilter: addressFilter
-            )
+            transport = try await dialTCP(origin, addressFilter: addressFilter, proxy: proxy)
         }
         catch let error as CancellationError {
             throw error
@@ -112,12 +110,54 @@ actor HTTPClientConnection {
         return connection
     }
 
+    /// Whether requests to `origin` go to `proxy` in absolute-form, not through a tunnel.
+    ///
+    /// That is `http` through an HTTP proxy (RFC 9112 §3.2.2), unless an address filter needs the
+    /// target vetted, which only a tunnel to the vetted address allows.
+    static func usesAbsoluteForm(
+        _ origin: HTTPOrigin,
+        via proxy: ProxyHop?,
+        addressFilter: (@Sendable (IPAddress) -> Bool)?
+    ) -> Bool {
+        guard let proxy, proxy.kind == .http, !origin.isSecure, addressFilter == nil else {
+            return false
+        }
+        return true
+    }
+
+    /// A TCP connection carrying the bytes of `origin`.
+    ///
+    /// It goes to the origin, through a tunnel, or to an HTTP proxy taking absolute-form requests.
+    private static func dialTCP(
+        _ origin: HTTPOrigin,
+        addressFilter: (@Sendable (IPAddress) -> Bool)?,
+        proxy: ProxyHop?
+    ) async throws -> any TransportConnection {
+        guard let proxy else {
+            return try await TCPClientConnector.connect(
+                host: origin.host,
+                port: origin.port,
+                addressFilter: addressFilter
+            )
+        }
+        if usesAbsoluteForm(origin, via: proxy, addressFilter: addressFilter) {
+            return try await ProxyClientConnector.connectToProxy(proxy)
+        }
+        return try await ProxyClientConnector.connect(
+            host: origin.host,
+            port: origin.port,
+            via: proxy,
+            addressFilter: addressFilter
+        )
+    }
+
     #if canImport(Network) && canImport(Security)
         private static func openPlatform(
             origin: HTTPOrigin,
             tls: HTTPClientTLSSettings,
             alpnProtocols: [String],
-            addressFilter: (@Sendable (IPAddress) -> Bool)?
+            addressFilter: (@Sendable (IPAddress) -> Bool)?,
+            proxy: ProxyHop?
         ) async throws -> HTTPClientConnection {
             let options = NetworkFrameworkClientConnector.TLSOptions(
                 serverName: origin.host,
@@ -130,7 +170,8 @@ actor HTTPClientConnection {
                     host: origin.host,
                     port: origin.port,
                     tls: options,
-                    addressFilter: addressFilter
+                    addressFilter: addressFilter,
+                    proxy: proxy
                 )
                 let version = transport.negotiatedTLSVersion.map(HTTPClientTLSVersion.init)
                 return HTTPClientConnection(

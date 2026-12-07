@@ -53,7 +53,8 @@ extension HTTPConnectionPool {
                 origin: origin,
                 tls: HTTPClientTLSSettings(configuration),
                 alpnProtocols: offers,
-                addressFilter: configuration.connectAddressFilter
+                addressFilter: configuration.connectAddressFilter,
+                proxy: try await router.route(for: origin)
             )
             if allowH2Promotion, await connection.negotiatedALPN == "h2" {
                 let driver = HTTP2ClientDriver(

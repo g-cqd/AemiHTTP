@@ -42,6 +42,12 @@ public struct HTTPClientConfiguration: Sendable {
     /// (SSRF / DNS-rebinding defense — CWE-918). `nil` allows any resolved IP; set e.g.
     /// `{ !IPPrefixSet.nonGloballyRoutable.contains($0) }` for untrusted URLs.
     public var connectAddressFilter: (@Sendable (IPAddress) -> Bool)?
+    /// How each origin's connections reach it: directly (the default) or through a proxy.
+    ///
+    /// HTTP/3 does not go through a proxy: an origin with one uses HTTP/2 or HTTP/1.1. With a
+    /// ``connectAddressFilter``, the target is resolved and vetted locally and the proxy is given
+    /// the address; the proxy itself is the caller's choice and is dialed as configured.
+    public var proxy: HTTPClientProxyPolicy = .direct
     /// Maximum redirects followed for `GET` / `HEAD` (`0` disables following).
     public var maxRedirects: Int = 5
     /// Approves each redirect target (`scheme`, `host`, `port`); default refuses HTTPS → HTTP downgrades.

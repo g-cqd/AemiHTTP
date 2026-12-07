@@ -37,12 +37,20 @@ public enum DevTLSIdentity {
 
     /// ``selfSigned(commonName:passphrase:applicationProtocols:)`` together with its certificate as
     /// DER, for a client test that trusts exactly this server.
+    ///
+    /// `extraDNSNames` join `localhost` in the certificate's SANs, for a test that reaches this
+    /// server under another name (through a proxy that maps it here).
     public static func selfSignedWithCertificate(
         commonName: String = "localhost",
         passphrase: String = "http-dev",
-        applicationProtocols: [String] = ["h2", "http/1.1"]
+        applicationProtocols: [String] = ["h2", "http/1.1"],
+        extraDNSNames: [String] = []
     ) throws -> (tls: TransportTLS, certificateDER: [UInt8]) {
-        let (pkcs12, certificate) = try makePKCS12(commonName: commonName, passphrase: passphrase)
+        let (pkcs12, certificate) = try makePKCS12(
+            commonName: commonName,
+            passphrase: passphrase,
+            extraDNSNames: extraDNSNames
+        )
         let tls = TransportTLS(
             pkcs12: [UInt8](pkcs12),
             passphrase: passphrase,
@@ -143,8 +151,10 @@ public enum DevTLSIdentity {
 
     private static func makePKCS12(
         commonName: String,
-        passphrase: String
+        passphrase: String,
+        extraDNSNames: [String] = []
     ) throws -> (pkcs12: Data, certificateDER: [UInt8]) {
+        let names = (["localhost"] + extraDNSNames).map { "DNS:\($0)" }.joined(separator: ",")
         let manager = FileManager.default
         let directory = manager.temporaryDirectory.appendingPathComponent(
             "http-dev-tls-\(UUID().uuidString)",
@@ -161,7 +171,7 @@ public enum DevTLSIdentity {
             "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
             "-keyout", key, "-out", certificate, "-days", "365",
             "-subj", "/CN=\(commonName)",
-            "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            "-addext", "subjectAltName=\(names),IP:127.0.0.1",
             // Apple's TLS server policy refuses a certificate without serverAuth (macOS 10.15+).
             "-addext", "extendedKeyUsage=serverAuth"
         ])
