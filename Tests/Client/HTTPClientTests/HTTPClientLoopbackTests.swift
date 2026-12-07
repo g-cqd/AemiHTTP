@@ -126,6 +126,7 @@ struct HTTPClientLoopbackTests {
             for _ in 0 ..< 10 {
                 let hello = try await client.get("http://127.0.0.1:\(port)/hello")
                 #expect(hello.status == .ok && hello.body == Array("hello".utf8))
+                #expect(hello.httpVersion == .http1_1 && hello.tlsVersion == nil)
                 #expect(hello.headerFields[.etag] == "\"v1\"")
             }
             let chunked = try await client.get("http://127.0.0.1:\(port)/chunked")

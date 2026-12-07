@@ -15,6 +15,8 @@ extension HTTPClientConnection {
     struct RawResponse: Sendable {
         let head: ResponseHead
         let body: [UInt8]
+        /// The TLS version of the connection that carried it; `nil` over cleartext.
+        let tlsVersion: HTTPClientTLSVersion?
     }
 
     /// Sends `requestBytes` and reads the complete response to a `method` request.
@@ -33,7 +35,7 @@ extension HTTPClientConnection {
                 // connection (no final response follows); never loop waiting for another head.
                 isReusable = false
                 completedExchanges += 1
-                return RawResponse(head: head, body: [])
+                return RawResponse(head: head, body: [], tlsVersion: tlsVersion)
             }
             if (100 ..< 200).contains(code) {
                 continue  // RFC 9110 §15.2: interim responses (100/102/103) precede the final one
@@ -43,7 +45,7 @@ extension HTTPClientConnection {
                 isReusable = false
             }
             completedExchanges += 1
-            return RawResponse(head: head, body: body)
+            return RawResponse(head: head, body: body, tlsVersion: tlsVersion)
         }
     }
 

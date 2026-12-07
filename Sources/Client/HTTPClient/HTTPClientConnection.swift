@@ -33,17 +33,25 @@ actor HTTPClientConnection {
     var completedExchanges = 0
     /// Negotiated TLS ALPN protocol (`"h2"`, `"http/1.1"`, or `nil`).
     private(set) var negotiatedALPN: String?
+    /// The TLS version this connection negotiated; `nil` over cleartext.
+    nonisolated let tlsVersion: HTTPClientTLSVersion?
 
     private static let readChunk = 64 * 1_024
 
-    private init(origin: HTTPOrigin, transport: any TransportConnection, tls: TLSClientConnection?)
-    {
+    private init(
+        origin: HTTPOrigin,
+        transport: any TransportConnection,
+        tls: TLSClientConnection?,
+        platformTLSVersion: HTTPClientTLSVersion? = nil
+    ) {
         self.origin = origin
         self.transport = transport
         self.tls = tls
         self.usesTLS = tls != nil
-        // A transport that encrypts itself (Network.framework) reports its own ALPN.
+        // A transport that encrypts itself (Network.framework) reports its own ALPN and version;
+        // the portable client speaks TLS 1.3 only.
         self.negotiatedALPN = transport.negotiatedApplicationProtocol
+        self.tlsVersion = tls != nil ? .tls13 : platformTLSVersion
     }
 
     /// Dials `origin` and, for `https`, completes the TLS handshake (SNI + certificate + SAN check):
@@ -124,7 +132,13 @@ actor HTTPClientConnection {
                     tls: options,
                     addressFilter: addressFilter
                 )
-                return HTTPClientConnection(origin: origin, transport: transport, tls: nil)
+                let version = transport.negotiatedTLSVersion.map(HTTPClientTLSVersion.init)
+                return HTTPClientConnection(
+                    origin: origin,
+                    transport: transport,
+                    tls: nil,
+                    platformTLSVersion: version
+                )
             }
             catch let error as CancellationError {
                 throw error

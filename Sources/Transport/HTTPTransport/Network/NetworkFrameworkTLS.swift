@@ -220,6 +220,27 @@ enum NetworkFrameworkTLS {
         }
     }
 
+    /// The TLS version a ready `connection` negotiated, or `nil` when it is cleartext or the
+    /// handshake has not completed (or settled on a version this package does not name).
+    static func negotiatedTLSVersion(of connection: NWConnection) -> TLSVersion? {
+        guard
+            let metadata = connection.metadata(definition: NWProtocolTLS.definition)
+                as? NWProtocolTLS.Metadata
+        else {
+            return nil
+        }
+        switch sec_protocol_metadata_get_negotiated_tls_protocol_version(
+            metadata.securityProtocolMetadata
+        ) {
+            case .TLSv13:
+                return .tlsV13
+            case .TLSv12:
+                return .tlsV12
+            default:
+                return nil
+        }
+    }
+
     /// The ALPN-negotiated application protocol of a ready `connection` (RFC 7301), or `nil` when the
     /// connection is cleartext, the handshake has not completed, or no protocol was selected.
     ///

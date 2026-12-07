@@ -60,7 +60,7 @@
             port: UInt16,
             tls: TLSOptions,
             addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
-        ) async throws -> any TransportConnection {
+        ) async throws -> NetworkFrameworkConnection {
             guard let addressFilter else {
                 let endpoint = NWEndpoint.hostPort(host: .init(host), port: endpointPort(port))
                 return try await dial(endpoint, tls: tls)
@@ -93,7 +93,7 @@
         private static func dial(
             _ endpoint: NWEndpoint,
             tls: TLSOptions
-        ) async throws -> any TransportConnection {
+        ) async throws -> NetworkFrameworkConnection {
             let parameters = NWParameters(tls: options(tls), tcp: NWProtocolTCP.Options())
             // A proxy is the client's decision (its proxy configuration), never an implicit one.
             parameters.preferNoProxies = true
@@ -136,7 +136,7 @@
         private static func outcome(
             of state: NWConnection.State,
             on connection: NWConnection
-        ) -> Result<any TransportConnection, any Error>? {
+        ) -> Result<NetworkFrameworkConnection, any Error>? {
             switch state {
                 case .ready:
                     return .success(

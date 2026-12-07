@@ -205,6 +205,7 @@ struct HTTP3ClientDriverTests {
         do {
             let r1 = try await client.get("https://example.com/hello")
             #expect(r1.status == .ok)
+            #expect(r1.httpVersion == .http3 && r1.tlsVersion == .tls13)
             #expect(String(decoding: r1.body, as: Unicode.UTF8.self) == "h3:/hello:")
 
             let post = HTTPRequest(

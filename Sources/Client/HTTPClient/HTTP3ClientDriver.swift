@@ -38,6 +38,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
 
     nonisolated var canOpenStreamFast: Bool { fastCanOpen.load(ordering: .relaxed) }
     nonisolated var hasActiveStreamsFast: Bool { fastActiveCount.load(ordering: .relaxed) > 0 }
+    nonisolated var httpVersion: HTTPClientProtocol { .http3 }
+    /// QUIC always carries TLS 1.3 (RFC 9001 §4.2).
+    nonisolated var tlsVersion: HTTPClientTLSVersion? { .tls13 }
 
     private func syncFastFlags() {
         fastCanOpen.store(!isClosed && engine.canOpenStream, ordering: .relaxed)

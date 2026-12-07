@@ -16,6 +16,10 @@ protocol MultiplexedClientDriver: Actor {
     var activeStreams: Int { get }
     nonisolated var canOpenStreamFast: Bool { get }
     nonisolated var hasActiveStreamsFast: Bool { get }
+    /// The HTTP version every stream of this driver speaks.
+    nonisolated var httpVersion: HTTPClientProtocol { get }
+    /// The TLS version under this driver's connection; `nil` over cleartext.
+    nonisolated var tlsVersion: HTTPClientTLSVersion? { get }
 
     func startStream(
         request: HTTPRequest,

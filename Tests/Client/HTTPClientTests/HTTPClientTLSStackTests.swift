@@ -95,7 +95,19 @@
                 for host in ["localhost", "127.0.0.1"] {
                     let response = try await client.get("https://\(host):\(port)/")
                     #expect(response.status == .ok && response.body == Array("secure".utf8))
+                    #expect(response.httpVersion == .http2 && response.tlsVersion == .tls13)
                 }
+                let request = HTTPRequest(
+                    method: .get,
+                    scheme: "https",
+                    authority: "localhost:\(port)",
+                    path: "/"
+                )
+                let streamed = try await client.withResponse(request) { response in
+                    _ = try await response.collect()
+                    return (response.httpVersion, response.tlsVersion)
+                }
+                #expect(streamed.0 == .http2 && streamed.1 == .tls13)
                 await client.shutdown()
             }
         }
@@ -123,7 +135,7 @@
             try await Self.withServer(maxVersion: .tlsV12) { port, certificate in
                 let platform = try Self.client(stack: .platform, pinning: certificate)
                 let reached = try await platform.get("https://localhost:\(port)/")
-                #expect(reached.status == .ok)
+                #expect(reached.status == .ok && reached.tlsVersion == .tls12)
                 await platform.shutdown()
 
                 let portable = try Self.client(stack: .portable, pinning: certificate)

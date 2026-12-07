@@ -271,7 +271,9 @@ public final class HTTPClient: Sendable {
         return HTTPClientResponse(
             status: raw.head.response.status,
             headerFields: fields,
-            body: body
+            body: body,
+            httpVersion: HTTPClientProtocol(raw.head.version),
+            tlsVersion: raw.tlsVersion
         )
     }
 
@@ -313,7 +315,11 @@ public final class HTTPClient: Sendable {
             version: version,
             framing: .none
         )
-        return HTTPClientConnection.RawResponse(head: head, body: res.body)
+        return HTTPClientConnection.RawResponse(
+            head: head,
+            body: res.body,
+            tlsVersion: driver.tlsVersion
+        )
     }
 
     private func perform(

@@ -81,7 +81,9 @@ extension HTTPClient {
             let stateBox = StreamingReaderBox(initialReader)
             let response = HTTPClientStreamingResponse(
                 status: head.response.status,
-                headerFields: head.response.headerFields
+                headerFields: head.response.headerFields,
+                httpVersion: HTTPClientProtocol(head.version),
+                tlsVersion: connection.tlsVersion
             ) {
                 try await stateBox.next(from: connection, limits: bodyLimits)
             }

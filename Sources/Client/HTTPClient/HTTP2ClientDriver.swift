@@ -35,6 +35,8 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
 
     nonisolated var canOpenStreamFast: Bool { fastCanOpen.load(ordering: .relaxed) }
     nonisolated var hasActiveStreamsFast: Bool { fastActiveCount.load(ordering: .relaxed) > 0 }
+    nonisolated var httpVersion: HTTPClientProtocol { .http2 }
+    nonisolated var tlsVersion: HTTPClientTLSVersion? { connection.tlsVersion }
 
     private func syncFastFlags() {
         fastCanOpen.store(!isClosed && engine.canOpenStream, ordering: .relaxed)

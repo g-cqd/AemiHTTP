@@ -28,6 +28,9 @@ public final class NetworkFrameworkConnection: UnleasedTransportConnection, @unc
     /// The ALPN-negotiated protocol (RFC 7301), captured once the handshake reached `.ready`.
     public let negotiatedApplicationProtocol: String?
 
+    /// The negotiated TLS version, captured at `.ready`; `nil` over cleartext.
+    public let negotiatedTLSVersion: TLSVersion?
+
     /// Whether this connection arrived over TLS (so ALPN was advertised and is enforced).
     public let isSecure: Bool
 
@@ -53,6 +56,7 @@ public final class NetworkFrameworkConnection: UnleasedTransportConnection, @unc
         self.id = id
         self.peer = Self.address(of: connection.endpoint)
         self.negotiatedApplicationProtocol = negotiatedApplicationProtocol
+        self.negotiatedTLSVersion = NetworkFrameworkTLS.negotiatedTLSVersion(of: connection)
         self.isSecure = isSecure
         self.tlsPeerIdentity = tlsPeerIdentity
         self.connection = connection

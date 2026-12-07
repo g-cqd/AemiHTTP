@@ -19,16 +19,24 @@ public struct HTTPClientStreamingResponse: Sendable {
     public let status: HTTPStatus
     /// The response header fields.
     public let headerFields: HTTPFields
+    /// The HTTP version carrying this response (HTTP/1.0 reports as HTTP/1.1).
+    public let httpVersion: HTTPClientProtocol
+    /// The TLS version of the connection carrying it; `nil` over cleartext.
+    public let tlsVersion: HTTPClientTLSVersion?
     /// Pulls the next body chunk, or returns `nil` at EOF.
     private let nextChunk: @Sendable () async throws -> [UInt8]?
 
     init(
         status: HTTPStatus,
         headerFields: HTTPFields,
+        httpVersion: HTTPClientProtocol,
+        tlsVersion: HTTPClientTLSVersion?,
         nextChunk: @escaping @Sendable () async throws -> [UInt8]?
     ) {
         self.status = status
         self.headerFields = headerFields
+        self.httpVersion = httpVersion
+        self.tlsVersion = tlsVersion
         self.nextChunk = nextChunk
     }
 

@@ -42,7 +42,9 @@ extension MultiplexedClientDriver {
         let (streamID, head, channel) = try await startStream(request: request, body: body)
         let response = HTTPClientStreamingResponse(
             status: head.status,
-            headerFields: head.headerFields
+            headerFields: head.headerFields,
+            httpVersion: httpVersion,
+            tlsVersion: tlsVersion
         ) {
             try await channel.next()
         }
