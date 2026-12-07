@@ -43,14 +43,29 @@ public struct HTTPClientConfiguration: Sendable {
         @Sendable (_ scheme: String, _ host: String, _ port: UInt16) -> Bool = {
             scheme, _, _ in scheme == "https"
         }
-    /// Trust anchors server certificates must chain to; `nil` loads the platform PEM bundle once.
+    /// Trust anchors server certificates must chain to, and the only ones trusted. `nil` trusts the
+    /// platform: SecTrust's evaluation on Apple platforms (with ``tlsStack`` `.platform`), the
+    /// platform PEM bundle elsewhere.
     public var trustAnchors: TLSTrustAnchors?
+    /// Which TLS implementation carries `https` over TCP.
+    ///
+    /// On Apple platforms the default is ``HTTPClientTLSStack/platform``; elsewhere only
+    /// ``HTTPClientTLSStack/portable`` exists.
+    public var tlsStack: HTTPClientTLSStack = .platformDefault
+    /// The lowest TLS version accepted.
+    ///
+    /// The ``HTTPClientTLSStack/portable`` stack speaks TLS 1.3 only, whatever this says; TLS 1.2
+    /// servers are reachable with the platform stack.
+    public var minimumTLSVersion: HTTPClientTLSVersion = .tls12
     /// Outbound middlewares executed outermost-first around every buffered `execute` call.
     public var middleware: [any HTTPClientMiddleware] = []
-    /// Preferred HTTP wire protocols in order of preference (default: HTTP/2 over TLS ALPN,
-    /// falling back transparently to HTTP/1.1). Add `.http3` to enable HTTP/3 over QUIC.
+    /// Preferred HTTP wire protocols in order of preference.
+    ///
+    /// The default is HTTP/2 over TLS ALPN, falling back transparently to HTTP/1.1. Add `.http3`
+    /// to enable HTTP/3 over QUIC.
     public var preferredProtocols: [HTTPClientProtocol] = [.http2, .http1_1]
     /// Optional QUIC client dialer used when `.http3` is in ``preferredProtocols``.
+    ///
     /// On Apple platforms (`macOS 26+`), defaults to ``NetworkQUICClientDialer`` when `nil` and
     /// `.http3` is enabled; custom or portable Linux QUIC dialers may also be injected here.
     public var quicDialer: (any QUICClientDialer)?

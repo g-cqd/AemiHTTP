@@ -1,6 +1,6 @@
 # ADR 0011 — An outbound HTTP/1.1 client over the in-house transport and TLS 1.3 engine
 
-- **Status:** Accepted
+- **Status:** Accepted; decision 1 amended on Apple platforms by [ADR 0012](0012-client-tls-on-apple-platforms.md) (2026-12-07)
 - **Context date:** 2026-11-27
 
 ## Context

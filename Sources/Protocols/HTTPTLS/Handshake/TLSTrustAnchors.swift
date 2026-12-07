@@ -28,6 +28,8 @@ public struct TLSTrustAnchors: Sendable {
     let store: CertificateStore
     /// How many anchors were decoded.
     public let count: Int
+    /// The anchors' DER, for a platform verifier that pins the same roots (Network.framework).
+    public let rootsDER: [[UInt8]]
 
     /// Decodes `rootsDER` (each one DER certificate); throws on an empty or undecodable set.
     public init(rootsDER: [[UInt8]]) throws(TLSX509ChainValidator.ConfigurationError) {
@@ -46,6 +48,7 @@ public struct TLSTrustAnchors: Sendable {
         }
         store = CertificateStore(anchors)
         count = anchors.count
+        self.rootsDER = rootsDER
     }
 
     /// Decodes every `CERTIFICATE` block of an RFC 7468 PEM bundle, skipping undecodable entries
@@ -53,10 +56,13 @@ public struct TLSTrustAnchors: Sendable {
     public init(pemBundle: String) throws(TLSX509ChainValidator.ConfigurationError) {
         let documents = (try? PEMDocument.parseMultiple(pemString: pemBundle)) ?? []
         var anchors: [Certificate] = []
+        var ders: [[UInt8]] = []
         anchors.reserveCapacity(documents.count)
         for document in documents where document.discriminator == "CERTIFICATE" {
-            if let certificate = try? Certificate(derEncoded: Array(document.derBytes)) {
+            let der = Array(document.derBytes)
+            if let certificate = try? Certificate(derEncoded: der) {
                 anchors.append(certificate)
+                ders.append(der)
             }
         }
         guard !anchors.isEmpty else {
@@ -64,6 +70,7 @@ public struct TLSTrustAnchors: Sendable {
         }
         store = CertificateStore(anchors)
         count = anchors.count
+        rootsDER = ders
     }
 
     /// The platform bundle, decoded once per process on first use and shared by every client:

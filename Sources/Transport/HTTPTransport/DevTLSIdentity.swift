@@ -18,21 +18,37 @@ internal import Foundation
 public enum DevTLSIdentity {
     /// A self-signed identity for `commonName`, advertising `applicationProtocols` over ALPN.
     ///
-    /// Generates a fresh 2048-bit RSA key and a 1-year self-signed certificate (CN + `localhost` /
-    /// `127.0.0.1` SANs), exports them to a password-protected PKCS#12, and returns it as a
-    /// ``TransportTLS``. Throws ``TransportError/tlsConfigurationFailed(_:)`` if `openssl` is absent
-    /// or fails.
+    /// Generates a fresh 2048-bit RSA key and a 1-year self-signed certificate (CN, `localhost`
+    /// and `127.0.0.1` SANs, `serverAuth` extended key usage), exports them to a
+    /// password-protected PKCS#12, and returns it as a ``TransportTLS``. Throws
+    /// ``TransportError/tlsConfigurationFailed(_:)`` if `openssl` is absent or fails.
     public static func selfSigned(
         commonName: String = "localhost",
         passphrase: String = "http-dev",
         applicationProtocols: [String] = ["h2", "http/1.1"]
     ) throws -> TransportTLS {
-        let pkcs12 = try makePKCS12(commonName: commonName, passphrase: passphrase)
-        return TransportTLS(
+        let identity = try selfSignedWithCertificate(
+            commonName: commonName,
+            passphrase: passphrase,
+            applicationProtocols: applicationProtocols
+        )
+        return identity.tls
+    }
+
+    /// ``selfSigned(commonName:passphrase:applicationProtocols:)`` together with its certificate as
+    /// DER, for a client test that trusts exactly this server.
+    public static func selfSignedWithCertificate(
+        commonName: String = "localhost",
+        passphrase: String = "http-dev",
+        applicationProtocols: [String] = ["h2", "http/1.1"]
+    ) throws -> (tls: TransportTLS, certificateDER: [UInt8]) {
+        let (pkcs12, certificate) = try makePKCS12(commonName: commonName, passphrase: passphrase)
+        let tls = TransportTLS(
             pkcs12: [UInt8](pkcs12),
             passphrase: passphrase,
             applicationProtocols: applicationProtocols
         )
+        return (tls, certificate)
     }
 
     /// A self-signed identity as PEM texts (RFC 7468) for the PEM intake (G3) and SAN/DER fixtures.
@@ -125,7 +141,10 @@ public enum DevTLSIdentity {
         return block.der
     }
 
-    private static func makePKCS12(commonName: String, passphrase: String) throws -> Data {
+    private static func makePKCS12(
+        commonName: String,
+        passphrase: String
+    ) throws -> (pkcs12: Data, certificateDER: [UInt8]) {
         let manager = FileManager.default
         let directory = manager.temporaryDirectory.appendingPathComponent(
             "http-dev-tls-\(UUID().uuidString)",
@@ -142,7 +161,9 @@ public enum DevTLSIdentity {
             "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
             "-keyout", key, "-out", certificate, "-days", "365",
             "-subj", "/CN=\(commonName)",
-            "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"
+            "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            // Apple's TLS server policy refuses a certificate without serverAuth (macOS 10.15+).
+            "-addext", "extendedKeyUsage=serverAuth"
         ])
         // OpenSSL 3 defaults to AES-256 PKCS#12, which older `SecPKCS12Import` rejects; `-legacy`
         // restores the SHA1/3DES form it reads. LibreSSL (no `-legacy` flag) already emits that form.
@@ -156,7 +177,7 @@ public enum DevTLSIdentity {
         guard let data = manager.contents(atPath: bundle) else {
             throw TransportError.tlsConfigurationFailed("openssl produced no PKCS#12 output")
         }
-        return data
+        return (data, try derCertificate(atPath: certificate))
     }
 
     /// Whether the resolved `openssl` is OpenSSL 3+ (which needs `-legacy`) rather than LibreSSL.

@@ -42,15 +42,29 @@ actor HTTPClientConnection {
         self.transport = transport
         self.tls = tls
         self.usesTLS = tls != nil
+        // A transport that encrypts itself (Network.framework) reports its own ALPN.
+        self.negotiatedALPN = transport.negotiatedApplicationProtocol
     }
 
-    /// Dials `origin` and, for `https`, completes the TLS 1.3 handshake (SNI + certificate + SAN check).
+    /// Dials `origin` and, for `https`, completes the TLS handshake (SNI + certificate + SAN check):
+    /// through Network.framework with the platform stack, else the portable TLS 1.3 client.
     static func open(
         origin: HTTPOrigin,
-        anchors: TLSTrustAnchors?,
+        tls: HTTPClientTLSSettings,
         alpnProtocols: [String] = ["h2", "http/1.1"],
         addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
     ) async throws -> HTTPClientConnection {
+        #if canImport(Network) && canImport(Security)
+            if origin.isSecure, tls.stack == .platform {
+                return try await openPlatform(
+                    origin: origin,
+                    tls: tls,
+                    alpnProtocols: alpnProtocols,
+                    addressFilter: addressFilter
+                )
+            }
+        #endif
+        let anchors = origin.isSecure ? tls.anchors ?? TLSTrustAnchors.platform : nil
         let transport: any TransportConnection
         do {
             transport = try await TCPClientConnector.connect(
@@ -89,6 +103,40 @@ actor HTTPClientConnection {
         }
         return connection
     }
+
+    #if canImport(Network) && canImport(Security)
+        private static func openPlatform(
+            origin: HTTPOrigin,
+            tls: HTTPClientTLSSettings,
+            alpnProtocols: [String],
+            addressFilter: (@Sendable (IPAddress) -> Bool)?
+        ) async throws -> HTTPClientConnection {
+            let options = NetworkFrameworkClientConnector.TLSOptions(
+                serverName: origin.host,
+                applicationProtocols: alpnProtocols,
+                pinnedRootsDER: tls.anchors?.rootsDER,
+                minimumVersion: tls.minimumVersion == .tls12 ? .tlsV12 : .tlsV13
+            )
+            do {
+                let transport = try await NetworkFrameworkClientConnector.connect(
+                    host: origin.host,
+                    port: origin.port,
+                    tls: options,
+                    addressFilter: addressFilter
+                )
+                return HTTPClientConnection(origin: origin, transport: transport, tls: nil)
+            }
+            catch let error as CancellationError {
+                throw error
+            }
+            catch TransportError.tlsHandshakeFailed(let reason) {
+                throw HTTPClientError.tlsFailed("\(origin.host): \(reason)")
+            }
+            catch {
+                throw HTTPClientError.connectFailed("\(origin): \(error)")
+            }
+        }
+    #endif
 
     private func handshake() async throws {
         guard var session = tls else {

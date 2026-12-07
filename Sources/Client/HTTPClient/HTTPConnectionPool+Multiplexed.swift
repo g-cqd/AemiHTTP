@@ -116,11 +116,10 @@ extension HTTPConnectionPool {
         markedH2Dial: Bool
     ) async throws -> (HTTPClientConnection, fresh: Bool, promotedH2: HTTP2ClientDriver?) {
         do {
-            let anchors = origin.isSecure ? trustAnchors() : nil
             let offers = (allowH2Promotion && origin.isSecure) ? alpnOffers : ["http/1.1"]
             let connection = try await HTTPClientConnection.open(
                 origin: origin,
-                anchors: anchors,
+                tls: HTTPClientTLSSettings(configuration),
                 alpnProtocols: offers,
                 addressFilter: configuration.connectAddressFilter
             )

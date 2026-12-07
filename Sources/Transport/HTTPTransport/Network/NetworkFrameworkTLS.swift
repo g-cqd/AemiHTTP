@@ -182,6 +182,34 @@ enum NetworkFrameworkTLS {
         sec_protocol_options_set_verify_block(security, verify, verifyQueue)
     }
 
+    /// Pins a client's server-trust evaluation to exactly `rootsDER`.
+    ///
+    /// The verify block replaces the platform's default evaluation with SecTrust's SSL server
+    /// policy for `serverName` (host name, validity, extended key usage) anchored only on those
+    /// roots. Fails closed when a root does not decode or the evaluation cannot be set up.
+    static func pinServerTrust(
+        _ security: sec_protocol_options_t,
+        serverName: String,
+        rootsDER: [[UInt8]]
+    ) {
+        let anchors = rootsDER.compactMap { SecCertificateCreateWithData(nil, Data($0) as CFData) }
+        let decoded = anchors.count == rootsDER.count && !anchors.isEmpty
+        let verify: sec_protocol_verify_t = { _, trust, complete in
+            let evaluation = unsafe sec_trust_copy_ref(trust).takeRetainedValue()
+            let policy = SecPolicyCreateSSL(true, serverName as CFString)
+            guard decoded,
+                SecTrustSetPolicies(evaluation, policy) == errSecSuccess,
+                SecTrustSetAnchorCertificates(evaluation, anchors as CFArray) == errSecSuccess,
+                SecTrustSetAnchorCertificatesOnly(evaluation, true) == errSecSuccess
+            else {
+                complete(false)
+                return
+            }
+            complete(SecTrustEvaluateWithError(evaluation, nil))
+        }
+        sec_protocol_options_set_verify_block(security, verify, verifyQueue)
+    }
+
     /// Maps a backbone-agnostic ``TLSVersion`` to the Security framework's `tls_protocol_version_t`.
     private static func protocolVersion(_ version: TLSVersion) -> tls_protocol_version_t {
         switch version {

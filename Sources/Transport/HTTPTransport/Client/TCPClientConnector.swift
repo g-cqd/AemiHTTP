@@ -55,6 +55,11 @@ public enum TCPClientConnector {
     }()
     private static let nextLoop = Atomic<Int>(0)
     private static let nextID = Atomic<UInt64>(1 << 62)
+
+    /// A fresh identifier for an outbound connection, from the range no listener allocates.
+    static func nextConnectionID() -> TransportConnectionID {
+        TransportConnectionID(nextID.wrappingAdd(1, ordering: .relaxed).oldValue)
+    }
     /// Bounded offload pool for blocking `getaddrinfo(3)` DNS lookups (`AemiRuntime.BlockingOffloadPool`),
     /// replacing an unbounded concurrent GCD queue with bounded worker threads and cancellation support.
     private static let resolverPool = BlockingOffloadPool(width: 4, maxDepth: 256)
@@ -76,24 +81,13 @@ public enum TCPClientConnector {
         guard let loops, !loops.isEmpty else {
             throw TransportError.ioFailed("no client event loop available")
         }
-        let allCandidates = Self.interleaveFamilies(try await resolve(host: host, port: port))
-        var candidates: [Candidate] = []
-        candidates.reserveCapacity(allCandidates.count)
-        for candidate in allCandidates {
-            if let addressFilter {
-                guard let ip = candidate.ip, addressFilter(ip) else {
-                    continue
-                }
-            }
-            candidates.append(candidate)
-        }
-        guard !candidates.isEmpty else {
-            let reason =
-                addressFilter == nil ? "no address for \(host)" : "address refused by policy"
-            throw TransportError.ioFailed("connect \(host):\(port) failed: \(reason)")
-        }
+        let candidates = try await permittedCandidates(
+            host: host,
+            port: port,
+            addressFilter: addressFilter
+        )
         let winner = try await raceCandidates(candidates, host: host, port: port, loops: loops)
-        let id = TransportConnectionID(nextID.wrappingAdd(1, ordering: .relaxed).oldValue)
+        let id = nextConnectionID()
         let peer = TransportAddress(host: host, port: port)
         #if canImport(Darwin)
             return POSIXKqueueConnection(
@@ -142,6 +136,30 @@ public enum TCPClientConnector {
         catch {
             throw TransportError.ioFailed("connect \(host):\(port) failed: \(error)")
         }
+    }
+
+    /// The addresses of `host` in Happy Eyeballs order (RFC 8305 §4), less those `addressFilter`
+    /// refuses.
+    ///
+    /// Throws when none remain.
+    static func permittedCandidates(
+        host: String,
+        port: UInt16,
+        addressFilter: (@Sendable (IPAddress) -> Bool)?
+    ) async throws -> [Candidate] {
+        let candidates = Self.interleaveFamilies(try await resolve(host: host, port: port))
+            .filter { candidate in
+                guard let addressFilter else {
+                    return true
+                }
+                return candidate.ip.map(addressFilter) ?? false
+            }
+        guard !candidates.isEmpty else {
+            let reason =
+                addressFilter == nil ? "no address for \(host)" : "address refused by policy"
+            throw TransportError.ioFailed("connect \(host):\(port) failed: \(reason)")
+        }
+        return candidates
     }
 
     /// Resolves `host` with `getaddrinfo(3)` on ``resolverPool`` (blocking work off the
@@ -340,7 +358,7 @@ public enum TCPClientConnector {
         let loopIndex = nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue
         let loop = loops[abs(loopIndex) % loops.count]
         let fd = try await open(candidate, on: loop)
-        let id = TransportConnectionID(nextID.wrappingAdd(1, ordering: .relaxed).oldValue)
+        let id = nextConnectionID()
         let peer = TransportAddress(host: path, port: 0)
         #if canImport(Darwin)
             return POSIXKqueueConnection(id: id, descriptor: fd, peer: peer, eventLoop: loop)

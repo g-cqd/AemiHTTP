@@ -19,6 +19,10 @@ public enum TransportError: Error, Sendable, Equatable {
     /// Building the TLS context failed (bad PKCS#12, wrong passphrase, missing identity).
     case tlsConfigurationFailed(String)
 
+    /// The TLS handshake with the peer failed: its certificate was refused, or no version, cipher
+    /// or protocol could be agreed. Never retried as a network fault.
+    case tlsHandshakeFailed(String)
+
     /// The connection or listener has already been closed.
     case closed
 
