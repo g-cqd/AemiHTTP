@@ -1,6 +1,7 @@
 # ADR 0011 — An outbound HTTP/1.1 client over the in-house transport and TLS 1.3 engine
 
-- **Status:** Accepted; decision 1 amended on Apple platforms by [ADR 0012](0012-client-tls-on-apple-platforms.md) (2026-12-07)
+- **Status:** Accepted; decision 1 amended on Apple platforms by [ADR 0012](0012-client-tls-on-apple-platforms.md)
+  (2026-12-07); its scope widened since, see the amendment below
 - **Context date:** 2026-11-27
 
 ## Context
@@ -38,6 +39,13 @@ validation, the RFC 9112 field/framing validators, and the zstd / gzip / deflate
    decoding under a decompressed-size bound.
 
 HTTP/2 and HTTP/3 client support, proxies, cookies, and connection coalescing are out of scope.
+
+## Amendment (2026-12-07): scope
+
+The client has since grown past this decision's scope. HTTP/2 (ALPN, multiplexed) and HTTP/3 (Alt-Svc, QUIC) came
+first (2026-12-05); then Network.framework TLS on Apple platforms ([ADR 0012](0012-client-tls-on-apple-platforms.md)),
+HTTP CONNECT and SOCKS5 proxies ([ADR 0013](0013-client-proxies.md)) and TLS session resumption for the portable
+stack ([ADR 0014](0014-client-tls-session-resumption.md)). Cookies and connection coalescing remain out of scope.
 
 ## Consequences
 
