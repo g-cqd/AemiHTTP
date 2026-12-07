@@ -35,6 +35,7 @@ public struct TLSClientConfiguration: Sendable {
     /// after `ClientHello1` and wrap `legacy_session_id` in 32 random octets.
     public var middleboxCompatibilityMode = true
     /// Optional encoded QUIC transport parameters (RFC 9001 §8.2, extension `0x0039`).
+    ///
     /// When non-nil, `TLSClientConnection` operates in QUIC-TLS mode: omits `legacy_session_id`
     /// and CCS, embeds `0x0039` in `ClientHello`, and captures the server's `0x0039` extension
     /// plus raw handshake CRYPTO flights and traffic secrets.

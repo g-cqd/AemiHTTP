@@ -64,6 +64,7 @@ public struct TLSServerConfiguration: Sendable {
     /// unconditional (§5).
     public var middleboxCompatibilityMode = false
     /// Optional encoded QUIC transport parameters (RFC 9001 §8.2, extension `0x0039`).
+    ///
     /// When non-nil, `TLSServerConnection` operates in QUIC-TLS mode: embeds `0x0039` in
     /// `EncryptedExtensions`, emits raw CRYPTO flights tagged by encryption level, and exposes
     /// handshake/application secrets for QUIC packet protection.
