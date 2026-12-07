@@ -65,6 +65,10 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var nextClientUni: UInt64 = 2
         var streamSendOffset: [QUICStreamID: UInt64] = [:]
         var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
+        /// RFC 9000 §13.2: when the 1-RTT ACK is due.
+        var ackSchedule = QUICAckSchedule(
+            maxAckDelay: .milliseconds(Int64(QUICTransportParameters().maxAckDelayMs))
+        )
         /// RFC 9000 §2–§4: what the server may open and send, as advertised in ``localLimits``.
         var ledger = QUICStreamLedger(
             isServer: false,
@@ -81,6 +85,8 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
     }
 
     let core: Mutex<CoreState>
+    /// Sends a delayed 1-RTT ACK at its deadline.
+    let ackTimer = QUICAckTimer()
 
     /// The limits the client advertises in its transport parameters and then enforces.
     static let localLimits = QUICTransportParameters()
@@ -144,6 +150,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
                 originalDCID: dcid
             )
         )
+        startAckTimer()
     }
 
     func inboundStreams() -> AsyncStream<any QUICStream> { inboundUniStream }
@@ -282,6 +289,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         guard first else {
             return
         }
+        ackTimer.cancel()
         if let bye { try? transmit(bye) }
         let cancelSource = cancelReadSource.withLock { s -> (@Sendable () -> Void)? in
             let existing = s

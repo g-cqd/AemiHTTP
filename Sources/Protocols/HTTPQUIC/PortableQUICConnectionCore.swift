@@ -25,6 +25,9 @@ public protocol PortableQUICConnectionCore: AnyObject, Sendable {
     /// Sends pending ACK and credit frames now.
     func flushControlFrames() throws
 
+    /// The timer that sends a delayed 1-RTT ACK at its deadline.
+    var ackTimer: QUICAckTimer { get }
+
     /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
     func close(after error: QUICProtocolError) async
 
@@ -61,6 +64,24 @@ extension PortableQUICConnectionCore {
     public func sendResetStream(streamID sid: QUICStreamID, errorCode: UInt64) {
         let packet = withSendState { st in st.sealReset(sid, errorCode: errorCode) }
         if let packet { try? transmit(packet) }
+    }
+
+    /// Arms the delayed-ACK timer for the 1-RTT ACK still owed, if any (RFC 9000 §13.2.1).
+    public func scheduleDelayedAck() {
+        let deadline = withSendState { st in
+            st.ackNeeded[.application] == true ? st.ackSchedule.deadline : nil
+        }
+        if let deadline { ackTimer.arm(at: deadline) }
+    }
+
+    /// Starts the delayed-ACK timer; it flushes whatever ACK is due when it fires.
+    public func startAckTimer() {
+        ackTimer.start { [weak self] in
+            guard let self else {
+                return
+            }
+            try? flushControlFrames()
+        }
     }
 
     /// Processes one packet's frames unless its number was received before (RFC 9000 §12.3).

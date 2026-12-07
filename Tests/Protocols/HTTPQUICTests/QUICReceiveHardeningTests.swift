@@ -162,105 +162,27 @@ struct QUICReceiveHardeningTests {
 
     // MARK: - Acknowledgements and duplicates (RFC 9000 §12.3, §13.2)
 
-    /// A server connection with 1-RTT keys in place, recording every datagram it sends.
-    private struct OneRTTServer {
-        let connection: PortableQUICServerConnection
-        let sent: SentDatagrams
-        let clientKeys: QUICPacketProtection
-        let serverKeys: QUICPacketProtection
-        let serverCID: [UInt8]
-
-        static let clientCID = Array(repeating: UInt8(0x22), count: 8)
-
-        static func freshKeys() -> QUICPacketProtection {
-            QUICPacketProtection(
-                suite: .aes128GcmSha256,
-                trafficSecret: SymmetricKey(size: .bits256)
-            )
-        }
-
-        static func make() -> Self {
-            let sent = SentDatagrams()
-            let clientKeys = Self.freshKeys()
-            let serverKeys = Self.freshKeys()
-            let connection = PortableQUICServerConnection(
-                peer: TransportAddress(host: "127.0.0.1", port: 4_433),
-                clientOriginalDCID: Array(repeating: 0x11, count: 8),
-                clientSCID: clientCID,
-                identitySelector: NoHandshake(),
-                alpnProtocols: ["h3"]
-            ) { datagram in
-                sent.record(datagram)
-            }
-            let serverCID = connection.core.withLock { st in
-                st.appClient = clientKeys
-                st.appServer = serverKeys
-                st.handshakeComplete = true
-                return st.serverSCID
-            }
-            return Self(
-                connection: connection,
-                sent: sent,
-                clientKeys: clientKeys,
-                serverKeys: serverKeys,
-                serverCID: serverCID
-            )
-        }
-
-        func receivePing(_ number: UInt64) async throws {
-            let packet = try QUICPacketCodec.encodeShortHeader(
-                dcid: serverCID,
-                packetNumber: number,
-                frames: [.ping, .padding(count: 40)],
-                protector: clientKeys
-            )
-            _ = try await connection.handleDatagram(packet)
-        }
-
-        func lastAck() throws -> QUICFrame? {
-            guard let last = sent.list.withLock(\.last) else {
-                return nil
-            }
-            let packets = try QUICPacketCodec.decodeDatagram(
-                last,
-                localCIDLength: Self.clientCID.count,
-                initialProtector: nil,
-                handshakeProtector: nil,
-                applicationProtector: serverKeys,
-                largestReceived: [:]
-            )
-            guard case .shortHeader(_, _, let frames) = packets.first else {
-                return nil
-            }
-            return frames.first {
-                if case .ack = $0 {
-                    true
-                }
-                else {
-                    false
-                }
-            }
-        }
-    }
-
     @Test("A server acknowledges exactly the 1-RTT packets it received, gaps included")
     func serverAcknowledgesRanges() async throws {
         let server = OneRTTServer.make()
         for number: UInt64 in [0, 1, 5] { try await server.receivePing(number) }
-        let expected = QUICFrame.ack(
-            largest: 5,
-            delay: 0,
-            firstRange: 0,
-            extraRanges: [QUICACKRange(gap: 2, length: 1)]
-        )
-        #expect(try server.lastAck() == expected)
+        // The ACK Delay field reports real elapsed time; the ranges are what is under test here.
+        guard case .ack(let largest, _, let firstRange, let extra) = try server.lastAck() else {
+            Issue.record("expected an ACK")
+            return
+        }
+        #expect(largest == 5)
+        #expect(firstRange == 0)
+        #expect(extra == [QUICACKRange(gap: 2, length: 1)])
     }
 
     @Test("A replayed 1-RTT packet is not processed again")
     func duplicatePacketIsIgnored() async throws {
         let server = OneRTTServer.make()
         try await server.receivePing(3)
+        try await server.receivePing(4)
         let afterFirst = server.sent.list.withLock(\.count)
+        // Processed again, packet 3 would be out of order and force an immediate ACK (§13.2.1).
         try await server.receivePing(3)
         #expect(server.sent.list.withLock(\.count) == afterFirst)
     }

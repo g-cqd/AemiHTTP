@@ -43,6 +43,10 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var amplification = QUICAmplificationLimit()
         /// RFC 9000 §10.1: when the connection may be discarded for inactivity.
         var idle: QUICIdleTimer
+        /// RFC 9000 §13.2: when the 1-RTT ACK is due.
+        var ackSchedule = QUICAckSchedule(
+            maxAckDelay: .milliseconds(Int64(localLimits.maxAckDelayMs))
+        )
         var recovery = QUICLossRecovery()
         var negotiatedALPN: String?
         var handshakeComplete = false
@@ -53,6 +57,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     let core: Mutex<CoreState>
     /// The task that discards the connection at its idle deadline.
     let idleTimer = Mutex<Task<Void, Never>?>(nil)
+    /// Sends a delayed 1-RTT ACK at its deadline.
+    let ackTimer = QUICAckTimer()
 
     /// The limits the server advertises in its transport parameters and then enforces.
     static let localLimits = QUICTransportParameters()
@@ -118,6 +124,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 )
             )
         )
+        startAckTimer()
     }
 
     func inboundStreams() -> AsyncStream<any QUICStream> { inboundStream }
@@ -158,6 +165,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     /// Closes the connection, sending `closeFrame` when one is given and 1-RTT keys exist.
     private func close(with closeFrame: QUICFrame?) async {
         idleTimer.withLock { $0?.cancel() }
+        ackTimer.cancel()
         let bye: [UInt8]? = core.withLock { st in
             guard !st.closed else {
                 return nil

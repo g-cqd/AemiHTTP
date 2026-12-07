@@ -1,0 +1,96 @@
+import Crypto
+import HTTPCore
+import HTTPTLS
+import HTTPTransport
+import Synchronization
+
+@testable import HTTPQUIC
+
+//
+//  OneRTTServer.swift
+//  HTTPQUICTests
+//
+//  A portable server connection with 1-RTT keys installed and no handshake, for tests of what it
+//  sends back.
+//
+
+/// A server connection with 1-RTT keys in place, recording every datagram it sends.
+struct OneRTTServer {
+    let connection: PortableQUICServerConnection
+    let sent: SentDatagrams
+    let clientKeys: QUICPacketProtection
+    let serverKeys: QUICPacketProtection
+    let serverCID: [UInt8]
+
+    static let clientCID = Array(repeating: UInt8(0x22), count: 8)
+
+    static func freshKeys() -> QUICPacketProtection {
+        QUICPacketProtection(
+            suite: .aes128GcmSha256,
+            trafficSecret: SymmetricKey(size: .bits256)
+        )
+    }
+
+    static func make() -> Self {
+        let sent = SentDatagrams()
+        let clientKeys = Self.freshKeys()
+        let serverKeys = Self.freshKeys()
+        let connection = PortableQUICServerConnection(
+            peer: TransportAddress(host: "127.0.0.1", port: 4_433),
+            clientOriginalDCID: Array(repeating: 0x11, count: 8),
+            clientSCID: clientCID,
+            identitySelector: NoHandshake(),
+            alpnProtocols: ["h3"]
+        ) { datagram in
+            sent.record(datagram)
+        }
+        let serverCID = connection.core.withLock { st in
+            st.appClient = clientKeys
+            st.appServer = serverKeys
+            st.handshakeComplete = true
+            return st.serverSCID
+        }
+        return Self(
+            connection: connection,
+            sent: sent,
+            clientKeys: clientKeys,
+            serverKeys: serverKeys,
+            serverCID: serverCID
+        )
+    }
+
+    func receivePing(_ number: UInt64) async throws {
+        let packet = try QUICPacketCodec.encodeShortHeader(
+            dcid: serverCID,
+            packetNumber: number,
+            frames: [.ping, .padding(count: 40)],
+            protector: clientKeys
+        )
+        _ = try await connection.handleDatagram(packet)
+    }
+
+    func lastAck() throws -> QUICFrame? {
+        guard let last = sent.list.withLock(\.last) else {
+            return nil
+        }
+        let packets = try QUICPacketCodec.decodeDatagram(
+            last,
+            localCIDLength: Self.clientCID.count,
+            initialProtector: nil,
+            handshakeProtector: nil,
+            applicationProtector: serverKeys,
+            largestReceived: [:]
+        )
+        guard case .shortHeader(_, _, let frames) = packets.first else {
+            return nil
+        }
+        return frames.first {
+            if case .ack = $0 {
+                true
+            }
+            else {
+                false
+            }
+        }
+    }
+}

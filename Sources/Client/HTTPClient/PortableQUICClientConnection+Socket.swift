@@ -221,19 +221,11 @@ extension PortableQUICClientConnection {
                     )
                 )
             }
-            if let app = st.appClient {
-                var appFrames: [QUICFrame] = []
-                if let ack = st.takeAck(for: .application) { appFrames.append(ack) }
-                let control = st.ledger.takeControlFrames()
-                appFrames += control
-                if !appFrames.isEmpty {
-                    // Credit frames are retransmitted if lost (RFC 9000 §13.3).
-                    out.append(try st.sealApplication(appFrames, tracking: control, protector: app))
-                }
-            }
+            if let packet = try st.sealControlPacket() { out.append(packet) }
             return out
         }
         for pkt in packets { try transmit(pkt) }
+        scheduleDelayedAck()
     }
 
     // MARK: - POSIX UDP Socket

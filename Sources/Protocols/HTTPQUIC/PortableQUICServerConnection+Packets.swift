@@ -172,25 +172,10 @@ extension PortableQUICServerConnection {
 
     /// Sends a pending ACK and any pending MAX_* credit frames in one 1-RTT packet per batch.
     func flushControlFrames() throws {
-        while true {
-            let pkt: [UInt8]? = try core.withLock { st in
-                guard !st.closed, let app = st.appServer else {
-                    return nil
-                }
-                let control = st.ledger.takeControlFrames()
-                var frames = control
-                if let ack = st.takeAck(for: .application) { frames.append(ack) }
-                guard !frames.isEmpty else {
-                    return nil
-                }
-                // Credit frames are ack-eliciting and retransmitted if lost (RFC 9000 §13.3).
-                return try st.sealApplication(frames, tracking: control, protector: app)
-            }
-            guard let pkt else {
-                return
-            }
-            try transmit(pkt)
+        while let packet = try core.withLock({ try $0.sealControlPacket() }) {
+            try transmit(packet)
         }
+        scheduleDelayedAck()
     }
 }
 

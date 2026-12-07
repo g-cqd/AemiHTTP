@@ -33,6 +33,8 @@ public protocol PortableQUICSendState {
     var largestRecvPN: [QUICPacketSpace: UInt64] { get set }
     /// The packet numbers received in each space, for duplicates and ACK ranges.
     var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] { get set }
+    /// When the 1-RTT ACK is due (RFC 9000 §13.2).
+    var ackSchedule: QUICAckSchedule { get set }
     /// How many bytes were sent on each stream.
     var streamSendOffset: [QUICStreamID: UInt64] { get set }
     /// The channel of each tracked stream.
@@ -89,21 +91,64 @@ extension PortableQUICSendState {
     ) -> Bool {
         var record = receivedPackets.removeValue(forKey: space) ?? QUICReceivedPackets()
         defer { receivedPackets[space] = record }
+        let previousLargest = record.largest
         guard record.insert(number) else {
             return false
         }
         largestRecvPN[space] = record.largest
-        if frames.contains(where: \.isAckEliciting) { ackNeeded[space] = true }
+        let eliciting = frames.contains(where: \.isAckEliciting)
+        if eliciting { ackNeeded[space] = true }
+        if space == .application {
+            ackSchedule.received(
+                isAckEliciting: eliciting,
+                inOrder: previousLargest.map { number == $0 + 1 } ?? true,
+                isLargest: previousLargest.map { number > $0 } ?? true,
+                at: .now
+            )
+        }
         return true
     }
 
     /// The ACK frame reporting what `space` received, whether or not one is owed.
     public mutating func ack(for space: QUICPacketSpace) -> QUICFrame? {
-        guard let ack = receivedPackets[space]?.ackFrame() else {
+        // Initial and Handshake ACKs carry no delay (RFC 9000 §13.2.5); 1-RTT ones report theirs.
+        let delay =
+            space == .application
+            ? ackSchedule.delayField(at: .now, exponent: Self.ackDelayExponent) : 0
+        guard let ack = receivedPackets[space]?.ackFrame(delay: delay) else {
             return nil
         }
         ackNeeded[space] = false
+        if space == .application { ackSchedule.acknowledged() }
         return ack
+    }
+
+    /// The ack_delay_exponent both portable connections advertise (RFC 9000 §18.2).
+    static var ackDelayExponent: UInt64 { QUICTransportParameters().ackDelayExponent }
+
+    /// Seals pending credit frames with any 1-RTT ACK owed, or the ACK alone once it is due.
+    ///
+    /// Returns `nil` when nothing needs sending yet. Credit frames are tracked for retransmission
+    /// (RFC 9000 §13.3); an ACK is not.
+    public mutating func sealControlPacket() throws(QUICProtocolError) -> [UInt8]? {
+        guard !closed, let protector = applicationSendProtection else {
+            return nil
+        }
+        let control = ledger.takeControlFrames()
+        let ack = control.isEmpty ? takeAckIfDue(for: .application) : takeAck(for: .application)
+        let frames = control + (ack.map { [$0] } ?? [])
+        guard !frames.isEmpty else {
+            return nil
+        }
+        return try sealApplication(frames, tracking: control, protector: protector)
+    }
+
+    /// The ACK `space` owes if it must go now; a 1-RTT ACK may wait for its deadline (§13.2.1).
+    public mutating func takeAckIfDue(for space: QUICPacketSpace) -> QUICFrame? {
+        guard space != .application || ackSchedule.isDue(at: .now) else {
+            return nil
+        }
+        return takeAck(for: space)
     }
 
     /// The ACK `space` owes, if one is owed (RFC 9000 §13.2.1).
