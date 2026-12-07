@@ -324,7 +324,7 @@ def protocol_gate(clients: list[Client], ca: Path) -> dict[tuple[str, str], str]
                 verdict = "N/A"
             elif code != 0 or result is None:
                 verdict = f"failed ({code}): {error}"
-            elif result["errors"] or set(seen) != {expected}:
+            elif result["errors"] or set(seen) - {"tcp_connections"} != {expected}:
                 verdict = f"protocol mismatch: server saw {seen}, errors {result['errors']}"
             else:
                 verdict = "ok"

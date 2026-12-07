@@ -6,7 +6,7 @@
 //	GET  /plaintext   13 bytes, the per-request floor
 //	GET  /bytes/<n>   n bytes from one preallocated buffer, for throughput
 //	POST /echo        the request body back
-//	GET  /stats       requests per protocol since the last ?reset=1 (the runner's protocol gate)
+//	GET  /stats       requests per protocol, and TCP connections accepted, since the last ?reset=1
 //
 // Every request but /stats is counted under the protocol that carried it, so the runner can prove a
 // client spoke the protocol it was asked for: a client that silently falls back (HTTP/3 to HTTP/2,
@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -64,6 +65,14 @@ func main() {
 
 	var mu sync.Mutex
 	counts := map[string]int{}
+	// TCP connections the server saw open: a client that reconnects instead of reusing shows here.
+	countConnections := func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			mu.Lock()
+			counts["tcp_connections"]++
+			mu.Unlock()
+		}
+	}
 	mux.HandleFunc("/stats", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -88,7 +97,8 @@ func main() {
 	}
 	tlsConfig := &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
 	go func() {
-		log.Fatal((&http.Server{Addr: "127.0.0.1:" + os.Args[1], Handler: counted}).ListenAndServe())
+		clear := &http.Server{Addr: "127.0.0.1:" + os.Args[1], Handler: counted, ConnState: countConnections}
+		log.Fatal(clear.ListenAndServe())
 	}()
 	go func() {
 		h3 := &http3.Server{
@@ -99,6 +109,11 @@ func main() {
 		log.Fatal(h3.ListenAndServe())
 	}()
 	// TLS with ALPN h2 and http/1.1; net/http negotiates HTTP/2 itself.
-	server := &http.Server{Addr: "127.0.0.1:" + os.Args[2], Handler: counted, TLSConfig: tlsConfig}
+	server := &http.Server{
+		Addr:      "127.0.0.1:" + os.Args[2],
+		Handler:   counted,
+		TLSConfig: tlsConfig,
+		ConnState: countConnections,
+	}
 	log.Fatal(server.ListenAndServeTLS("", ""))
 }
