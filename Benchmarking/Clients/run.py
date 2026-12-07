@@ -17,7 +17,8 @@ sample and SUMMARY.md with the medians across rounds.
 
 Environment (all optional): CLIENTS, PROTOCOLS (h1c h1 h2 h3), SCENARIOS (warm concurrent download
 cold), ROUNDS (3), WARM_N (2000), CONCURRENT_N (20000), CONCURRENCY (64), DOWNLOAD_BYTES (64 MiB),
-DOWNLOAD_N (5), COLD_N (50), RESULTS_DIR, PORT_CLEAR (9180), PORT_TLS (9543).
+DOWNLOAD_N (5), COLD_N (50), RESULTS_DIR, PORT_CLEAR (9180), PORT_TLS (9543), SWIFT_CLIENTS_DIR (where the
+Swift clients build, kept between runs: /tmp/swiftpm-build/HTTP-client-bench).
 """
 
 from __future__ import annotations
@@ -102,15 +103,24 @@ def build_clients(work: Path, logs: Path) -> tuple[list[Client], dict[str, str]]
         else:
             clients.append(client)
 
-    swift_dir = work / "swift-clients"
+    # Outside the repository (SwiftPM mis-resolves a package nested in another's tree), and the same
+    # directory on every run, so the release build of the clients and their dependencies stays
+    # incremental instead of starting from nothing each time.
+    swift_dir = Path(env("SWIFT_CLIENTS_DIR", "/tmp/swiftpm-build/HTTP-client-bench"))
 
     def build_swift() -> bool:
-        if swift_dir.exists():
-            shutil.rmtree(swift_dir)
-        shutil.copytree(CLIENTS_DIR / "swift", swift_dir, ignore=shutil.ignore_patterns(".build"))
-        manifest = (swift_dir / "Package.swift.in").read_text().replace("__AEMIHTTP__", str(REPO))
-        (swift_dir / "Package.swift").write_text(manifest)
-        (swift_dir / "Package.swift.in").unlink()
+        source = CLIENTS_DIR / "swift"
+        for file in source.rglob("*"):
+            if file.is_file() and ".build" not in file.parts:
+                relative = file.relative_to(source)
+                destination = swift_dir / ("Package.swift" if relative.name == "Package.swift.in" else relative)
+                text = file.read_text()
+                if relative.name == "Package.swift.in":
+                    text = text.replace("__AEMIHTTP__", str(REPO))
+                # Rewritten only when different: an unchanged file keeps its date, so nothing rebuilds.
+                if not destination.exists() or destination.read_text() != text:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_text(text)
         return run(["swift", "build", "-c", "release"], swift_dir, logs / "swift.build.log")
 
     swift_built = {}
@@ -352,6 +362,11 @@ def main() -> None:
     try:
         verdicts = protocol_gate(clients, ca)
         rounds = []
+        document = {
+            "date": stamp, "host": host_description(), "parameters": parameters(),
+            "skipped": skipped, "gate": {f"{k[0]} {k[1]}": v for k, v in verdicts.items()},
+            "rounds": rounds,
+        }
         for round_index in range(1, ROUNDS + 1):
             start = host_sample()
             cells = []
@@ -375,17 +390,14 @@ def main() -> None:
             rounds.append({"round": round_index, "host_start": start, "host_end": end, "grade": verdict, "cells": cells})
             log(f"round {round_index}: load {start['load1']:.2f} → {end['load1']:.2f}, outside CPU "
                 f"{start['outside_cpu']:.3f} → {end['outside_cpu']:.3f} — {verdict}")
+            # Saved after every round, so a run stopped early keeps the rounds it finished.
+            (results_dir / "results.json").write_text(json.dumps(document, indent=1))
+            (results_dir / "SUMMARY.md").write_text(summarize(document, clients))
     finally:
         server.terminate()
         server.wait(timeout=10)
-    document = {
-        "date": stamp, "host": host_description(), "parameters": parameters(),
-        "skipped": skipped, "gate": {f"{k[0]} {k[1]}": v for k, v in verdicts.items()}, "rounds": rounds,
-    }
-    (results_dir / "results.json").write_text(json.dumps(document, indent=1))
     summary = summarize(document, clients)
     (results_dir / "SUMMARY.md").write_text(summary)
-    shutil.rmtree(work / "swift-clients", ignore_errors=True)
     log(summary)
     log(f"results: {results_dir}")
 
