@@ -40,7 +40,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var tls: TLSClientConnection
         var peerConnectionID: [UInt8]
         var localConnectionID: [UInt8]
-        var retryToken: [UInt8] = []
+        var initialToken: [UInt8] = []
         var initialSend: QUICPacketProtection
         var initialReceive: QUICPacketProtection
         var handshakeSend: QUICPacketProtection?
@@ -64,7 +64,6 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var ackNeeded: [QUICPacketSpace: Bool] = [:]
         var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] = [:]
         var cryptoSendOffset: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0]
-        var lastInitialDatagram: [UInt8] = []
         var nextClientBidi: UInt64 = 0
         var nextClientUni: UInt64 = 2
         var streamSendOffset: [QUICStreamID: UInt64] = [:]
@@ -90,7 +89,9 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
 
     let core: Mutex<CoreState>
     /// Sends a delayed 1-RTT ACK at its deadline.
-    let ackTimer = QUICAckTimer()
+    let ackTimer = QUICDeadlineTimer()
+    /// Runs loss detection at its deadline (RFC 9002 §6.2).
+    let lossTimer = QUICDeadlineTimer()
 
     /// The limits the client advertises in its transport parameters and then enforces.
     static let localLimits = QUICTransportParameters()
@@ -154,7 +155,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
                 originalDCID: dcid
             )
         )
-        startAckTimer()
+        startTimers()
     }
 
     func inboundStreams() -> AsyncStream<any QUICStream> { inboundUniStream }
@@ -174,14 +175,13 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             let pkt = try QUICPacketCodec.encodeInitial(
                 dcid: st.peerConnectionID,
                 scid: st.localConnectionID,
-                token: st.retryToken,
+                token: st.initialToken,
                 packetNumber: pn,
                 frames: [.crypto(offset: off, data: ch.bytes)],
                 protector: st.initialSend,
-                minimumDatagramSize: 1_200
+                minimumDatagramSize: QUICPacketCodec.minimumInitialDatagramSize
             )
             st.initialClientHelloBytes = ch.bytes
-            st.lastInitialDatagram = pkt
             st.recovery.onPacketSent(
                 space: .initial,
                 packetNumber: pn,
@@ -192,6 +192,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             return pkt
         }
         try transmit(initialDatagram)
+        scheduleLossDetection()
 
         startReadSource()
         let hsWaiter = Mutex<CheckedContinuation<Void, any Error>?>(nil)
@@ -213,26 +214,17 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             onFailure: { err in settleHS(.failure(err)) }
         )
 
-        let ptoTask = Task { [weak self] in
-            let deadline = ContinuousClock.now.advanced(by: timeout)
-            while !Task.isCancelled, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard let self, !Task.isCancelled else {
-                    return
-                }
-                if core.withLock({ $0.handshakeComplete || $0.closed }) {
-                    return
-                }
-                let retry = core.withLock { st -> [UInt8]? in
-                    st.handshakeSend == nil ? st.lastInitialDatagram : nil
-                }
-                if let retry, !retry.isEmpty {
-                    try? transmit(retry)
-                }
+        // Lost Initial and Handshake packets are resent by the loss detection timer; this only
+        // bounds how long the handshake may take.
+        let handshakeDeadline = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard let self, !Task.isCancelled, !core.withLock({ $0.handshakeComplete || $0.closed })
+            else {
+                return
             }
             settleHS(.failure(QUICProtocolError.timedOut))
         }
-        defer { ptoTask.cancel() }
+        defer { handshakeDeadline.cancel() }
 
         do {
             try await withTaskCancellationHandler {
@@ -291,6 +283,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             return
         }
         ackTimer.cancel()
+        lossTimer.cancel()
         for packet in goodbye { try? transmit(packet) }
         let cancelSource = cancelReadSource.withLock { s -> (@Sendable () -> Void)? in
             let existing = s

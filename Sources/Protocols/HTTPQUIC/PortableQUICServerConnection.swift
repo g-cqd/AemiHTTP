@@ -41,6 +41,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
         /// RFC 9000 §2–§4: what the peer may open and send, as advertised in ``localLimits``.
         var ledger = QUICStreamLedger(isServer: true, limits: localLimits)
+        /// Servers send no address-validation token in Initial packets.
+        let initialToken: [UInt8] = []
         /// RFC 9000 §8.1: what may be sent before the client's address is validated.
         var amplification = QUICAmplificationLimit()
         /// RFC 9000 §10.1: when the connection may be discarded for inactivity.
@@ -60,7 +62,9 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     /// The task that discards the connection at its idle deadline.
     let idleTimer = Mutex<Task<Void, Never>?>(nil)
     /// Sends a delayed 1-RTT ACK at its deadline.
-    let ackTimer = QUICAckTimer()
+    let ackTimer = QUICDeadlineTimer()
+    /// Runs loss detection at its deadline (RFC 9002 §6.2).
+    let lossTimer = QUICDeadlineTimer()
 
     /// The limits the server advertises in its transport parameters and then enforces.
     static let localLimits = QUICTransportParameters()
@@ -126,7 +130,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 )
             )
         )
-        startAckTimer()
+        startTimers()
     }
 
     func inboundStreams() -> AsyncStream<any QUICStream> { inboundStream }
@@ -169,6 +173,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     private func close(with closeFrame: QUICFrame?) async {
         idleTimer.withLock { $0?.cancel() }
         ackTimer.cancel()
+        lossTimer.cancel()
         let goodbye: [[UInt8]] = core.withLock { st in
             guard !st.closed else {
                 return []

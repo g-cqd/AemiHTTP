@@ -155,9 +155,9 @@ struct QUICRecoveryAndSecurityTests {
         #expect(recovery.congestionWindow > afterLossCwnd)
 
         // PTO doubles on consecutive timeouts
-        let pto0 = recovery.ptoDuration()
+        let pto0 = recovery.ptoDuration(for: .application)
         recovery.onPTOExpired()
-        let pto1 = recovery.ptoDuration()
+        let pto1 = recovery.ptoDuration(for: .application)
         #expect(pto1 == pto0 * 2)
     }
 }

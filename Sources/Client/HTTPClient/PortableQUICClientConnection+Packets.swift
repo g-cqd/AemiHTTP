@@ -109,7 +109,7 @@ extension PortableQUICClientConnection {
                 case .retry(_, let scid, let token, let rawRetry):
                     // RFC 9001 §5.8: verify Retry Integrity Tag against original DCID, then switch DCID & resend
                     // ClientHello with token
-                    let resend: [UInt8]? = try core.withLock { st in
+                    let resend: [UInt8]? = core.withLock { st in
                         guard !st.handledRetry,
                             QUICPacketProtection.verifyRetryPacket(
                                 rawRetry, originalDestinationConnectionID: st.originalDCID
@@ -118,27 +118,28 @@ extension PortableQUICClientConnection {
                         st.handledRetry = true
                         st.acceptedRetrySourceConnectionID = scid
                         st.peerConnectionID = scid
-                        st.retryToken = token
+                        st.initialToken = token
                         let (ic, isrv) = QUICPacketProtection.initialProtectors(
                             destinationConnectionID: scid
                         )
                         st.initialSend = ic
                         st.initialReceive = isrv
-                        let pn = st.nextPN[.initial] ?? 0
-                        st.nextPN[.initial] = pn + 1
-                        let pkt = try QUICPacketCodec.encodeInitial(
-                            dcid: st.peerConnectionID,
-                            scid: st.localConnectionID,
-                            token: st.retryToken,
-                            packetNumber: pn,
-                            frames: [.crypto(offset: 0, data: st.initialClientHelloBytes)],
-                            protector: st.initialSend,
-                            minimumDatagramSize: 1_200
-                        )
-                        st.lastInitialDatagram = pkt
-                        return pkt
+                        // RFC 9002 §6.3: a Retry resets loss recovery for the Initial packets.
+                        st.recovery.discardSpace(.initial)
+                        let hello = QUICFrame.crypto(offset: 0, data: st.initialClientHelloBytes)
+                        return
+                            st.sealLongHeader(
+                                [hello],
+                                in: .initial,
+                                tracking: [hello],
+                                minimumDatagramSize: QUICPacketCodec.minimumInitialDatagramSize
+                            )
+                            .first
                     }
-                    if let resend { try transmit(resend) }
+                    if let resend {
+                        try transmit(resend)
+                        scheduleLossDetection()
+                    }
 
                 case .initial(_, let scid, _, let pn, let frames):
                     let hadHS = core.withLock { $0.handshakeReceive != nil }

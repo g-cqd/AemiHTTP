@@ -26,7 +26,10 @@ public protocol PortableQUICConnectionCore: AnyObject, Sendable {
     func flushControlFrames() throws
 
     /// The timer that sends a delayed 1-RTT ACK at its deadline.
-    var ackTimer: QUICAckTimer { get }
+    var ackTimer: QUICDeadlineTimer { get }
+
+    /// The loss detection timer (RFC 9002 §6.2).
+    var lossTimer: QUICDeadlineTimer { get }
 
     /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
     func close(after error: any Error) async
@@ -67,6 +70,7 @@ extension PortableQUICConnectionCore {
             try transmit(packet)
             index = end
         } while index < bytes.count
+        scheduleLossDetection()
     }
 
     /// Resets the sending side of stream `sid` with `errorCode`.
@@ -83,14 +87,48 @@ extension PortableQUICConnectionCore {
         if let deadline { ackTimer.arm(at: deadline) }
     }
 
-    /// Starts the delayed-ACK timer; it flushes whatever ACK is due when it fires.
-    public func startAckTimer() {
+    /// Starts the delayed-ACK and loss detection timers.
+    public func startTimers() {
         ackTimer.start { [weak self] in
-            guard let self else {
-                return
-            }
-            try? flushControlFrames()
+            try? self?.flushControlFrames()
         }
+        lossTimer.start { [weak self] in
+            self?.handleLossDetectionTimeout()
+        }
+    }
+
+    /// The probe space of a client whose address is not yet validated (RFC 9002 §6.2.2.1).
+    private static func unvalidatedProbeSpace(_ st: SendState) -> QUICPacketSpace? {
+        guard role == .client, !st.handshakeComplete else {
+            return nil
+        }
+        return st.handshakeSend == nil ? .initial : .handshake
+    }
+
+    /// Arms the loss detection timer for the current state (RFC 9002 Appendix A.8).
+    public func scheduleLossDetection() {
+        let deadline = withSendState { st in
+            st.recovery.lossDetectionDeadline(
+                handshakeConfirmed: st.handshakeComplete,
+                unvalidatedProbeSpace: Self.unvalidatedProbeSpace(st)
+            )?
+            .deadline
+        }
+        if let deadline { lossTimer.arm(at: deadline) }
+    }
+
+    /// Declares packets lost or sends a probe when the loss detection timer fires, then re-arms.
+    func handleLossDetectionTimeout() {
+        let packets = withSendState { st -> [[UInt8]] in
+            let timeout = st.recovery.onLossDetectionTimeout(
+                handshakeConfirmed: st.handshakeComplete,
+                unvalidatedProbeSpace: Self.unvalidatedProbeSpace(st)
+            )
+            let padding = Self.role == .client ? QUICPacketCodec.minimumInitialDatagramSize : 0
+            return timeout.map { st.sealLossRecovery($0, clientInitialPadding: padding) } ?? []
+        }
+        for packet in packets { try? transmit(packet) }
+        scheduleLossDetection()
     }
 
     /// Processes one packet's frames unless its number was received before (RFC 9000 §12.3).
@@ -119,6 +157,7 @@ extension PortableQUICConnectionCore {
             await close(after: error)
             throw error
         }
+        scheduleLossDetection()
         for delivery in batch.deliveries where delivery.isNew { announce(delivery.stream) }
         for delivery in batch.deliveries { delivery.deliver() }
         if !batch.streamGrants.isEmpty { streamsGranted(batch.streamGrants) }

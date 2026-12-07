@@ -48,6 +48,8 @@ struct OneRTTServer {
             st.applicationReceive = clientKeys
             st.applicationSend = serverKeys
             st.handshakeComplete = true
+            // Past its handshake, a server has validated the client's address (RFC 9000 §8.1).
+            _ = st.amplification.validate()
             return st.localConnectionID
         }
         return Self(

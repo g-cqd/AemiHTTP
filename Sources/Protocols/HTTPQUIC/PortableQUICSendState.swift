@@ -23,6 +23,8 @@ public protocol PortableQUICSendState {
     var initialSend: QUICPacketProtection { get }
     /// The packet protection for Handshake packets this endpoint sends, once derived.
     var handshakeSend: QUICPacketProtection? { get }
+    /// The token a client's Initial packets carry after a Retry; empty otherwise.
+    var initialToken: [UInt8] { get }
     /// Whether the TLS handshake completed.
     var handshakeComplete: Bool { get }
     /// The packet protection for 1-RTT packets this endpoint sends, once derived.
@@ -341,8 +343,8 @@ extension PortableQUICSendState {
     public mutating func sealClose(_ close: QUICFrame) -> [[UInt8]] {
         var packets: [[UInt8]] = []
         if !handshakeComplete {
-            packets += sealLongHeader(close.sendable(in: .initial), in: .initial)
-            packets += sealLongHeader(close.sendable(in: .handshake), in: .handshake)
+            packets += sealLongHeader([close.sendable(in: .initial)], in: .initial)
+            packets += sealLongHeader([close.sendable(in: .handshake)], in: .handshake)
         }
         if let protector = applicationSend,
             let packet = try? sealApplication([close], tracking: [], protector: protector)
@@ -352,9 +354,16 @@ extension PortableQUICSendState {
         return packets
     }
 
-    /// Seals one unpadded Initial or Handshake packet carrying `frame`, if that space has keys.
-    private mutating func sealLongHeader(_ frame: QUICFrame, in space: QUICPacketSpace) -> [[UInt8]]
-    {
+    /// Seals one Initial or Handshake packet carrying `frames`, if that space has keys.
+    ///
+    /// Loss recovery tracks it when `tracking` is not empty; `minimumDatagramSize` pads it, as a
+    /// client's ack-eliciting Initial must be (RFC 9000 §14.1).
+    public mutating func sealLongHeader(
+        _ frames: [QUICFrame],
+        in space: QUICPacketSpace,
+        tracking retransmittable: [QUICFrame] = [],
+        minimumDatagramSize: Int = 0
+    ) -> [[UInt8]] {
         let pn = nextPN[space] ?? 0
         let packet: [UInt8]?
         switch space {
@@ -362,10 +371,11 @@ extension PortableQUICSendState {
                 packet = try? QUICPacketCodec.encodeInitial(
                     dcid: peerConnectionID,
                     scid: localConnectionID,
+                    token: initialToken,
                     packetNumber: pn,
-                    frames: [frame],
+                    frames: frames,
                     protector: initialSend,
-                    minimumDatagramSize: 0
+                    minimumDatagramSize: minimumDatagramSize
                 )
             case .handshake:
                 packet = handshakeSend.flatMap { keys in
@@ -373,7 +383,7 @@ extension PortableQUICSendState {
                         dcid: peerConnectionID,
                         scid: localConnectionID,
                         packetNumber: pn,
-                        frames: [frame],
+                        frames: frames,
                         protector: keys
                     )
                 }
@@ -384,7 +394,44 @@ extension PortableQUICSendState {
             return []
         }
         nextPN[space] = pn + 1
+        if !retransmittable.isEmpty {
+            recovery.onPacketSent(
+                space: space,
+                packetNumber: pn,
+                bytes: packet.count,
+                ackEliciting: true,
+                frames: retransmittable
+            )
+        }
         return [packet]
+    }
+
+    /// Seals what a loss detection timeout asks for (RFC 9002 §6.2.4).
+    ///
+    /// Lost 1-RTT frames go one per packet, since lost STREAM frames may each fill one; a probe's
+    /// frames came from one packet and go out in one.
+    public mutating func sealLossRecovery(
+        _ timeout: QUICLossTimeout,
+        clientInitialPadding: Int
+    ) -> [[UInt8]] {
+        let payload = timeout.payload
+        guard !payload.isEmpty, !closed else {
+            return []
+        }
+        guard timeout.space == .application else {
+            let padding = timeout.space == .initial ? clientInitialPadding : 0
+            return sealLongHeader(
+                payload,
+                in: timeout.space,
+                tracking: payload,
+                minimumDatagramSize: padding
+            )
+        }
+        guard let protector = applicationSend else {
+            return []
+        }
+        let packets = timeout.isProbe ? [payload] : payload.map { [$0] }
+        return packets.compactMap { try? sealApplication($0, tracking: $0, protector: protector) }
     }
 
     /// Seals a RESET_STREAM for `sid`, tracked by loss recovery so it is delivered reliably.

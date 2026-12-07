@@ -2,16 +2,17 @@ internal import Dispatch
 internal import Synchronization
 
 //
-//  QUICAckTimer.swift
+//  QUICDeadlineTimer.swift
 //  HTTPQUIC
 //
-//  One Dispatch timer per connection that sends a delayed ACK at its deadline (RFC 9000 §13.2.1).
-//  Re-arming reschedules the same source, so a busy connection costs no allocation per packet, and
-//  a deadline already covered by the armed one is not rescheduled at all.
+//  One Dispatch timer for one connection deadline: the delayed ACK (RFC 9000 §13.2.1) or loss
+//  detection (RFC 9002 §6.2). Re-arming reschedules the same source, so a busy connection costs no
+//  allocation per packet, and a deadline already covered by the armed one is not rescheduled. A
+//  timer may fire before a deadline that moved later; its handler re-checks.
 //
 
-/// Fires a connection's delayed-ACK flush at the deadline it was armed for.
-public final class QUICAckTimer: Sendable {
+/// Runs a connection's handler at the earliest deadline it was armed for.
+public final class QUICDeadlineTimer: Sendable {
     private let source: any DispatchSourceTimer
     private let armedFor = Mutex<ContinuousClock.Instant?>(nil)
 
@@ -43,9 +44,18 @@ public final class QUICAckTimer: Sendable {
         guard reschedule else {
             return
         }
-        let wait = max(.zero, deadline - now)
-        let nanoseconds = Int(min(wait / .nanoseconds(1), Double(Int32.max)))
-        source.schedule(deadline: .now() + .nanoseconds(nanoseconds), leeway: .milliseconds(1))
+        let when = Self.dispatchTime(after: deadline - now)
+        source.schedule(deadline: when, leeway: .milliseconds(1))
+    }
+
+    /// The Dispatch deadline `wait` from now; waits of a day or more never fire.
+    static func dispatchTime(after wait: Duration) -> DispatchTime {
+        let (seconds, attoseconds) = max(.zero, wait).components
+        guard seconds < 86_400 else {
+            return .distantFuture
+        }
+        let nanoseconds = Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
+        return .now() + .nanoseconds(nanoseconds)
     }
 
     /// Stops the timer for good.

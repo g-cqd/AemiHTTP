@@ -11,6 +11,9 @@ internal import HTTPCore
 
 /// Encodes and decodes protected QUIC v1 packets (RFC 9000 §17, RFC 9001 §5.4).
 public enum QUICPacketCodec {
+    /// The smallest UDP payload a client's ack-eliciting Initial may travel in (RFC 9000 §14.1).
+    public static let minimumInitialDatagramSize = 1_200
+
     /// QUIC version 1 wire identifier (`0x00000001`).
     public static let version1: UInt32 = 0x0000_0001
 
@@ -23,7 +26,7 @@ public enum QUICPacketCodec {
         packetNumber: UInt64,
         frames: [QUICFrame],
         protector: QUICPacketProtection,
-        minimumDatagramSize: Int = 1_200
+        minimumDatagramSize: Int = minimumInitialDatagramSize
     ) throws(QUICProtocolError) -> [UInt8] {
         let pnLen = packetNumberLength(packetNumber)
         var prefix = buildLongPrefix(firstByte: 0xC0 | UInt8(pnLen - 1), dcid: dcid, scid: scid)

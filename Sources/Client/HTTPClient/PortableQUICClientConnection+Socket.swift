@@ -64,11 +64,11 @@ extension PortableQUICClientConnection {
                         try QUICPacketCodec.encodeInitial(
                             dcid: st.peerConnectionID,
                             scid: st.localConnectionID,
-                            token: st.retryToken,
+                            token: st.initialToken,
                             packetNumber: pn,
                             frames: [.crypto(offset: off, data: flight.bytes)],
                             protector: st.initialSend,
-                            minimumDatagramSize: 1_200
+                            minimumDatagramSize: QUICPacketCodec.minimumInitialDatagramSize
                         )
                     )
                 }
@@ -106,11 +106,11 @@ extension PortableQUICClientConnection {
                     try QUICPacketCodec.encodeInitial(
                         dcid: st.peerConnectionID,
                         scid: st.localConnectionID,
-                        token: st.retryToken,
+                        token: st.initialToken,
                         packetNumber: pn,
                         frames: [ack],
                         protector: st.initialSend,
-                        minimumDatagramSize: 1_200
+                        minimumDatagramSize: QUICPacketCodec.minimumInitialDatagramSize
                     )
                 )
             }

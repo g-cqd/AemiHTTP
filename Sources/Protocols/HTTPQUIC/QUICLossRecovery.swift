@@ -45,8 +45,16 @@ public struct QUICLossRecovery: Sendable {
     public private(set) var bytesInFlight: Int = 0
     private var congestionRecoveryStartTime: ContinuousClock.Instant?
 
-    private var sentPackets: [QUICPacketSpace: [UInt64: QUICSentPacket]] = [:]
-    private var largestAcked: [QUICPacketSpace: UInt64] = [:]
+    private(set) var sentPackets: [QUICPacketSpace: [UInt64: QUICSentPacket]] = [:]
+    private(set) var largestAcked: [QUICPacketSpace: UInt64] = [:]
+    /// When the last ack-eliciting packet was sent in any space, kept after it is acknowledged.
+    private(set) var lastAckElicitingTime: ContinuousClock.Instant?
+    /// RFC 9002 A.3 `time_of_last_ack_eliciting_packet`, per space; reset only when discarded.
+    private(set) var lastAckElicitingSent: [QUICPacketSpace: ContinuousClock.Instant] = [:]
+    /// Ack-eliciting packets in flight per space, so the timer needs no scan.
+    private(set) var ackElicitingInFlight: [QUICPacketSpace: Int] = [:]
+    /// RFC 9002 A.3 `loss_time`, per space: when the next packet becomes lost by time.
+    private(set) var lossTime: [QUICPacketSpace: ContinuousClock.Instant] = [:]
 
     /// Creates a fresh RFC 9002 loss-recovery and congestion-control state machine.
     public init(maxAckDelay: Duration = .milliseconds(25)) {
@@ -80,6 +88,9 @@ public struct QUICLossRecovery: Sendable {
         sentPackets[space, default: [:]][packetNumber] = pkt
         if ackEliciting {
             bytesInFlight += bytes
+            lastAckElicitingTime = now
+            lastAckElicitingSent[space] = now
+            ackElicitingInFlight[space, default: 0] += 1
         }
     }
 
@@ -190,6 +201,7 @@ public struct QUICLossRecovery: Sendable {
         var ackedBytes = 0
         for pkt in newlyAcked where pkt.ackEliciting {
             bytesInFlight = max(0, bytesInFlight - pkt.sentBytes)
+            ackElicitingInFlight[space, default: 1] -= 1
             ackedBytes += pkt.sentBytes
             onPacketAckedCongestion(pkt)
         }
@@ -219,13 +231,17 @@ public struct QUICLossRecovery: Sendable {
         (sentPackets[space] ?? [:]).keys.sorted()
     }
 
-    /// Computes the current Probe Timeout duration `smoothedRTT + max(4*rttVar, kGranularity) + maxAckDelay`,
-    /// scaled by `2^ptoCount` (RFC 9002 §6.2.1).
-    public func ptoDuration() -> Duration {
-        let fourVar = rttVar * 4
-        let base = smoothedRTT + max(fourVar, Self.kGranularity) + maxAckDelay
-        let shift = min(ptoCount, 6)
-        return base * (1 << shift)
+    /// The current probe timeout for `space`: `smoothedRTT + max(4 × rttVar, kGranularity)`, plus
+    /// `max_ack_delay` for 1-RTT only, scaled by `2^ptoCount` (RFC 9002 §6.2.1).
+    public func ptoDuration(for space: QUICPacketSpace) -> Duration {
+        let ackDelay = space == .application ? maxAckDelay : .zero
+        let base = smoothedRTT + max(rttVar * 4, Self.kGranularity) + ackDelay
+        return base * (1 << min(ptoCount, 6))
+    }
+
+    /// The time-threshold loss delay: 9/8 of the larger of the latest and smoothed RTT (§6.1.2).
+    var lossDelay: Duration {
+        max(max(latestRTT, smoothedRTT) * 9 / 8, Self.kGranularity)
     }
 
     /// Increments the PTO backoff counter after a probe fires (RFC 9002 §6.2.1).
@@ -241,6 +257,9 @@ public struct QUICLossRecovery: Sendable {
             }
         }
         largestAcked.removeValue(forKey: space)
+        ackElicitingInFlight[space] = nil
+        lastAckElicitingSent[space] = nil
+        lossTime[space] = nil
     }
 
     /// Returns any oldest unacknowledged retransmittable frames in `space` for a PTO probe packet.
@@ -273,26 +292,31 @@ public struct QUICLossRecovery: Sendable {
         smoothedRTT = (smoothedRTT * 7 + adjusted) / 8
     }
 
+    /// Removes the packets of `space` that are lost by packet or time threshold, and records
+    /// when the next one would be lost by time (RFC 9002 §6.1, Appendix A.10).
     private mutating func detectLostPackets(
         space: QUICPacketSpace,
         now: ContinuousClock.Instant
     ) -> [QUICSentPacket] {
+        lossTime[space] = nil
         guard let largest = largestAcked[space], var table = sentPackets[space], !table.isEmpty
         else {
             return []
         }
-        let maxRTT = max(latestRTT, smoothedRTT)
-        let lossDelay = max((maxRTT * 9) / 8, Self.kGranularity)
+        let lostSentBefore = now - lossDelay
         var lost: [QUICSentPacket] = []
         for (pn, pkt) in table where pn < largest {
-            let packetThresholdLost = (largest - pn) >= Self.kPacketThreshold
-            let timeThresholdLost = (now - pkt.timeSent) >= lossDelay
-            if packetThresholdLost || timeThresholdLost {
+            if largest - pn >= Self.kPacketThreshold || pkt.timeSent <= lostSentBefore {
                 lost.append(pkt)
                 table.removeValue(forKey: pn)
                 if pkt.ackEliciting {
                     bytesInFlight = max(0, bytesInFlight - pkt.sentBytes)
+                    ackElicitingInFlight[space, default: 1] -= 1
                 }
+            }
+            else {
+                let becomesLost = pkt.timeSent + lossDelay
+                lossTime[space] = min(lossTime[space] ?? becomesLost, becomesLost)
             }
         }
         sentPackets[space] = table
