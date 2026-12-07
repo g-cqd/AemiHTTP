@@ -14,7 +14,8 @@
 //  work — see ``KqueueEventLoopGroup``.
 //
 //  Cross-thread wakeups use an `EVFILT_USER` user event: enqueuing a job (or a close/stop) from another
-//  thread triggers it so the blocked `kevent` returns at once instead of waiting out the idle timeout.
+//  thread triggers it so the blocked `kevent` returns at once. An idle loop blocks until then, with no
+//  timeout: a periodic poll cost every process 20 wakeups a second per loop for as long as it lived.
 //
 //  Standards: kqueue()/kevent()/EVFILT_USER are the BSD/Darwin readiness primitives (Darwin manuals,
 //  not POSIX); the descriptors they watch are POSIX.1-2017 TCP (RFC 9293) sockets.
@@ -43,6 +44,8 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
     private let inbox = Mutex<Inbox>(Inbox())
     /// Control closures queued but not yet run — the lock-free mirror behind ``queuedControlWork``.
     private let controlBacklog = Atomic<Int>(0)
+    /// How many times `kevent` has returned: the observable cost of the loop when nothing happens.
+    private let turnCount = Atomic<UInt64>(0)
 
     /// The `EVFILT_USER` identity used purely as a cross-thread wakeup (never a real fd).
     private static let wakeIdent = UInt(0xFFFF_FFF0)
@@ -161,7 +164,7 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
         }
     }
 
-    /// Stops the loop; the wakeup makes it exit this turn instead of waiting out the idle timeout.
+    /// Stops the loop; the wakeup makes it leave the `kevent` it is blocked in and exit this turn.
     func stop() {
         registry.withLock { $0.isRunning = false }
         triggerWakeup()
@@ -277,6 +280,11 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
         controlBacklog.load(ordering: .acquiring)
     }
 
+    /// How many times the loop has returned from `kevent`; an idle loop adds none.
+    var turns: UInt64 {
+        turnCount.load(ordering: .relaxed)
+    }
+
     private func enqueueClose(_ fd: Int32, then completion: (@Sendable () -> Void)?) {
         let work: @Sendable () -> Void = { [self] in
             let parked = registry.withLock {
@@ -323,8 +331,8 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
         var changes: [KEvent] = unsafe []
         while registry.withLock(\.isRunning) {
             // Wait for readiness, but return at once (timeout 0) when work is already queued so pinned
-            // continuations are not delayed behind the idle poll. The idle timeout (50 ms) only bounds
-            // shutdown latency on a quiet loop; a wakeup pre-empts it. Clearing `onLoop` and reading
+            // continuations are not delayed. An idle loop blocks with no timeout: every off-loop enqueue,
+            // registration, close and `stop()` triggers the wakeup event. Clearing `onLoop` and reading
             // `isEmpty` under one lock is the block-decision: it serializes with an off-loop enqueue so
             // work added the instant before we park still wakes us (no lost wakeup).
             // Taking the deferred registrations in the same critical section is what keeps deferral
@@ -349,23 +357,27 @@ final class KqueueEventLoop: Sendable, TaskExecutor {
                 )
             }
             registrations.removeAll(keepingCapacity: true)
-            var timeout = timespec(tv_sec: 0, tv_nsec: idle ? 50_000_000 : 0)
+            let immediately = timespec(tv_sec: 0, tv_nsec: 0)
             // A deferred change that fails (`EBADF`: its fd was closed after the waiter parked) comes
             // back as an `EV_ERROR` event for that fd and filter. `dispatch` runs whatever waiters are
             // parked there, exactly like a spurious wakeup: the close sweep has already resumed the
             // closed connection's own waiter, and a reused fd's waiter retries and re-arms.
             let count = changes.withUnsafeBufferPointer { changeList in
                 events.withUnsafeMutableBufferPointer { buffer in
-                    unsafe kevent(
-                        kq,
-                        changeList.baseAddress,
-                        Int32(changeList.count),
-                        buffer.baseAddress,
-                        Int32(buffer.count),
-                        &timeout
-                    )
+                    withUnsafePointer(to: immediately) { zero in
+                        // A null timeout blocks until readiness or the wakeup event (kevent(2)).
+                        unsafe kevent(
+                            kq,
+                            changeList.baseAddress,
+                            Int32(changeList.count),
+                            buffer.baseAddress,
+                            Int32(buffer.count),
+                            idle ? nil : zero
+                        )
+                    }
                 }
             }
+            turnCount.add(1, ordering: .relaxed)
             unsafe changes.removeAll(keepingCapacity: true)
             // Back on the loop thread's processing region: on-loop callers (the pinned serve task)
             // now skip the wakeup, because this turn re-drains the inbox before parking again.

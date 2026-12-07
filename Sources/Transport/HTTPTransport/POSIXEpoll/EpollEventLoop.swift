@@ -47,6 +47,8 @@
         private let inbox = Mutex<Inbox>(Inbox())
         /// Control closures queued but not yet run — the lock-free mirror behind ``queuedControlWork``.
         private let controlBacklog = Atomic<Int>(0)
+        /// How many times `epoll_wait` has returned: the observable cost of the loop when nothing happens.
+        private let turnCount = Atomic<UInt64>(0)
 
         private struct Registry {
             /// Every waiter parked on a descriptor, per direction — a *list*, not one slot.
@@ -155,7 +157,7 @@
             }
         }
 
-        /// Stops the loop; the wakeup makes it exit this turn instead of waiting out the idle timeout.
+        /// Stops the loop; the wakeup makes it leave the `epoll_wait` it is blocked in and exit this turn.
         func stop() {
             registry.withLock { $0.isRunning = false }
             triggerWakeup()
@@ -260,6 +262,11 @@
             controlBacklog.load(ordering: .acquiring)
         }
 
+        /// How many times the loop has returned from `epoll_wait`; an idle loop adds none.
+        var turns: UInt64 {
+            turnCount.load(ordering: .relaxed)
+        }
+
         private func enqueueClose(_ fd: Int32, then completion: (@Sendable () -> Void)?) {
             let work: @Sendable () -> Void = { [self] in
                 let parked = registry.withLock { registry -> [Waiter] in
@@ -303,9 +310,9 @@
             var jobs: [UnownedJob] = []
             var control: [@Sendable () -> Void] = []
             while registry.withLock(\.isRunning) {
-                // Return at once (timeout 0) when work is queued so pinned continuations are not delayed
-                // behind the idle poll; the 50 ms idle timeout only bounds shutdown latency on a quiet
-                // loop. Clearing `onLoop` and reading `isEmpty` under one lock is the block-decision: it
+                // Return at once (timeout 0) when work is queued so pinned continuations are not delayed;
+                // an idle loop blocks with no timeout (-1), since every off-loop enqueue, close and `stop()`
+                // writes the eventfd. Clearing `onLoop` and reading `isEmpty` under one lock is the block-decision: it
                 // serializes with an off-loop enqueue so work added the instant before we park still
                 // wakes us (no lost wakeup).
                 let idle = inbox.withLock { inbox -> Bool in
@@ -316,8 +323,9 @@
                     guard let base = buffer.baseAddress else {
                         return 0
                     }
-                    return unsafe epoll_wait(epfd, base, Int32(buffer.count), idle ? 50 : 0)
+                    return unsafe epoll_wait(epfd, base, Int32(buffer.count), idle ? -1 : 0)
                 }
+                turnCount.add(1, ordering: .relaxed)
                 // Back in the processing region: on-loop callers (the pinned serve task) now skip the
                 // wakeup, because this turn re-drains the inbox before parking again.
                 inbox.withLock { $0.onLoop = true }
