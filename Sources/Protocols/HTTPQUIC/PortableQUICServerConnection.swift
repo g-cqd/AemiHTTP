@@ -35,18 +35,9 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var nextServerBidi: UInt64 = 1
         var nextServerUni: UInt64 = 3
         var streamSendOffset: [QUICStreamID: UInt64] = [:]
-        var streamReassemblers: [QUICStreamID: QUICByteReassembler] = [:]
         var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
-        /// RFC 9000 §4: what the peer may send and open, as advertised in ``localLimits``.
-        var connectionReceive = QUICReceiveCredit(window: localLimits.initialMaxData)
-        var streamReceive: [QUICStreamID: QUICReceiveCredit] = [:]
-        var peerBidiStreams = QUICPeerStreamCredit(window: localLimits.initialMaxStreamsBidi)
-        var peerUniStreams = QUICPeerStreamCredit(window: localLimits.initialMaxStreamsUni)
-        var implicitlyOpened: Set<QUICStreamID> = []
-        var streamRecvDone: Set<QUICStreamID> = []
-        var streamSendDone: Set<QUICStreamID> = []
-        /// MAX_DATA, MAX_STREAM_DATA and MAX_STREAMS frames waiting for the next 1-RTT packet.
-        var pendingControlFrames: [QUICFrame] = []
+        /// RFC 9000 §2–§4: what the peer may open and send, as advertised in ``localLimits``.
+        var ledger = QUICStreamLedger(isServer: true, limits: localLimits)
         var recovery = QUICLossRecovery()
         var negotiatedALPN: String?
         var handshakeComplete = false
@@ -55,6 +46,9 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     }
 
     let core: Mutex<CoreState>
+
+    /// The limits the server advertises in its transport parameters and then enforces.
+    static let localLimits = QUICTransportParameters()
 
     var negotiatedApplicationProtocol: String? { core.withLock(\.negotiatedALPN) }
     var isReady: Bool { core.withLock(\.handshakeComplete) }
@@ -125,32 +119,20 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 st.nextServerUni += 4
             }
             let sid = QUICStreamID(rawID)
-            let box = makeStreamBox(sid)
+            let box = makeStream(sid)
             st.streamBoxes[sid] = box
-            st.streamReceive[sid] = QUICReceiveCredit(window: Self.receiveWindow(for: sid))
+            st.ledger.openLocal(sid)
             return box
         }
     }
 
     func close(errorCode: UInt64) async {
-        await close(
-            with: .connectionClose(
-                isApplication: true, errorCode: errorCode, frameType: nil, reason: ""
-            )
-        )
+        await close(with: .applicationClose(errorCode))
     }
 
     /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
     func close(after error: QUICProtocolError) async {
-        guard case .transport(let code, let reason) = error else {
-            await close(errorCode: 0)
-            return
-        }
-        await close(
-            with: .connectionClose(
-                isApplication: false, errorCode: code.rawValue, frameType: 0, reason: reason
-            )
-        )
+        await close(with: .closing(after: error))
     }
 
     private func close(with closeFrame: QUICFrame) async {
@@ -273,7 +255,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             }
         }
 
-        try flushAcks()
+        try flushControlFrames()
         return !wasComplete && core.withLock(\.handshakeComplete)
     }
 

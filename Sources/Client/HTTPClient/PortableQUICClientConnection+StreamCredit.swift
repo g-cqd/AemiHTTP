@@ -65,26 +65,12 @@ extension PortableQUICClientConnection {
                 rawID = st.nextClientUni
                 st.nextClientUni += 4
             }
-            return trackStream(QUICStreamID(rawID), state: &st)
+            let sid = QUICStreamID(rawID)
+            st.ledger.openLocal(sid)
+            let box = makeStream(sid)
+            st.streamBoxes[sid] = box
+            return box
         }
-    }
-
-    /// Creates and tracks the channel for stream `sid`, opened by either side.
-    func trackStream(_ sid: QUICStreamID, state st: inout CoreState) -> PortableQUICStream {
-        let box = PortableQUICStream(
-            id: sid,
-            direction: sid.isBidirectional ? .bidirectional : .unidirectional,
-            send: { [weak self] id, b, f in
-                guard let self else { throw TransportError.closed }
-                try sendStreamData(streamID: id, bytes: b, fin: f)
-            },
-            reset: { [weak self] id, code in
-                self?.sendResetStream(streamID: id, errorCode: code)
-            }
-        )
-        st.streamBoxes[sid] = box
-        st.streamLocalMaxData[sid] = 1 * 1_024 * 1_024
-        return box
     }
 
     private static func failedStream(
@@ -146,4 +132,13 @@ extension PortableQUICClientConnection.CoreState {
         streamOpenWaiters.removeAll()
         return waiters
     }
+}
+
+extension PortableQUICClientConnection: PortableQUICConnectionCore {
+}
+
+extension PortableQUICClientConnection.CoreState: PortableQUICSendState {
+    var peerConnectionID: [UInt8] { dcid }
+    var applicationSendProtection: QUICPacketProtection? { appClient }
+    var sendKeyPhase: Bool { appClientKeyPhase }
 }

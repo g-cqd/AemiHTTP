@@ -14,71 +14,6 @@ internal import Synchronization
 #endif
 
 extension PortableQUICClientConnection {
-    func sendStreamData(streamID: QUICStreamID, bytes: [UInt8], fin: Bool) throws {
-        // Chunk into <= 1150-byte 1-RTT UDP datagrams so every datagram fits comfortably inside 1280 MTU
-        let maxChunk = 1_150
-        var idx = 0
-        repeat {
-            let end = min(idx + maxChunk, bytes.count)
-            let chunk = idx < end ? Array(bytes[idx ..< end]) : []
-            let isLast = end == bytes.count
-            let pkt: [UInt8] = try core.withLock { st in
-                guard !st.closed, let app = st.appClient else { throw TransportError.closed }
-                let off = st.streamSendOffset[streamID] ?? 0
-                st.streamSendOffset[streamID] = off + UInt64(chunk.count)
-                let pn = st.nextPN[.application] ?? 0
-                st.nextPN[.application] = pn + 1
-                var frames: [QUICFrame] = [
-                    .stream(id: streamID.rawValue, offset: off, fin: fin && isLast, data: chunk)
-                ]
-                if st.ackNeeded[.application] == true, let largest = st.largestRecvPN[.application]
-                {
-                    frames.append(.ack(largest: largest, delay: 0, firstRange: 0, extraRanges: []))
-                    st.ackNeeded[.application] = false
-                }
-                let encoded = try QUICPacketCodec.encodeShortHeader(
-                    dcid: st.dcid,
-                    packetNumber: pn,
-                    keyPhase: st.appClientKeyPhase,
-                    frames: frames,
-                    protector: app
-                )
-                st.recovery.onPacketSent(
-                    space: .application,
-                    packetNumber: pn,
-                    bytes: encoded.count,
-                    ackEliciting: true,
-                    frames: frames
-                )
-                return encoded
-            }
-            try sendUDP(pkt)
-            idx = end
-        } while idx < bytes.count
-    }
-
-    func sendResetStream(streamID: QUICStreamID, errorCode: UInt64) {
-        let pkt: [UInt8]? = core.withLock { st in
-            guard !st.closed, let app = st.appClient else {
-                return nil
-            }
-            let finalSize = st.streamSendOffset[streamID] ?? 0
-            let pn = st.nextPN[.application] ?? 0
-            st.nextPN[.application] = pn + 1
-            return try? QUICPacketCodec.encodeShortHeader(
-                dcid: st.dcid,
-                packetNumber: pn,
-                frames: [
-                    .resetStream(
-                        streamID: streamID.rawValue, errorCode: errorCode, finalSize: finalSize
-                    )
-                ],
-                protector: app
-            )
-        }
-        if let pkt { try? sendUDP(pkt) }
-    }
-
     // MARK: - Inbound Datagram Processing
 
     func startReadSource() {
@@ -202,7 +137,7 @@ extension PortableQUICClientConnection {
                         st.lastInitialDatagram = pkt
                         return pkt
                     }
-                    if let resend { try sendUDP(resend) }
+                    if let resend { try transmit(resend) }
 
                 case .initial(_, let scid, _, let pn, let frames):
                     let hadHS = core.withLock { $0.handshakeServer != nil }
@@ -273,6 +208,6 @@ extension PortableQUICClientConnection {
         }
 
         // Flush pending ACKs / flow-control updates / TLS Finished flight
-        try flushPendingControlPackets()
+        try flushControlFrames()
     }
 }

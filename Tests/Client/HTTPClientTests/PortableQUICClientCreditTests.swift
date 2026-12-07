@@ -1,0 +1,151 @@
+import Crypto
+import HTTPCore
+import HTTPQUIC
+import HTTPTLS
+import HTTPTransport
+import Synchronization
+import Testing
+
+@testable import HTTPClient
+
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#endif
+
+/// Drives the portable client connection's frame handling directly, as a hostile server would,
+/// without a handshake: the limits under test sit after packet protection.
+@Suite("Portable QUIC client enforces and returns stream and flow-control credit (RFC 9000 §4)")
+struct PortableQUICClientCreditTests {
+    private static let limits = PortableQUICClientConnection.localLimits
+
+    private static func makeConnection() throws -> PortableQUICClientConnection {
+        let fd = try PortableQUICClientConnection.openConnectedUDPSocket(
+            host: "127.0.0.1",
+            port: 9
+        )
+        let connection = PortableQUICClientConnection(
+            host: "127.0.0.1",
+            port: 9,
+            fd: fd,
+            alpnProtocols: ["h3"],
+            anchors: try TLSTrustAnchors(
+                rootsDER: [try PortableQUICEndToEndTests.makeSelfSignedIdentity().certDER]
+            )
+        )
+        let secret = SymmetricKey(size: .bits256)
+        connection.core.withLock { st in
+            st.appClient = QUICPacketProtection(suite: .aes128GcmSha256, trafficSecret: secret)
+            st.handshakeComplete = true
+        }
+        return connection
+    }
+
+    /// A server-opened unidirectional stream (control, QPACK) with index `index`.
+    private static func serverUni(_ index: UInt64) -> UInt64 { (index << 2) | 0x3 }
+
+    @Test("A server stream sending past the client's window closes with FLOW_CONTROL_ERROR")
+    func streamWindowIsEnforced() async throws {
+        let connection = try Self.makeConnection()
+        let window = Int(Self.limits.initialMaxStreamDataUni)
+        let flood = QUICFrame.stream(
+            id: Self.serverUni(0),
+            offset: 0,
+            fin: false,
+            data: Array(repeating: 0x41, count: window + 1)
+        )
+        let exceeded = QUICProtocolError.transport(.flowControl, "flow-control limit exceeded")
+        await #expect(throws: exceeded) {
+            try await connection.processFrames([flood], space: .application)
+        }
+        await connection.close(errorCode: 0)
+    }
+
+    @Test("A server opening more streams than the client allows closes with STREAM_LIMIT_ERROR")
+    func streamCountIsEnforced() async throws {
+        let connection = try Self.makeConnection()
+        let beyond = QUICFrame.stream(
+            id: Self.serverUni(Self.limits.initialMaxStreamsUni),
+            offset: 0,
+            fin: false,
+            data: [0]
+        )
+        let exceeded = QUICProtocolError.transport(.streamLimit, "stream limit exceeded")
+        await #expect(throws: exceeded) {
+            try await connection.processFrames([beyond], space: .application)
+        }
+        await connection.close(errorCode: 0)
+    }
+
+    @Test("A server sending on a client send-only stream closes with STREAM_STATE_ERROR")
+    func sendOnlyStreamsAreEnforced() async throws {
+        let connection = try Self.makeConnection()
+        let wrongWay = QUICFrame.stream(id: 2, offset: 0, fin: false, data: [0])
+        let refused = QUICProtocolError.transport(.streamState, "peer sent on a send-only stream")
+        await #expect(throws: refused) {
+            try await connection.processFrames([wrongWay], space: .application)
+        }
+        await connection.close(errorCode: 0)
+    }
+
+    @Test("Credit is returned as the application reads, not as data arrives")
+    func creditFollowsConsumption() async throws {
+        let connection = try Self.makeConnection()
+        let window = Int(Self.limits.initialMaxStreamDataUni)
+        let sid = QUICStreamID(Self.serverUni(0))
+        let full = QUICFrame.stream(
+            id: sid.rawValue,
+            offset: 0,
+            fin: false,
+            data: Array(repeating: 0x41, count: window)
+        )
+        try await connection.processFrames([full], space: .application)
+        let before = connection.core.withLock { $0.ledger.receiveCredit(of: sid)?.limit }
+        #expect(before == UInt64(window))
+        let stream = try #require(connection.core.withLock { $0.streamBoxes[sid] })
+        let chunk = try #require(try await stream.receive())
+        #expect(chunk.bytes.count == window)
+        let after = connection.core.withLock { $0.ledger.receiveCredit(of: sid)?.limit }
+        #expect(after == UInt64(2 * window))
+        await connection.close(errorCode: 0)
+    }
+
+    @Test("A request stream finished both ways is forgotten")
+    func finishedRequestStreamsAreFreed() async throws {
+        let connection = try Self.makeConnection()
+        let applied = try connection.core.withLock { st in
+            try st.applyMaxStreams(bidirectional: true, maximum: 10)
+        }
+        #expect(applied.isEmpty)
+        let request = await connection.openStream(direction: .bidirectional)
+        try await request.send(Array("GET".utf8), fin: true)
+        let response = QUICFrame.stream(id: 0, offset: 0, fin: true, data: Array("ok".utf8))
+        try await connection.processFrames([response], space: .application)
+        let tracked = connection.core.withLock { ($0.streamBoxes.count, $0.ledger.liveCount) }
+        #expect(tracked.0 == 0)
+        #expect(tracked.1 == 0)
+        let delivered = try #require(try await request.receive())
+        #expect(delivered.bytes == Array("ok".utf8))
+        await connection.close(errorCode: 0)
+    }
+
+    /// Closing twice must not close the descriptor number again: by then it may belong to another
+    /// socket, and closing that one breaks an unrelated connection (or traps libdispatch).
+    @Test("A second close leaves a descriptor that reused the number untouched")
+    func closeIsIdempotent() async throws {
+        let connection = try Self.makeConnection()
+        let number = connection.fd
+        await connection.close(errorCode: 0)
+        let other = try PortableQUICClientConnection.openConnectedUDPSocket(
+            host: "127.0.0.1",
+            port: 9
+        )
+        defer { _ = PortableQUICClientConnection.closeDescriptor(other) }
+        // Occupy the old number with a live descriptor, as another connection reusing it would.
+        try #require(dup2(other, number) == number)
+        defer { _ = PortableQUICClientConnection.closeDescriptor(number) }
+        await connection.close(errorCode: 0)
+        #expect(fcntl(number, F_GETFD) != -1)
+    }
+}

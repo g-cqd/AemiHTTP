@@ -40,14 +40,13 @@ extension PortableQUICClientConnection {
         var openers: [CheckedContinuation<Void, Never>] = []
         defer { for opener in openers { opener.resume() } }
         var cryptoChunks: [UInt8] = []
-        var newUniBoxes: [PortableQUICStream] = []
-        var streamDeliveries: [(PortableQUICStream, [UInt8], Bool)] = []
+        var streamDeliveries: [PortableQUICDelivery] = []
         var pathResponses: [[UInt8]] = []
         var closeError: QUICProtocolError?
 
         // swiftlint:disable:next closure_body_length
         core.withLock { st in
-            for frame in frames {
+            frameLoop: for frame in frames {
                 switch frame {
                     case .ack(let largest, let delay, let firstRange, let extra):
                         let outcome = st.recovery.onAckReceived(
@@ -76,7 +75,7 @@ extension PortableQUICClientConnection {
                                             ackEliciting: true,
                                             frames: [lost]
                                         )
-                                        try? sendUDP(p)
+                                        try? transmit(p)
                                     }
                                 }
                             }
@@ -88,30 +87,8 @@ extension PortableQUICClientConnection {
                         st.cryptoReassemblers[space] = reasm
                         if !ready.isEmpty { cryptoChunks.append(contentsOf: ready) }
 
-                    case .stream(let rawID, let offset, let fin, let data):
-                        let sid = QUICStreamID(rawID)
-                        let box: PortableQUICStream
-                        if let existing = st.streamBoxes[sid] {
-                            box = existing
-                        }
-                        else {
-                            box = trackStream(sid, state: &st)
-                            newUniBoxes.append(box)
-                        }
-                        var reasm = st.streamReassemblers[sid] ?? QUICByteReassembler()
-                        let (ready, reachedFin) = reasm.insert(offset: offset, data: data, fin: fin)
-                        st.streamReassemblers[sid] = reasm
-                        if !ready.isEmpty || reachedFin {
-                            streamDeliveries.append((box, ready, reachedFin))
-                        }
-                        st.recvDataCount += UInt64(data.count)
-                        st.streamRecvCount[sid, default: 0] += UInt64(data.count)
-
                     case .pathChallenge(let bytes):
                         pathResponses.append(bytes)
-
-                    case .connectionClose(_, let code, _, let reason):
-                        closeError = .connectionClosed(errorCode: code, reason: reason)
 
                     case .maxStreams(let bidirectional, let maximum):
                         do throws(QUICProtocolError) {
@@ -119,31 +96,24 @@ extension PortableQUICClientConnection {
                                 bidirectional: bidirectional, maximum: maximum
                             )
                         }
-                        catch { closeError = error }
-
-                    case .resetStream(let rawID, let code, _):
-                        let sid = QUICStreamID(rawID)
-                        if let box = st.streamBoxes.removeValue(forKey: sid) {
-                            box.fail(
-                                QUICProtocolError.connectionClosed(
-                                    errorCode: code, reason: "stream reset"
-                                )
-                            )
+                        catch {
+                            closeError = error
+                            break frameLoop
                         }
 
                     default:
-                        break
+                        st.applyPeerFrame(
+                            frame,
+                            makeStream: makeStream,
+                            deliveries: &streamDeliveries,
+                            violation: &closeError
+                        )
+                        if closeError != nil { break frameLoop }
                 }
             }
         }
 
-        if let closeError {
-            await close(errorCode: 0)
-            throw closeError
-        }
-
-        for box in newUniBoxes { inboundUniCont.yield(box) }
-        for (box, bytes, fin) in streamDeliveries { box.deliver(bytes, fin: fin) }
+        try await settle(streamDeliveries, violation: closeError) { inboundUniCont.yield($0) }
 
         if !pathResponses.isEmpty {
             let pkts: [[UInt8]] = core.withLock { st in
@@ -161,7 +131,7 @@ extension PortableQUICClientConnection {
                     )
                 }
             }
-            for p in pkts { try? sendUDP(p) }
+            for p in pkts { try? transmit(p) }
         }
 
         // Feed reassembled CRYPTO bytes into HTTPTLS (async because X.509 validation is async)
@@ -242,11 +212,11 @@ extension PortableQUICClientConnection {
                 }
                 return out
             }
-            for pkt in outboundPackets { try sendUDP(pkt) }
+            for pkt in outboundPackets { try transmit(pkt) }
         }
     }
 
-    func flushPendingControlPackets() throws {
+    func flushControlFrames() throws {
         // swiftlint:disable:next closure_body_length
         let packets: [[UInt8]] = try core.withLock { st in
             var out: [[UInt8]] = []
@@ -297,34 +267,16 @@ extension PortableQUICClientConnection {
                     )
                     st.ackNeeded[.application] = false
                 }
-                if st.recvDataCount + 2 * 1_024 * 1_024 >= st.localMaxData {
-                    st.localMaxData = st.recvDataCount + 4 * 1_024 * 1_024
-                    appFrames.append(.maxData(st.localMaxData))
-                }
-                for (sid, received) in st.streamRecvCount {
-                    let curMax = st.streamLocalMaxData[sid] ?? (1 * 1_024 * 1_024)
-                    if received + 512 * 1_024 >= curMax {
-                        let nextMax = received + 1 * 1_024 * 1_024
-                        st.streamLocalMaxData[sid] = nextMax
-                        appFrames.append(.maxStreamData(streamID: sid.rawValue, maximum: nextMax))
-                    }
-                }
+                let control = st.ledger.takeControlFrames()
+                appFrames += control
                 if !appFrames.isEmpty {
-                    let pn = st.nextPN[.application] ?? 0
-                    st.nextPN[.application] = pn + 1
-                    out.append(
-                        try QUICPacketCodec.encodeShortHeader(
-                            dcid: st.dcid,
-                            packetNumber: pn,
-                            frames: appFrames,
-                            protector: app
-                        )
-                    )
+                    // Credit frames are retransmitted if lost (RFC 9000 §13.3).
+                    out.append(try st.sealApplication(appFrames, tracking: control, protector: app))
                 }
             }
             return out
         }
-        for pkt in packets { try sendUDP(pkt) }
+        for pkt in packets { try transmit(pkt) }
     }
 
     // MARK: - POSIX UDP Socket

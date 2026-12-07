@@ -1,0 +1,203 @@
+public import HTTPCore
+internal import HTTPTransport
+
+//
+//  PortableQUICSendState.swift
+//  HTTPQUIC
+//
+//  The state the portable QUIC client and server connections share once 1-RTT keys exist, and what
+//  is done with it under the connection's lock: sealing packets, accepting STREAM and RESET_STREAM
+//  frames through the ``QUICStreamLedger``, and dropping the channels of finished streams. Written
+//  once for both roles.
+//
+
+/// The 1-RTT sending state of a portable QUIC connection, held under the connection's lock.
+public protocol PortableQUICSendState {
+    /// Whether the connection was closed.
+    var closed: Bool { get }
+    /// The connection ID the peer chose, which 1-RTT packets carry.
+    var peerConnectionID: [UInt8] { get }
+    /// The packet protection for packets this endpoint sends, once 1-RTT keys exist.
+    var applicationSendProtection: QUICPacketProtection? { get }
+    /// The key phase bit of the current sending keys (RFC 9001 §6).
+    var sendKeyPhase: Bool { get }
+    /// The next packet number of each packet number space.
+    var nextPN: [QUICPacketSpace: UInt64] { get set }
+    /// Loss recovery for sent packets.
+    var recovery: QUICLossRecovery { get set }
+    /// Stream admission, flow-control credit and stream lifetime.
+    var ledger: QUICStreamLedger { get set }
+    /// Whether each space owes the peer an ACK.
+    var ackNeeded: [QUICPacketSpace: Bool] { get set }
+    /// The largest packet number received in each space.
+    var largestRecvPN: [QUICPacketSpace: UInt64] { get }
+    /// How many bytes were sent on each stream.
+    var streamSendOffset: [QUICStreamID: UInt64] { get set }
+    /// The channel of each tracked stream.
+    var streamBoxes: [QUICStreamID: PortableQUICStream] { get set }
+}
+
+extension PortableQUICSendState {
+    /// Seals `frames` into the next 1-RTT packet; loss recovery tracks it when `tracking` is not empty.
+    public mutating func sealApplication(
+        _ frames: [QUICFrame],
+        tracking retransmittable: [QUICFrame],
+        protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> [UInt8] {
+        // Two protocol properties cannot be borrowed inout at once. Swap them out rather than copy
+        // them, so each stays uniquely referenced and is mutated in place, not duplicated.
+        var packetNumbers: [QUICPacketSpace: UInt64] = [:]
+        var lossRecovery = QUICLossRecovery()
+        swap(&packetNumbers, &nextPN)
+        swap(&lossRecovery, &recovery)
+        defer {
+            swap(&packetNumbers, &nextPN)
+            swap(&lossRecovery, &recovery)
+        }
+        return try QUICPacketCodec.sealApplication(
+            frames,
+            tracking: retransmittable,
+            dcid: peerConnectionID,
+            keyPhase: sendKeyPhase,
+            protector: protector,
+            packetNumbers: &packetNumbers,
+            recovery: &lossRecovery
+        )
+    }
+
+    /// Records FIN or RESET_STREAM sent on `sid` and drops the stream if it is now finished.
+    public mutating func finishSending(_ sid: QUICStreamID) {
+        ledger.finishSending(sid)
+        forgetFreedStreams()
+    }
+
+    /// Drops the channel and send offset of every stream the ledger freed.
+    public mutating func forgetFreedStreams() {
+        for sid in ledger.takeFreed() {
+            streamBoxes[sid] = nil
+            streamSendOffset[sid] = nil
+        }
+    }
+
+    /// Takes the ACK this space owes, if any, as a frame.
+    public mutating func takeApplicationAck() -> QUICFrame? {
+        guard ackNeeded[.application] == true, let largest = largestRecvPN[.application] else {
+            return nil
+        }
+        ackNeeded[.application] = false
+        return .ack(largest: largest, delay: 0, firstRange: 0, extraRanges: [])
+    }
+
+    /// Seals one chunk of stream data; the last chunk also carries pending credit frames.
+    mutating func sealStreamChunk(
+        _ chunk: [UInt8],
+        on sid: QUICStreamID,
+        fin: Bool,
+        isLast: Bool
+    ) throws -> [UInt8] {
+        guard !closed, let protector = applicationSendProtection else {
+            throw TransportError.closed
+        }
+        let offset = streamSendOffset[sid] ?? 0
+        streamSendOffset[sid] = offset + UInt64(chunk.count)
+        var frames: [QUICFrame] = [
+            .stream(id: sid.rawValue, offset: offset, fin: fin && isLast, data: chunk)
+        ]
+        if fin, isLast { finishSending(sid) }
+        if isLast { frames += ledger.takeControlFrames() }
+        if let ack = takeApplicationAck() { frames.append(ack) }
+        return try sealApplication(frames, tracking: frames, protector: protector)
+    }
+
+    /// Applies a STREAM, RESET_STREAM or CONNECTION_CLOSE frame; any other frame is the caller's.
+    ///
+    /// What to announce, deliver or fail is collected for the caller to act on outside the lock. A
+    /// frame that breaks the peer's limits, or the peer closing, sets `violation`; the caller stops.
+    public mutating func applyPeerFrame(
+        _ frame: QUICFrame,
+        makeStream: (QUICStreamID) -> PortableQUICStream,
+        deliveries: inout [PortableQUICDelivery],
+        violation: inout QUICProtocolError?
+    ) {
+        do throws(QUICProtocolError) {
+            switch frame {
+                case .stream(let rawID, let offset, let fin, let data):
+                    let delivery = try acceptStream(
+                        id: QUICStreamID(rawID),
+                        offset: offset,
+                        fin: fin,
+                        data: data,
+                        makeStream: makeStream
+                    )
+                    if let delivery { deliveries.append(delivery) }
+                case .resetStream(let rawID, let code, let finalSize):
+                    let reset = try acceptReset(id: QUICStreamID(rawID), finalSize: finalSize)
+                    if let reset {
+                        var delivery = PortableQUICDelivery(
+                            stream: reset,
+                            isNew: false,
+                            bytes: [],
+                            fin: false
+                        )
+                        delivery.resetCode = code
+                        deliveries.append(delivery)
+                    }
+                case .connectionClose(_, let code, _, let reason):
+                    violation = .connectionClosed(errorCode: code, reason: reason)
+                default:
+                    break
+            }
+        }
+        catch {
+            violation = error
+        }
+    }
+
+    /// Applies a STREAM frame: opens the channel of a new stream with `makeStream` and returns what
+    /// to announce and deliver once the lock is released (`nil` for a finished stream's frame).
+    public mutating func acceptStream(
+        id sid: QUICStreamID,
+        offset: UInt64,
+        fin: Bool,
+        data: [UInt8],
+        makeStream: (QUICStreamID) -> PortableQUICStream
+    ) throws(QUICProtocolError) -> PortableQUICDelivery? {
+        let reception = try ledger.receiveStream(id: sid, offset: offset, fin: fin, data: data)
+        guard case .accepted(let isNew, let ready, let reachedFin) = reception else {
+            return nil
+        }
+        if isNew { streamBoxes[sid] = makeStream(sid) }
+        defer { forgetFreedStreams() }
+        return streamBoxes[sid]
+            .map {
+                PortableQUICDelivery(stream: $0, isNew: isNew, bytes: ready, fin: reachedFin)
+            }
+    }
+
+    /// Applies a RESET_STREAM frame and returns the channel to fail, if the stream was tracked.
+    public mutating func acceptReset(
+        id sid: QUICStreamID,
+        finalSize: UInt64
+    ) throws(QUICProtocolError) -> PortableQUICStream? {
+        guard try ledger.receiveReset(id: sid, finalSize: finalSize) == .reset else {
+            return nil
+        }
+        defer { forgetFreedStreams() }
+        return streamBoxes[sid]
+    }
+
+    /// Seals a RESET_STREAM for `sid`, tracked by loss recovery so it is delivered reliably.
+    mutating func sealReset(_ sid: QUICStreamID, errorCode: UInt64) -> [UInt8]? {
+        guard !closed, let protector = applicationSendProtection else {
+            return nil
+        }
+        let reset = QUICFrame.resetStream(
+            streamID: sid.rawValue,
+            errorCode: errorCode,
+            finalSize: streamSendOffset[sid] ?? 0
+        )
+        finishSending(sid)
+        // RFC 9000 §13.3: RESET_STREAM is retransmitted until acknowledged.
+        return try? sealApplication([reset], tracking: [reset], protector: protector)
+    }
+}

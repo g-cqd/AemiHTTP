@@ -107,7 +107,7 @@ extension PortableQUICClientConnection {
         return nil
     }
 
-    func sendUDP(_ bytes: [UInt8]) throws {
+    func transmit(_ bytes: [UInt8]) throws {
         let sent = bytes.withUnsafeBytes { raw -> Int in
             guard let base = raw.baseAddress else {
                 return 0

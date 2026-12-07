@@ -62,12 +62,12 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var nextClientBidi: UInt64 = 0
         var nextClientUni: UInt64 = 2
         var streamSendOffset: [QUICStreamID: UInt64] = [:]
-        var streamReassemblers: [QUICStreamID: QUICByteReassembler] = [:]
         var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
-        var recvDataCount: UInt64 = 0
-        var localMaxData: UInt64 = 4 * 1_024 * 1_024
-        var streamRecvCount: [QUICStreamID: UInt64] = [:]
-        var streamLocalMaxData: [QUICStreamID: UInt64] = [:]
+        /// RFC 9000 §2–§4: what the server may open and send, as advertised in ``localLimits``.
+        var ledger = QUICStreamLedger(
+            isServer: false,
+            limits: PortableQUICClientConnection.localLimits
+        )
         /// Streams the server lets this client open (RFC 9000 §4.6); zero until its parameters arrive.
         var peerBidiStreams = QUICSendCredit(limit: 0)
         var peerUniStreams = QUICSendCredit(limit: 0)
@@ -79,6 +79,9 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
     }
 
     let core: Mutex<CoreState>
+
+    /// The limits the client advertises in its transport parameters and then enforces.
+    static let localLimits = QUICTransportParameters()
     let recvLoopTask = Mutex<Task<Void, Never>?>(nil)
     let cancelReadSource = Mutex<(@Sendable () -> Void)?>(nil)
     let inboundDatagrams: AsyncStream<[UInt8]>
@@ -119,10 +122,9 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         tlsConfig.middleboxCompatibilityMode = false
         // Keep Initial ClientHello inside a single 1200-byte unfragmented UDP datagram (RFC 9000 §14.1).
         tlsConfig.groups = [.x25519, .secp256r1]
-        tlsConfig.quicTransportParameters = QUICTransportParameters(
-            initialSourceConnectionID: scid
-        )
-        .encode()
+        var transportParameters = Self.localLimits
+        transportParameters.initialSourceConnectionID = scid
+        tlsConfig.quicTransportParameters = transportParameters.encode()
 
         let tls = TLSClientConnection(configuration: tlsConfig, anchors: anchors)
         let (initClient, initServer) = QUICPacketProtection.initialProtectors(
@@ -174,7 +176,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             )
             return pkt
         }
-        try sendUDP(initialDatagram)
+        try transmit(initialDatagram)
 
         startReadSource()
         let hsWaiter = Mutex<CheckedContinuation<Void, any Error>?>(nil)
@@ -210,7 +212,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
                     st.handshakeClient == nil ? st.lastInitialDatagram : nil
                 }
                 if let retry, !retry.isEmpty {
-                    try? sendUDP(retry)
+                    try? transmit(retry)
                 }
             }
             settleHS(.failure(QUICProtocolError.timedOut))
@@ -247,11 +249,21 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
     }
 
     func close(errorCode: UInt64) async {
+        await close(sending: .applicationClose(errorCode))
+    }
+
+    /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
+    func close(after error: QUICProtocolError) async {
+        await close(sending: .closing(after: error))
+    }
+
+    private func close(sending closeFrame: QUICFrame) async {
         var openers: [CheckedContinuation<Void, Never>] = []
         defer { for opener in openers { opener.resume() } }
-        let bye: [UInt8]? = core.withLock { st in
+        // Only the first close tears down: the descriptor number may since belong to another socket.
+        let (first, bye) = core.withLock { st -> (Bool, [UInt8]?) in
             guard !st.closed else {
-                return nil
+                return (false, nil)
             }
             st.closed = true
             openers = st.takeStreamOpenWaiters()
@@ -259,22 +271,14 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             st.streamBoxes.removeAll()
             for box in boxes { box.fail(TransportError.closed) }
             guard let app = st.appClient else {
-                return nil
+                return (true, nil)
             }
-            let pn = st.nextPN[.application] ?? 0
-            st.nextPN[.application] = pn + 1
-            return try? QUICPacketCodec.encodeShortHeader(
-                dcid: st.dcid,
-                packetNumber: pn,
-                frames: [
-                    .connectionClose(
-                        isApplication: true, errorCode: errorCode, frameType: nil, reason: ""
-                    )
-                ],
-                protector: app
-            )
+            return (true, try? st.sealApplication([closeFrame], tracking: [], protector: app))
         }
-        if let bye { try? sendUDP(bye) }
+        guard first else {
+            return
+        }
+        if let bye { try? transmit(bye) }
         let cancelSource = cancelReadSource.withLock { s -> (@Sendable () -> Void)? in
             let existing = s
             s = nil

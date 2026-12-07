@@ -61,6 +61,11 @@ public final class PortableQUICStream: QUICStream, Sendable {
         waiter?.resume(returning: (bytes: bytes, fin: fin))
     }
 
+    /// Ends the receive side because the peer reset the stream with `errorCode` (RFC 9000 §19.4).
+    public func failAsReset(errorCode: UInt64) {
+        fail(QUICProtocolError.connectionClosed(errorCode: errorCode, reason: "stream reset"))
+    }
+
     /// Terminates the stream receive side with `error`.
     public func fail(_ error: any Error) {
         let waiter: CheckedContinuation<(bytes: [UInt8], fin: Bool)?, any Error>? = recv.withLock {

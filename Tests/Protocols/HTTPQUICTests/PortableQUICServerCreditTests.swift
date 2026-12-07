@@ -157,7 +157,10 @@ struct PortableQUICServerCreditTests {
             try await stream.send(Array("ok".utf8), fin: true)
         }
         let state = connection.core.withLock { st in
-            (st.streamBoxes.count, st.streamReceive.count, st.peerBidiStreams.limit)
+            (
+                st.streamBoxes.count, st.ledger.liveCount,
+                st.ledger.peerStreamLimit(bidirectional: true)
+            )
         }
         #expect(state.0 == 0)
         #expect(state.1 == 0)
@@ -176,7 +179,6 @@ struct PortableQUICServerCreditTests {
         try await connection.processFrames([Self.request(0, fin: false)], space: .application)
         try await connection.processFrames([Self.request(1, fin: false)], space: .application)
         #expect(connection.inspect(\.streamBoxes).count == 3)
-        #expect(connection.inspect(\.implicitlyOpened).isEmpty)
     }
 
     @Test("Stream credit grows only as the application reads, so unread data applies backpressure")
@@ -188,11 +190,14 @@ struct PortableQUICServerCreditTests {
             space: .application
         )
         let sid = QUICStreamID(0)
-        #expect(connection.core.withLock { $0.streamReceive[sid]?.limit } == UInt64(window))
+        #expect(
+            connection.core.withLock { $0.ledger.receiveCredit(of: sid)?.limit } == UInt64(window))
         let stream = try #require(connection.core.withLock { $0.streamBoxes[sid] })
         let chunk = try #require(try await stream.receive())
         #expect(chunk.bytes.count == window)
-        #expect(connection.core.withLock { $0.streamReceive[sid]?.limit } == UInt64(2 * window))
+        #expect(
+            connection.core.withLock { $0.ledger.receiveCredit(of: sid)?.limit }
+                == UInt64(2 * window))
         let refill = Array(repeating: UInt8(1), count: window)
         let next = QUICFrame.stream(id: 0, offset: UInt64(window), fin: false, data: refill)
         try await connection.processFrames([next], space: .application)
@@ -210,7 +215,7 @@ struct PortableQUICServerCreditTests {
             [.resetStream(streamID: 0, errorCode: 0x10C, finalSize: window)],
             space: .application
         )
-        let connectionCredit = connection.inspect(\.connectionReceive)
+        let connectionCredit = connection.inspect(\.ledger.connectionCredit)
         #expect(connectionCredit.consumed == window)
         await #expect(
             throws: QUICProtocolError.transport(.finalSize, "reset final size below data received")
