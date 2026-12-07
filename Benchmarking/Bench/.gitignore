@@ -17,5 +17,7 @@ __pycache__/
 axum/target/
 # rebar3 build output for the Cowboy subject.
 cowboy/_build/
+# oha built with http3 for h3.sh.
+.tools/
 # Erlang VM crash dumps.
 erl_crash.dump
