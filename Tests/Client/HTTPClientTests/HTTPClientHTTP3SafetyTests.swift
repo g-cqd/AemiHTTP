@@ -107,9 +107,9 @@ struct HTTPClientHTTP3SafetyTests {
             )
             let runTask = Task { try? await server.run() }
             var port: UInt16 = 0
-            for _ in 0 ..< 400 where port == 0 {
+            for _ in 0 ..< TestLivenessBudget.pollCount where port == 0 {
                 port = transport.boundPort
-                if port == 0 { try await Task.sleep(for: .milliseconds(5)) }
+                if port == 0 { try await Task.sleep(for: TestLivenessBudget.pollInterval) }
             }
             try #require(port != 0)
             do {

@@ -11,6 +11,7 @@
 import HTTPClient
 import HTTPCore
 import HTTPServer
+import HTTPTestSupport
 import HTTPTransport
 import HTTPZstd
 import Testing
@@ -83,13 +84,13 @@ struct HTTPClientHardeningTests {
         let server = HTTPServer(transport: transport, responder: responder)
         let task = Task { try await server.run() }
         var port: UInt16 = 0
-        for _ in 0 ..< 200 {
+        for _ in 0 ..< TestLivenessBudget.pollCount {
             let bound = transport.boundPort
             if bound != 0 {
                 port = bound
                 break
             }
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(for: TestLivenessBudget.pollInterval)
         }
         #expect(port != 0)
         do {
