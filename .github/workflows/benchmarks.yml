@@ -32,7 +32,7 @@ jobs:
   bench-linux:
     name: Comparative · Linux (x86_64)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - name: Setup · Check Out Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,7 +48,7 @@ jobs:
       - name: Setup · Install peers & load generator (oha, Go, Rust, Bun, nginx)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq jq nginx curl unzip >/dev/null
+          sudo apt-get install -y -qq jq nginx curl unzip erlang rebar3 libcurl4-openssl-dev python3-venv >/dev/null
           curl -fsSL "https://github.com/hatoo/oha/releases/download/v1.16.0/oha-linux-amd64" -o /tmp/oha
           chmod +x /tmp/oha && sudo mv /tmp/oha /usr/local/bin/oha
           bun_install="$(mktemp)"
@@ -56,7 +56,12 @@ jobs:
           bash "$bun_install" >/dev/null 2>&1
           rm -f "$bun_install"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-          oha --version && go version && rustc --version && nginx -v
+          deno_install="$(mktemp)"
+          curl -fsSL "https://deno.land/install.sh" -o "$deno_install"
+          sh "$deno_install" v2.9.8 >/dev/null 2>&1
+          rm -f "$deno_install"
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+          oha --version && go version && rustc --version && nginx -v && node --version && erl -noshell -eval 'halt().'
 
       - name: Test · Benchmark harness selftest
         run: bash Benchmarking/Bench/selftest.sh
@@ -74,11 +79,18 @@ jobs:
           ROUNDS="$INPUT_ROUNDS" \
           RATE=20000 \
           DURATION=5s \
-          SERVERS="ours rust go bun nginx" \
+          SERVERS="ours rust axum go bun node deno nginx cowboy inets" \
           BACKBONES="posixEpoll" \
           RESULTS_DIR=/tmp/bench-out/linux-rate \
           ./Benchmarking/Bench/run.sh | tee /tmp/bench-out/linux-rate.log
           python3 Benchmarking/Bench/cpu_report.py /tmp/bench-out/linux-rate 20000 > /tmp/bench-out/linux-rate.md
+
+      - name: Bench · HTTP clients (Benchmarking/Clients)
+        env:
+          INPUT_ROUNDS: ${{ inputs.rounds || '3' }}
+        run: |
+          ROUNDS="$INPUT_ROUNDS" RESULTS_DIR=/tmp/bench-out/linux-clients \
+          python3 Benchmarking/Clients/run.py | tee /tmp/bench-out/linux-clients.log
 
       - name: Summary · Append Linux tables
         run: |
@@ -90,6 +102,8 @@ jobs:
             echo "## Fixed-Rate Equal-Load Latency & Server CPU (\`RATE=20000\`, \`--latency-correction\`)"
             echo
             cat /tmp/bench-out/linux-rate.md
+            echo
+            cat /tmp/bench-out/linux-clients/SUMMARY.md
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload · Linux results
@@ -101,7 +115,7 @@ jobs:
   bench-macos:
     name: Comparative · macOS (Apple Silicon)
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - name: Setup · Check Out Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,7 +128,7 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: |
-          brew install oha go nginx caddy jq >/dev/null
+          brew install oha go nginx caddy jq deno node erlang rebar3 >/dev/null
           bun_install="$(mktemp)"
           curl -fsSL "https://bun.sh/install" -o "$bun_install"
           bash "$bun_install" >/dev/null 2>&1
@@ -143,11 +157,25 @@ jobs:
           ROUNDS="$INPUT_ROUNDS" \
           RATE=25000 \
           DURATION=5s \
-          SERVERS="ours rust go bun nginx caddy" \
+          SERVERS="ours rust axum go bun node deno nginx caddy cowboy inets" \
           BACKBONES="posixKqueue" \
           RESULTS_DIR=/tmp/bench-out/macos-rate \
           ./Benchmarking/Bench/run.sh | tee /tmp/bench-out/macos-rate.log
           python3 Benchmarking/Bench/cpu_report.py /tmp/bench-out/macos-rate 25000 > /tmp/bench-out/macos-rate.md
+
+      - name: Bench · HTTP/3 servers (h3.sh)
+        env:
+          INPUT_ROUNDS: ${{ inputs.rounds || '3' }}
+        run: |
+          ROUNDS="$INPUT_ROUNDS" RESULTS_DIR=/tmp/bench-out/macos-h3 \
+          ./Benchmarking/Bench/h3.sh | tee /tmp/bench-out/macos-h3.log
+
+      - name: Bench · HTTP clients (Benchmarking/Clients)
+        env:
+          INPUT_ROUNDS: ${{ inputs.rounds || '3' }}
+        run: |
+          ROUNDS="$INPUT_ROUNDS" RESULTS_DIR=/tmp/bench-out/macos-clients \
+          python3 Benchmarking/Clients/run.py | tee /tmp/bench-out/macos-clients.log
 
       - name: Summary · Append macOS tables
         run: |
@@ -159,6 +187,10 @@ jobs:
             echo "## Fixed-Rate Equal-Load Latency & Server CPU (\`RATE=25000\`, \`--latency-correction\`)"
             echo
             cat /tmp/bench-out/macos-rate.md
+            echo
+            cat /tmp/bench-out/macos-h3/SUMMARY.md
+            echo
+            cat /tmp/bench-out/macos-clients/SUMMARY.md
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload · macOS results
