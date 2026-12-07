@@ -112,73 +112,35 @@ public enum TCPClientConnector {
         #endif
     }
 
-    /// RFC 8305 §5 Happy Eyeballs v2 staggered race: candidate `i` starts after `250 ms * i`
-    /// (capped at 6 candidates) so candidate `0` gets a clean 250 ms head start, and if it stalls
-    /// (for example, blackholed IPv6), candidate `1` (the alternate address family via ``interleaveFamilies(_:)``)
-    /// wins immediately; all losing tasks are cancelled and any late-winning fds are closed cleanly.
+    /// RFC 8305 §5 Happy Eyeballs v2 race (``ConnectionRace``): each candidate starts when the one
+    /// before it fails or 250 ms after it started, whichever is first (capped at 6 candidates), so a
+    /// refused address hands over at once and a blackholed one costs one delay; losing attempts are
+    /// cancelled and any late-winning descriptor is closed.
     private static func raceCandidates(
         _ candidates: [Candidate],
         host: String,
         port: UInt16,
         loops: [Loop]
     ) async throws -> (fd: Int32, loop: Loop) {
-        if candidates.count == 1 {
-            let index = nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue
-            let loop = loops[abs(index) % loops.count]
-            let fd = try await open(candidates[0], on: loop)
-            return (fd, loop)
-        }
         let limited = Array(candidates.prefix(6))
-        return try await withThrowingTaskGroup(of: Result<(Int32, Loop), any Error>.self) { group in
-            for (rank, candidate) in limited.enumerated() {
-                let loopIdx = nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue
-                let loop = loops[abs(loopIdx) % loops.count]
-                group.addTask {
-                    await attemptCandidate(candidate, rank: rank, on: loop)
-                }
-            }
-            var winner: (Int32, Loop)?
-            var lastError = "no address for \(host)"
-            for try await outcome in group {
-                switch outcome {
-                    case .success(let pair):
-                        if winner == nil {
-                            winner = pair
-                            group.cancelAll()
-                        }
-                        else {
-                            pair.1.closeDescriptor(pair.0)
-                        }
-                    case .failure(let error):
-                        lastError = "\(error)"
-                }
-            }
-            if let winner {
-                return winner
-            }
-            throw TransportError.ioFailed("connect \(host):\(port) failed: \(lastError)")
-        }
-    }
-
-    private static func attemptCandidate(
-        _ candidate: Candidate,
-        rank: Int,
-        on loop: Loop
-    ) async -> Result<(Int32, Loop), any Error> {
-        if rank > 0 {
-            do {
-                try await Task.sleep(for: .milliseconds(250 * rank))
-            }
-            catch {
-                return .failure(error)
-            }
-        }
         do {
-            let fd = try await open(candidate, on: loop)
-            return .success((fd, loop))
+            return try await ConnectionRace.run(
+                attempts: limited.count,
+                delay: .milliseconds(250),
+                clock: ContinuousClock(),
+                attempt: { rank in
+                    let index = nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue
+                    let loop = loops[abs(index) % loops.count]
+                    return (try await open(limited[rank], on: loop), loop)
+                },
+                discard: { late in late.loop.closeDescriptor(late.fd) }
+            )
+        }
+        catch is CancellationError {
+            throw CancellationError()
         }
         catch {
-            return .failure(error)
+            throw TransportError.ioFailed("connect \(host):\(port) failed: \(error)")
         }
     }
 
