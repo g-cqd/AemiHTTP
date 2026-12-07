@@ -130,6 +130,20 @@ struct PortableQUICClientCreditTests {
         await connection.close(errorCode: 0)
     }
 
+    @Test("A client refuses a STREAM frame in a Handshake packet with PROTOCOL_VIOLATION")
+    func refusesStreamDataInHandshake() async throws {
+        let connection = try Self.makeConnection()
+        let injected = QUICFrame.stream(id: Self.serverUni(0), offset: 0, fin: false, data: [0])
+        let refused = QUICProtocolError.transport(
+            .protocolViolation,
+            "frame not allowed in this packet type"
+        )
+        await #expect(throws: refused) {
+            try await connection.processFrames([injected], space: .handshake)
+        }
+        await connection.close(errorCode: 0)
+    }
+
     /// Closing twice must not close the descriptor number again: by then it may belong to another
     /// socket, and closing that one breaks an unrelated connection (or traps libdispatch).
     @Test("A second close leaves a descriptor that reused the number untouched")

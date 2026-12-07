@@ -141,21 +141,18 @@ extension PortableQUICClientConnection {
 
                 case .initial(_, let scid, _, let pn, let frames):
                     let hadHS = core.withLock { $0.handshakeServer != nil }
-                    core.withLock { st in
+                    let fresh = core.withLock { st in
                         if !scid.isEmpty { st.dcid = scid }
-                        recordRecvPN(pn, space: .initial, frames: frames, state: &st)
+                        return st.recordReceived(pn, in: .initial, frames: frames)
                     }
-                    try await processFrames(frames, space: .initial)
+                    if fresh { try await processFrames(frames, space: .initial) }
                     if !hadHS, core.withLock({ $0.handshakeServer != nil }) {
                         installedNewKeys = true
                     }
 
                 case .handshake(_, _, let pn, let frames):
                     let hadApp = core.withLock { $0.appServer != nil }
-                    core.withLock { st in
-                        recordRecvPN(pn, space: .handshake, frames: frames, state: &st)
-                    }
-                    try await processFrames(frames, space: .handshake)
+                    try await processIfFresh(pn, in: .handshake, frames: frames)
                     if !hadApp, core.withLock({ $0.appServer != nil }) { installedNewKeys = true }
 
                 case .shortHeader(let pn, let keyPhase, let frames):
@@ -170,10 +167,7 @@ extension PortableQUICClientConnection {
                             }
                         }
                     }
-                    core.withLock { st in
-                        recordRecvPN(pn, space: .application, frames: frames, state: &st)
-                    }
-                    try await processFrames(frames, space: .application)
+                    try await processIfFresh(pn, in: .application, frames: frames)
             }
         }
 
@@ -193,16 +187,10 @@ extension PortableQUICClientConnection {
             )
             for pkt in pass2 {
                 if case .handshake(_, _, let pn, let frames) = pkt {
-                    core.withLock {
-                        recordRecvPN(pn, space: .handshake, frames: frames, state: &$0)
-                    }
-                    try await processFrames(frames, space: .handshake)
+                    try await processIfFresh(pn, in: .handshake, frames: frames)
                 }
                 else if case .shortHeader(let pn, _, let frames) = pkt {
-                    core.withLock {
-                        recordRecvPN(pn, space: .application, frames: frames, state: &$0)
-                    }
-                    try await processFrames(frames, space: .application)
+                    try await processIfFresh(pn, in: .application, frames: frames)
                 }
             }
         }

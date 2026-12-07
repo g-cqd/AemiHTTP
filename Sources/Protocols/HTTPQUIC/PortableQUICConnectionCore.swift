@@ -27,6 +27,9 @@ public protocol PortableQUICConnectionCore: AnyObject, Sendable {
 
     /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
     func close(after error: QUICProtocolError) async
+
+    /// Applies the frames of one authenticated packet of `space`.
+    func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws
 }
 
 extension PortableQUICConnectionCore {
@@ -58,6 +61,27 @@ extension PortableQUICConnectionCore {
     public func sendResetStream(streamID sid: QUICStreamID, errorCode: UInt64) {
         let packet = withSendState { st in st.sealReset(sid, errorCode: errorCode) }
         if let packet { try? transmit(packet) }
+    }
+
+    /// Processes one packet's frames unless its number was received before (RFC 9000 §12.3).
+    public func processIfFresh(
+        _ number: UInt64,
+        in space: QUICPacketSpace,
+        frames: [QUICFrame]
+    ) async throws {
+        let fresh = withSendState { st in st.recordReceived(number, in: space, frames: frames) }
+        if fresh { try await processFrames(frames, space: space) }
+    }
+
+    /// Refuses a packet carrying frames its packet type may not (RFC 9000 §12.4): closes and throws.
+    public func requirePermittedFrames(
+        _ frames: [QUICFrame], in space: QUICPacketSpace
+    ) async throws {
+        if let violation = QUICFrame.packetTypeViolation(in: frames, space: space) {
+            try await settle([], violation: violation) { _ in
+                // Nothing was accepted from this packet.
+            }
+        }
     }
 
     /// Ends a batch of frames: after a violation, closes the connection and throws it; otherwise

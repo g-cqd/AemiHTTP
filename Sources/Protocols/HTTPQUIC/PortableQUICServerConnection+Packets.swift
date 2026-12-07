@@ -5,26 +5,9 @@ internal import HTTPTransport
 internal import Synchronization
 
 extension PortableQUICServerConnection {
-    func recordRecvPN(
-        _ pn: UInt64, space: QUICPacketSpace, frames: [QUICFrame], state: inout CoreState
-    ) {
-        if state.hasRecvPN[space] != true || pn > (state.largestRecvPN[space] ?? 0) {
-            state.largestRecvPN[space] = pn
-            state.hasRecvPN[space] = true
-        }
-        let ackEliciting = frames.contains {
-            switch $0 {
-                case .ack, .padding, .connectionClose:
-                    false
-                default:
-                    true
-            }
-        }
-        if ackEliciting { state.ackNeeded[space] = true }
-    }
-
     // swiftlint:disable:next cyclomatic_complexity
     func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws {
+        try await requirePermittedFrames(frames, in: space)
         var cryptoChunks: [UInt8] = []
         var deliveries: [PortableQUICDelivery] = []
         var lostToResend: [QUICFrame] = []
@@ -105,14 +88,7 @@ extension PortableQUICServerConnection {
                         let off = st.cryptoSendOffset[.initial] ?? 0
                         st.cryptoSendOffset[.initial] = off + UInt64(flight.bytes.count)
                         var f: [QUICFrame] = []
-                        if let largest = st.largestRecvPN[.initial] {
-                            f.append(
-                                .ack(
-                                    largest: largest, delay: 0, firstRange: largest, extraRanges: []
-                                )
-                            )
-                            st.ackNeeded[.initial] = false
-                        }
+                        if let ack = st.ack(for: .initial) { f.append(ack) }
                         f.append(.crypto(offset: off, data: flight.bytes))
                         out.append(
                             try QUICPacketCodec.encodeInitial(
@@ -153,23 +129,15 @@ extension PortableQUICServerConnection {
                     let pn = st.nextPN[.application] ?? 0
                     st.nextPN[.application] = pn + 1
                     let f: [QUICFrame] = [.handshakeDone]
-                    if let largest = st.largestRecvPN[.handshake], let hsSrv = st.handshakeServer {
+                    if let hsSrv = st.handshakeServer, let ack = st.ack(for: .handshake) {
                         let hsPN = st.nextPN[.handshake] ?? 0
                         st.nextPN[.handshake] = hsPN + 1
-                        st.ackNeeded[.handshake] = false
                         out.append(
                             try QUICPacketCodec.encodeHandshake(
                                 dcid: st.clientSCID,
                                 scid: st.serverSCID,
                                 packetNumber: hsPN,
-                                frames: [
-                                    .ack(
-                                        largest: largest,
-                                        delay: 0,
-                                        firstRange: largest,
-                                        extraRanges: []
-                                    )
-                                ],
+                                frames: [ack],
                                 protector: hsSrv
                             )
                         )
@@ -211,7 +179,7 @@ extension PortableQUICServerConnection {
                 }
                 let control = st.ledger.takeControlFrames()
                 var frames = control
-                if let ack = st.takeApplicationAck() { frames.append(ack) }
+                if let ack = st.takeAck(for: .application) { frames.append(ack) }
                 guard !frames.isEmpty else {
                     return nil
                 }

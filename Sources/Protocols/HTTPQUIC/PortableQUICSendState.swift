@@ -30,7 +30,9 @@ public protocol PortableQUICSendState {
     /// Whether each space owes the peer an ACK.
     var ackNeeded: [QUICPacketSpace: Bool] { get set }
     /// The largest packet number received in each space.
-    var largestRecvPN: [QUICPacketSpace: UInt64] { get }
+    var largestRecvPN: [QUICPacketSpace: UInt64] { get set }
+    /// The packet numbers received in each space, for duplicates and ACK ranges.
+    var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] { get set }
     /// How many bytes were sent on each stream.
     var streamSendOffset: [QUICStreamID: UInt64] { get set }
     /// The channel of each tracked stream.
@@ -79,13 +81,37 @@ extension PortableQUICSendState {
         }
     }
 
-    /// Takes the ACK this space owes, if any, as a frame.
-    public mutating func takeApplicationAck() -> QUICFrame? {
-        guard ackNeeded[.application] == true, let largest = largestRecvPN[.application] else {
+    /// Records packet `number` of `space`; `false` means a duplicate, not to be processed (§12.3).
+    public mutating func recordReceived(
+        _ number: UInt64,
+        in space: QUICPacketSpace,
+        frames: [QUICFrame]
+    ) -> Bool {
+        var record = receivedPackets.removeValue(forKey: space) ?? QUICReceivedPackets()
+        defer { receivedPackets[space] = record }
+        guard record.insert(number) else {
+            return false
+        }
+        largestRecvPN[space] = record.largest
+        if frames.contains(where: \.isAckEliciting) { ackNeeded[space] = true }
+        return true
+    }
+
+    /// The ACK frame reporting what `space` received, whether or not one is owed.
+    public mutating func ack(for space: QUICPacketSpace) -> QUICFrame? {
+        guard let ack = receivedPackets[space]?.ackFrame() else {
             return nil
         }
-        ackNeeded[.application] = false
-        return .ack(largest: largest, delay: 0, firstRange: 0, extraRanges: [])
+        ackNeeded[space] = false
+        return ack
+    }
+
+    /// The ACK `space` owes, if one is owed (RFC 9000 §13.2.1).
+    public mutating func takeAck(for space: QUICPacketSpace) -> QUICFrame? {
+        guard ackNeeded[space] == true else {
+            return nil
+        }
+        return ack(for: space)
     }
 
     /// Seals one chunk of stream data; the last chunk also carries pending credit frames.
@@ -105,7 +131,7 @@ extension PortableQUICSendState {
         ]
         if fin, isLast { finishSending(sid) }
         if isLast { frames += ledger.takeControlFrames() }
-        if let ack = takeApplicationAck() { frames.append(ack) }
+        if let ack = takeAck(for: .application) { frames.append(ack) }
         return try sealApplication(frames, tracking: frames, protector: protector)
     }
 

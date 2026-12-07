@@ -167,17 +167,9 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                     isNew = false
                 }
                 else {
-                    // Only create a new server session on an Initial long-header packet (RFC 9000 §17.2.2)
-                    guard dgram.count >= 7, (dgram[0] & 0xC0) == 0xC0, ((dgram[0] & 0x30) >> 4) == 0
-                    else {
+                    guard let (clientDCID, clientSCID) = Self.acceptableNewInitial(dgram) else {
                         continue
                     }
-                    let dcidLen = Int(dgram[5])
-                    guard 6 + dcidLen + 1 <= dgram.count else { continue }
-                    let clientDCID = Array(dgram[6 ..< (6 + dcidLen)])
-                    let scidLen = Int(dgram[6 + dcidLen])
-                    guard 7 + dcidLen + scidLen <= dgram.count else { continue }
-                    let clientSCID = Array(dgram[(7 + dcidLen) ..< (7 + dcidLen + scidLen)])
 
                     // Enforce admission BEFORE allocating TLS/QUIC state (CWE-400 / audit F8).
                     let ticket: AdmissionTicket?
@@ -212,8 +204,14 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                 }
 
                 do {
-                    let becameReady = try await session.handleDatagram(dgram)
-                    if becameReady || (isNew && session.isReady) {
+                    let outcome = try await session.handleDatagram(dgram)
+                    // A first datagram that authenticates nothing is noise: keep no state for it.
+                    if isNew, !outcome.authenticated {
+                        await session.close(errorCode: 0)
+                        state.withLock { _ = $0.sessions.removeValue(forKey: key) }
+                        continue
+                    }
+                    if outcome.becameReady || (isNew && session.isReady) {
                         if session.markYielded() {
                             state.withLock(\.continuation)?.yield(session)
                         }
@@ -227,6 +225,29 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
         }
         state.withLock { $0.loopTask = task }
         return stream
+    }
+
+    /// The connection IDs of a datagram that may open a session, or `nil` to ignore it.
+    ///
+    /// Only a QUIC v1 Initial in a datagram of at least 1,200 bytes (RFC 9000 §14.1), with a
+    /// destination ID of 8 to 20 bytes (§7.2) and a source ID of at most 20 (§17.2), opens one.
+    static func acceptableNewInitial(_ datagram: [UInt8]) -> (dcid: [UInt8], scid: [UInt8])? {
+        guard datagram.count >= 1_200, datagram[0] & 0xF0 == 0xC0,
+            datagram[1 ..< 5].elementsEqual([0, 0, 0, 1])
+        else {
+            return nil
+        }
+        let dcidLength = Int(datagram[5])
+        guard (8 ... 20).contains(dcidLength) else {
+            return nil
+        }
+        let scidLength = Int(datagram[6 + dcidLength])
+        guard scidLength <= 20 else {
+            return nil
+        }
+        let dcid = Array(datagram[6 ..< 6 + dcidLength])
+        let scidStart = 7 + dcidLength
+        return (dcid, Array(datagram[scidStart ..< scidStart + scidLength]))
     }
 
     /// Stops accepting datagrams and closes the bound UDP socket and active sessions.

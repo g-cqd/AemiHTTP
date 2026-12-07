@@ -107,14 +107,17 @@ public enum QUICPacketCodec {
                 var slice = Array(datagram[offset ..< datagram.count])
                 let relPNOffset = 1 + localCIDLength
                 guard relPNOffset + 20 <= slice.count else { break }
-                let (pn, keyPhase, plaintext) = try unprotectAndOpenShort(
-                    packet: &slice,
-                    pnOffset: relPNOffset,
-                    protector: protector,
-                    nextProtector: nextApplicationProtector,
-                    currentKeyPhase: currentKeyPhase,
-                    largest: largestReceived[.application] ?? 0
-                )
+                // RFC 9001 §5.5: what fails authentication is discarded, never answered.
+                guard
+                    let (pn, keyPhase, plaintext) = try? unprotectAndOpenShort(
+                        packet: &slice,
+                        pnOffset: relPNOffset,
+                        protector: protector,
+                        nextProtector: nextApplicationProtector,
+                        currentKeyPhase: currentKeyPhase,
+                        largest: largestReceived[.application] ?? 0
+                    )
+                else { break }
                 packets.append(
                     .shortHeader(
                         packetNumber: pn,
@@ -176,13 +179,19 @@ public enum QUICPacketCodec {
                 packetType == 0 ? initialProtector : handshakeProtector
             if let protector {
                 var slice = Array(datagram[offset ..< packetEnd])
-                let (pn, plaintext) = try unprotectAndOpen(
-                    packet: &slice,
-                    pnOffset: pnOffset - offset,
-                    isLong: true,
-                    protector: protector,
-                    largest: largestReceived[space] ?? 0
-                )
+                // RFC 9001 §5.5: discard what fails authentication and go on to the next packet.
+                guard
+                    let (pn, plaintext) = try? unprotectAndOpen(
+                        packet: &slice,
+                        pnOffset: pnOffset - offset,
+                        isLong: true,
+                        protector: protector,
+                        largest: largestReceived[space] ?? 0
+                    )
+                else {
+                    offset = packetEnd
+                    continue
+                }
                 let frames = try QUICFrame.decodeAll(plaintext)
                 if packetType == 0 {
                     packets.append(

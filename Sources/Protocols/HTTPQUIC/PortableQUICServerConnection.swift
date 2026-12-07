@@ -28,7 +28,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var appClientKeyPhase = false
         var nextPN: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0, .application: 0]
         var largestRecvPN: [QUICPacketSpace: UInt64] = [:]
-        var hasRecvPN: [QUICPacketSpace: Bool] = [:]
+        var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] = [:]
         var ackNeeded: [QUICPacketSpace: Bool] = [:]
         var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] = [:]
         var cryptoSendOffset: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0]
@@ -154,9 +154,17 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         onClose?()
     }
 
-    /// Processes an inbound UDP datagram from this peer; returns `true` on the packet that completes the handshake.
+    /// What one datagram did to the connection.
+    struct DatagramOutcome {
+        /// Whether at least one packet in it authenticated.
+        let authenticated: Bool
+        /// Whether it completed the handshake.
+        let becameReady: Bool
+    }
+
+    /// Processes an inbound UDP datagram from this peer.
     // swiftlint:disable:next cyclomatic_complexity
-    func handleDatagram(_ datagram: [UInt8]) async throws -> Bool {
+    func handleDatagram(_ datagram: [UInt8]) async throws -> DatagramOutcome {
         let wasComplete = core.withLock(\.handshakeComplete)
         let snap = core.withLock { st in
             (
@@ -185,21 +193,18 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             switch pkt {
                 case .initial(_, let scid, _, let pn, let frames):
                     let hadHS = core.withLock { $0.handshakeClient != nil }
-                    core.withLock { st in
+                    let fresh = core.withLock { st in
                         if !scid.isEmpty { st.clientSCID = scid }
-                        recordRecvPN(pn, space: .initial, frames: frames, state: &st)
+                        return st.recordReceived(pn, in: .initial, frames: frames)
                     }
-                    try await processFrames(frames, space: .initial)
+                    if fresh { try await processFrames(frames, space: .initial) }
                     if !hadHS, core.withLock({ $0.handshakeClient != nil }) {
                         installedNewKeys = true
                     }
 
                 case .handshake(_, _, let pn, let frames):
                     let hadApp = core.withLock { $0.appClient != nil }
-                    core.withLock {
-                        recordRecvPN(pn, space: .handshake, frames: frames, state: &$0)
-                    }
-                    try await processFrames(frames, space: .handshake)
+                    try await processIfFresh(pn, in: .handshake, frames: frames)
                     if !hadApp, core.withLock({ $0.appClient != nil }) { installedNewKeys = true }
 
                 case .shortHeader(let pn, let keyPhase, let frames):
@@ -213,9 +218,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                                 st.appServerKeyPhase.toggle()
                             }
                         }
-                        recordRecvPN(pn, space: .application, frames: frames, state: &st)
                     }
-                    try await processFrames(frames, space: .application)
+                    try await processIfFresh(pn, in: .application, frames: frames)
 
                 case .retry:
                     break
@@ -241,22 +245,19 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             )
             for pkt in pass2 {
                 if case .handshake(_, _, let pn, let frames) = pkt {
-                    core.withLock {
-                        recordRecvPN(pn, space: .handshake, frames: frames, state: &$0)
-                    }
-                    try await processFrames(frames, space: .handshake)
+                    try await processIfFresh(pn, in: .handshake, frames: frames)
                 }
                 else if case .shortHeader(let pn, _, let frames) = pkt {
-                    core.withLock {
-                        recordRecvPN(pn, space: .application, frames: frames, state: &$0)
-                    }
-                    try await processFrames(frames, space: .application)
+                    try await processIfFresh(pn, in: .application, frames: frames)
                 }
             }
         }
 
         try flushControlFrames()
-        return !wasComplete && core.withLock(\.handshakeComplete)
+        return DatagramOutcome(
+            authenticated: !decoded.isEmpty,
+            becameReady: !wasComplete && core.withLock(\.handshakeComplete)
+        )
     }
 
     deinit {

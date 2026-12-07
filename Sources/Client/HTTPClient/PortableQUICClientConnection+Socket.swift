@@ -15,28 +15,9 @@ internal import Synchronization
 #endif
 
 extension PortableQUICClientConnection {
-    func recordRecvPN(
-        _ pn: UInt64, space: QUICPacketSpace, frames: [QUICFrame], state: inout CoreState
-    ) {
-        if state.hasRecvPN[space] != true || pn > (state.largestRecvPN[space] ?? 0) {
-            state.largestRecvPN[space] = pn
-            state.hasRecvPN[space] = true
-        }
-        let isAckEliciting = frames.contains { frame in
-            switch frame {
-                case .ack, .padding, .connectionClose:
-                    false
-                default:
-                    true
-            }
-        }
-        if isAckEliciting {
-            state.ackNeeded[space] = true
-        }
-    }
-
     // swiftlint:disable:next cyclomatic_complexity
     func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws {
+        try await requirePermittedFrames(frames, in: space)
         var openers: [CheckedContinuation<Void, Never>] = []
         defer { for opener in openers { opener.resume() } }
         var cryptoChunks: [UInt8] = []
@@ -190,14 +171,7 @@ extension PortableQUICClientConnection {
                         let off = st.cryptoSendOffset[.handshake] ?? 0
                         st.cryptoSendOffset[.handshake] = off + UInt64(flight.bytes.count)
                         var hFrames: [QUICFrame] = []
-                        if let largest = st.largestRecvPN[.handshake] {
-                            hFrames.append(
-                                .ack(
-                                    largest: largest, delay: 0, firstRange: largest, extraRanges: []
-                                )
-                            )
-                            st.ackNeeded[.handshake] = false
-                        }
+                        if let ack = st.ack(for: .handshake) { hFrames.append(ack) }
                         hFrames.append(.crypto(offset: off, data: flight.bytes))
                         out.append(
                             try QUICPacketCodec.encodeHandshake(
@@ -217,56 +191,39 @@ extension PortableQUICClientConnection {
     }
 
     func flushControlFrames() throws {
-        // swiftlint:disable:next closure_body_length
         let packets: [[UInt8]] = try core.withLock { st in
             var out: [[UInt8]] = []
-            if st.ackNeeded[.initial] == true, st.handshakeClient == nil,
-                let largest = st.largestRecvPN[.initial]
-            {
+            if st.handshakeClient == nil, let ack = st.takeAck(for: .initial) {
                 let pn = st.nextPN[.initial] ?? 0
                 st.nextPN[.initial] = pn + 1
-                st.ackNeeded[.initial] = false
                 out.append(
                     try QUICPacketCodec.encodeInitial(
                         dcid: st.dcid,
                         scid: st.scid,
                         token: st.retryToken,
                         packetNumber: pn,
-                        frames: [
-                            .ack(largest: largest, delay: 0, firstRange: largest, extraRanges: [])
-                        ],
+                        frames: [ack],
                         protector: st.initialClient,
                         minimumDatagramSize: 1_200
                     )
                 )
             }
-            if st.ackNeeded[.handshake] == true, let hs = st.handshakeClient,
-                let largest = st.largestRecvPN[.handshake]
-            {
+            if let hs = st.handshakeClient, let ack = st.takeAck(for: .handshake) {
                 let pn = st.nextPN[.handshake] ?? 0
                 st.nextPN[.handshake] = pn + 1
-                st.ackNeeded[.handshake] = false
                 out.append(
                     try QUICPacketCodec.encodeHandshake(
                         dcid: st.dcid,
                         scid: st.scid,
                         packetNumber: pn,
-                        frames: [
-                            .ack(largest: largest, delay: 0, firstRange: largest, extraRanges: [])
-                        ],
+                        frames: [ack],
                         protector: hs
                     )
                 )
             }
             if let app = st.appClient {
                 var appFrames: [QUICFrame] = []
-                if st.ackNeeded[.application] == true, let largest = st.largestRecvPN[.application]
-                {
-                    appFrames.append(
-                        .ack(largest: largest, delay: 0, firstRange: 0, extraRanges: [])
-                    )
-                    st.ackNeeded[.application] = false
-                }
+                if let ack = st.takeAck(for: .application) { appFrames.append(ack) }
                 let control = st.ledger.takeControlFrames()
                 appFrames += control
                 if !appFrames.isEmpty {
