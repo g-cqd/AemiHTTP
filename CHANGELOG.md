@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.1 (2026-12-06)
+
+### Fixed
+- `HTTP3ClientDriver`: closing a connection now ends the tasks reading the peer's streams. They were unstructured
+  tasks holding the driver, and a peer control stream stays open for the whole connection, so a closed driver and its
+  QUIC connection stayed alive until the transport ended the stream.
+- `PortableTLSTransport` builds again with `HTTP_PORTABLE_TLS=1` (the handshake task captured the transport implicitly).
+- The portable QUIC client and server connections and streams, and `HTTPMessageSignature`'s signing and verifying
+  keys, are checked `Sendable` instead of `@unchecked Sendable`; the dispatch-source holders that stay unchecked carry
+  a safety argument.
+
+### Changed
+- The macOS undefined-behaviour sanitizer job links the UBSan runtime explicitly instead of using the deprecated
+  `--build-system native`.
+
 ## Unreleased — in-house DEFLATE: system zlib leaves the package (2026-08-17)
 
 `HTTPDeflate` is a from-scratch, pure-Swift RFC 1951 DEFLATE codec (inflate + deflate) with the
