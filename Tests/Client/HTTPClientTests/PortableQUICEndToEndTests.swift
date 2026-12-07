@@ -23,16 +23,16 @@ struct PortableQUICEndToEndTests {
     private static let serialSequence = Atomic<UInt64>(0)
 
     /// Generates an ephemeral self-signed ECDSA P-256 leaf cert for `localhost` in memory.
-    static func makeSelfSignedIdentity() throws -> (
-        identity: TLSCertificateIdentity, certDER: [UInt8]
-    ) {
+    static func makeSelfSignedIdentity(
+        names: [GeneralName] = [
+            .dnsName("localhost"), .ipAddress(ASN1OctetString(contentBytes: [127, 0, 0, 1]))
+        ]
+    ) throws -> (identity: TLSCertificateIdentity, certDER: [UInt8]) {
         let p256Key = P256.Signing.PrivateKey()
         let certKey = Certificate.PrivateKey(p256Key)
         let name = try DistinguishedName { CommonName("localhost") }
         let extensions = try Certificate.Extensions {
-            SubjectAlternativeNames([
-                .dnsName("localhost"), .ipAddress(ASN1OctetString(contentBytes: [127, 0, 0, 1]))
-            ])
+            SubjectAlternativeNames(names)
             BasicConstraints.isCertificateAuthority(maxPathLength: nil)
             KeyUsage(digitalSignature: true, keyCertSign: true)
             try ExtendedKeyUsage([.serverAuth])
@@ -224,6 +224,61 @@ struct PortableQUICEndToEndTests {
             try await Task.sleep(for: TestLivenessBudget.pollInterval)
         }
         #expect(server.activeSessionCount == 0)
+        await connection.close(errorCode: 0)
+        await server.shutdown()
+    }
+
+    /// Guards against the class of CVE-2025-4947 (verification skipped for IP-literal hosts).
+    ///
+    /// A QUIC client dialing an IP address must match it against the certificate's IP SANs.
+    @Test(
+        "The portable QUIC client refuses a certificate without the IP literal it dialed",
+        arguments: [
+            [GeneralName.dnsName("localhost")],
+            [GeneralName.ipAddress(ASN1OctetString(contentBytes: [127, 0, 0, 2]))]
+        ]
+    )
+    func ipLiteralMustMatchCertificate(names: [GeneralName]) async throws {
+        let (identity, certDER) = try Self.makeSelfSignedIdentity(names: names)
+        let server = PortableQUICServerTransport(
+            host: "127.0.0.1",
+            port: 0,
+            identity: identity,
+            alpnProtocols: ["h3"]
+        )
+        _ = try await server.start(admission: nil)
+        defer { Task { await server.shutdown() } }
+        let anchors = try TLSTrustAnchors(rootsDER: [certDER])
+        let dialer = PortableQUICClientDialer(trustAnchors: anchors)
+        await #expect(throws: (any Error).self) {
+            let connection = try await dialer.connect(
+                host: "127.0.0.1",
+                port: server.boundPort,
+                alpnProtocols: ["h3"]
+            )
+            await connection.close(errorCode: 0)
+        }
+    }
+
+    @Test("The portable QUIC client accepts a certificate whose IP SAN names the dialed address")
+    func ipLiteralMatchingCertificateConnects() async throws {
+        let (identity, certDER) = try Self.makeSelfSignedIdentity(
+            names: [.ipAddress(ASN1OctetString(contentBytes: [127, 0, 0, 1]))]
+        )
+        let server = PortableQUICServerTransport(
+            host: "127.0.0.1",
+            port: 0,
+            identity: identity,
+            alpnProtocols: ["h3"]
+        )
+        _ = try await server.start(admission: nil)
+        let anchors = try TLSTrustAnchors(rootsDER: [certDER])
+        let dialer = PortableQUICClientDialer(trustAnchors: anchors)
+        let connection = try await dialer.connect(
+            host: "127.0.0.1",
+            port: server.boundPort,
+            alpnProtocols: ["h3"]
+        )
         await connection.close(errorCode: 0)
         await server.shutdown()
     }

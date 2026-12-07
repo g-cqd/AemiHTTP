@@ -1,5 +1,7 @@
 /// The RFC 9000 §20.1 transport error codes this stack raises against a misbehaving peer.
 public enum QUICTransportErrorCode: UInt64, Sendable, Equatable {
+    /// A local limit or failure that no more specific code describes.
+    case internalError = 0x01
     /// The peer sent more data than the advertised flow-control limit allows.
     case flowControl = 0x03
     /// The peer opened a stream beyond the advertised stream count.
@@ -12,4 +14,6 @@ public enum QUICTransportErrorCode: UInt64, Sendable, Equatable {
     case frameEncoding = 0x07
     /// The peer violated the protocol in a way no more specific code covers.
     case protocolViolation = 0x0A
+    /// The peer sent more CRYPTO data than the receiver buffers (RFC 9000 §7.5).
+    case cryptoBufferExceeded = 0x0D
 }

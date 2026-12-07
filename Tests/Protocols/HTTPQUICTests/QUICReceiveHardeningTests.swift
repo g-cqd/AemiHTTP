@@ -196,4 +196,30 @@ struct QUICReceiveHardeningTests {
             try await server.connection.processFrames([forged], space: .application)
         }
     }
+
+    @Test(
+        "A server closes with CRYPTO_BUFFER_EXCEEDED on CRYPTO data far past the handshake (§7.5)")
+    func cryptoFarAheadCloses() async throws {
+        let server = OneRTTServer.make()
+        let flood = QUICFrame.crypto(offset: 1 << 20, data: Array(repeating: 0, count: 1_000))
+        await #expect(throws: QUICProtocolError.self) {
+            try await server.connection.processFrames([flood], space: .initial)
+        }
+        let closed = server.connection.core.withLock(\.closed)
+        #expect(closed)
+    }
+
+    @Test("A stream fragment flood closes the connection rather than silently dropping data")
+    func streamFragmentFloodCloses() async throws {
+        let server = OneRTTServer.make()
+        var frames: [QUICFrame] = []
+        for index in 1 ... QUICByteReassembler.streamMaxGaps + 1 {
+            frames.append(.stream(id: 0, offset: UInt64(index * 2), fin: false, data: [1]))
+        }
+        await #expect(throws: QUICProtocolError.self) {
+            try await server.connection.processFrames(frames, space: .application)
+        }
+        let closed = server.connection.core.withLock(\.closed)
+        #expect(closed)
+    }
 }

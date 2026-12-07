@@ -64,9 +64,14 @@ extension PortableQUICClientConnection {
                         }
 
                     case .crypto(let offset, let data):
-                        var reasm = st.cryptoReassemblers[space] ?? QUICByteReassembler()
-                        let (ready, _) = reasm.insert(offset: offset, data: data)
-                        st.cryptoReassemblers[space] = reasm
+                        let ready: [UInt8]
+                        do throws(QUICProtocolError) {
+                            ready = try st.acceptCrypto(offset: offset, data: data, in: space)
+                        }
+                        catch {
+                            closeError = error
+                            break frameLoop
+                        }
                         if !ready.isEmpty { cryptoChunks.append(contentsOf: ready) }
 
                     case .pathChallenge(let bytes):

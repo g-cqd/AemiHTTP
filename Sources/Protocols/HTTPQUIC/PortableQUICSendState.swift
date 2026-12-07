@@ -33,6 +33,8 @@ public protocol PortableQUICSendState {
     var largestRecvPN: [QUICPacketSpace: UInt64] { get set }
     /// The peer's transport parameters, once the handshake delivered them.
     var peerTransportParameters: QUICTransportParameters? { get }
+    /// CRYPTO data reassembly for each packet number space.
+    var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] { get set }
     /// The packet numbers received in each space, for duplicates and ACK ranges.
     var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] { get set }
     /// When the 1-RTT ACK is due (RFC 9000 §13.2).
@@ -180,6 +182,22 @@ extension PortableQUICSendState {
         if isLast { frames += ledger.takeControlFrames() }
         if let ack = takeAck(for: .application) { frames.append(ack) }
         return try sealApplication(frames, tracking: frames, protector: protector)
+    }
+
+    /// Buffers CRYPTO data of `space` and returns what is now contiguous for TLS (RFC 9000 §7.5).
+    public mutating func acceptCrypto(
+        offset: UInt64,
+        data: [UInt8],
+        in space: QUICPacketSpace
+    ) throws(QUICProtocolError) -> [UInt8] {
+        var reassembler = cryptoReassemblers[space] ?? .crypto()
+        defer { cryptoReassemblers[space] = reassembler }
+        do {
+            return try reassembler.accept(offset: offset, data: data).bytes
+        }
+        catch {
+            throw .transport(.cryptoBufferExceeded, error.reason)
+        }
     }
 
     /// Checks a peer's ACK frame and applies it to loss recovery (RFC 9000 §13.1, §19.3).

@@ -149,7 +149,8 @@ public struct QUICStreamLedger: Sendable {
         guard !receiveDone.contains(sid) else {
             return .ignored
         }
-        var reassembler = reassemblers[sid] ?? QUICByteReassembler()
+        let window = streamReceive[sid]?.window ?? limits.initialMaxData
+        var reassembler = reassemblers[sid] ?? QUICByteReassembler.stream(window: window)
         if let finalSize = reassembler.finOffset {
             guard end <= finalSize, !fin || end == finalSize else {
                 throw .transport(.finalSize, "stream final size changed")
@@ -159,7 +160,14 @@ public struct QUICStreamLedger: Sendable {
             throw .transport(.finalSize, "final size below data already received")
         }
         try countReceived(on: sid, upTo: end)
-        let (ready, reachedFin) = reassembler.insert(offset: offset, data: data, fin: fin)
+        let ready: [UInt8]
+        let reachedFin: Bool
+        do {
+            (ready, reachedFin) = try reassembler.accept(offset: offset, data: data, fin: fin)
+        }
+        catch {
+            throw .transport(.internalError, error.reason)
+        }
         reassemblers[sid] = reassembler
         if reachedFin {
             finishReceiving(sid)
