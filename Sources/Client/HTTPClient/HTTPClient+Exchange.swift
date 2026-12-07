@@ -33,12 +33,18 @@ extension HTTPClient {
             case .http3(let driver, _):
                 let wire = preparedRequest(request, origin: origin, forBufferedExchange: false)
                 return try await driver.withStreamingResponse(
-                    request: wire, body: body, wrappedHandler
+                    request: wire,
+                    body: body,
+                    idleTimeout: configuration.streamIdleTimeout,
+                    wrappedHandler
                 )
             case .http2(let driver, _):
                 let wire = preparedRequest(request, origin: origin, forBufferedExchange: false)
                 return try await driver.withStreamingResponse(
-                    request: wire, body: body, wrappedHandler
+                    request: wire,
+                    body: body,
+                    idleTimeout: configuration.streamIdleTimeout,
+                    wrappedHandler
                 )
             case .http1(let connection, _):
                 return try await streamOverHTTP1(
@@ -68,7 +74,8 @@ extension HTTPClient {
                 body: body,
                 method: method,
                 expectContinue: expectContinue,
-                limits: bodyLimits
+                limits: bodyLimits,
+                idleTimeout: configuration.streamIdleTimeout
             )
         }
         catch {
@@ -83,7 +90,8 @@ extension HTTPClient {
                 status: head.response.status,
                 headerFields: head.response.headerFields,
                 httpVersion: HTTPClientProtocol(head.version),
-                tlsVersion: connection.tlsVersion
+                tlsVersion: connection.tlsVersion,
+                idleTimeout: configuration.streamIdleTimeout
             ) {
                 try await stateBox.next(from: connection, limits: bodyLimits)
             }

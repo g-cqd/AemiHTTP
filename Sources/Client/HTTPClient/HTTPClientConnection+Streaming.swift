@@ -40,11 +40,18 @@ extension HTTPClientConnection {
         body: HTTPClientBody,
         method: HTTPMethod,
         expectContinue: Bool,
-        limits: HTTPLimits
+        limits: HTTPLimits,
+        idleTimeout: Duration? = nil
     ) async throws -> (head: ResponseHead, reader: BodyReaderState) {
+        // Each head is awaited under the idle timeout: the server has the request and owes a reply.
+        let nextHead = { @Sendable in
+            try await withIdleDeadline(idleTimeout) {
+                try await self.readHead(method: method, limits: limits)
+            }
+        }
         try await write(headBytes)
         if expectContinue {
-            let (firstHead, headLength) = try await readHead(method: method, limits: limits)
+            let (firstHead, headLength) = try await nextHead()
             consume(headLength)
             if firstHead.response.status.code != 100 {
                 isReusable = false
@@ -54,7 +61,7 @@ extension HTTPClientConnection {
         }
         try await writeBody(body)
         while true {
-            let (head, headLength) = try await readHead(method: method, limits: limits)
+            let (head, headLength) = try await nextHead()
             consume(headLength)
             let code = head.response.status.code
             if code == 101 {

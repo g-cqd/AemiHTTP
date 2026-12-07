@@ -53,7 +53,17 @@
             )
             let server = HTTPServer(
                 transport: transport,
-                responder: ClosureResponder { _, _, _ in
+                responder: ClosureResponder { request, _, _ in
+                    if request.path == "/stall" {
+                        // One chunk, then silence: a stream whose server stopped sending.
+                        return ServerResponse(
+                            HTTPResponse(status: .ok),
+                            stream: ResponseStream { writer in
+                                try await writer.write(Array("first".utf8))
+                                try? await Task.sleep(for: .seconds(30))
+                            }
+                        )
+                    }
                     var head = HTTPResponse(status: .ok)
                     if advertisingHTTP3, let altSvc = HTTPFieldName("alt-svc") {
                         _ = head.headerFields.append("h3=\":9\"; ma=60", for: altSvc)
@@ -148,6 +158,37 @@
                     _ = try await portable.get("https://localhost:\(port)/")
                 }
                 await portable.shutdown()
+            }
+        }
+
+        @Test(
+            "a streamed response that goes silent fails after the idle timeout, on both protocols",
+            .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)),
+            arguments: [HTTPClientProtocol.http2, .http1_1])
+        func silentStreamTimesOut(protocol wire: HTTPClientProtocol) async throws {
+            try await Self.withServer { port, certificate in
+                var configuration = HTTPClientConfiguration()
+                configuration.trustAnchors = try TLSTrustAnchors(rootsDER: [certificate])
+                configuration.preferredProtocols = [wire]
+                configuration.streamIdleTimeout = .milliseconds(300)
+                let client = HTTPClient(configuration: configuration)
+                let request = HTTPRequest(
+                    method: .get,
+                    scheme: "https",
+                    authority: "localhost:\(port)",
+                    path: "/stall"
+                )
+                let clock = ContinuousClock()
+                let start = clock.now
+                await #expect(throws: HTTPClientError.timedOut) {
+                    try await client.withResponse(request) { response in
+                        #expect(response.httpVersion == wire)
+                        #expect(try await response.next() == Array("first".utf8))
+                        _ = try await response.next()
+                    }
+                }
+                #expect(clock.now - start < .seconds(5), "it waited \(clock.now - start)")
+                await client.shutdown()
             }
         }
 

@@ -396,6 +396,17 @@ public final class HTTPClient: Sendable {
     }
 }
 
+/// Runs `operation` under `limit` when there is one (``withDeadline(_:clock:_:)``), else as it is.
+func withIdleDeadline<T: Sendable>(
+    _ limit: Duration?,
+    _ operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
+    guard let limit else {
+        return try await operation()
+    }
+    return try await withDeadline(limit, operation)
+}
+
 /// Runs `operation`, cancelling it and throwing ``HTTPClientError/timedOut`` after `limit` on `clock`.
 func withDeadline<T: Sendable>(
     _ limit: Duration,

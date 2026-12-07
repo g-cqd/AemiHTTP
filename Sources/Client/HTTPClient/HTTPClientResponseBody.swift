@@ -25,24 +25,31 @@ public struct HTTPClientStreamingResponse: Sendable {
     public let tlsVersion: HTTPClientTLSVersion?
     /// Pulls the next body chunk, or returns `nil` at EOF.
     private let nextChunk: @Sendable () async throws -> [UInt8]?
+    /// The longest one ``next()`` may wait for the server (``HTTPClientConfiguration/streamIdleTimeout``).
+    private let idleTimeout: Duration?
 
     init(
         status: HTTPStatus,
         headerFields: HTTPFields,
         httpVersion: HTTPClientProtocol,
         tlsVersion: HTTPClientTLSVersion?,
+        idleTimeout: Duration?,
         nextChunk: @escaping @Sendable () async throws -> [UInt8]?
     ) {
         self.status = status
         self.headerFields = headerFields
         self.httpVersion = httpVersion
         self.tlsVersion = tlsVersion
+        self.idleTimeout = idleTimeout
         self.nextChunk = nextChunk
     }
 
     /// Reads the next chunk of the response body, or `nil` when the body is complete.
+    ///
+    /// Throws ``HTTPClientError/timedOut`` when the server sends nothing for the configured
+    /// ``HTTPClientConfiguration/streamIdleTimeout``.
     public func next() async throws -> [UInt8]? {
-        try await nextChunk()
+        try await withIdleDeadline(idleTimeout, nextChunk)
     }
 
     /// Collects the remaining body into a single byte array (bounded by `maxBytes`).

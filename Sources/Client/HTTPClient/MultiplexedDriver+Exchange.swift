@@ -37,14 +37,18 @@ extension MultiplexedClientDriver {
     func withStreamingResponse<Result: Sendable>(
         request: HTTPRequest,
         body: HTTPClientBody,
+        idleTimeout: Duration?,
         _ handler: (HTTPClientStreamingResponse) async throws -> Result
     ) async throws -> Result {
-        let (streamID, head, channel) = try await startStream(request: request, body: body)
+        let (streamID, head, channel) = try await withIdleDeadline(idleTimeout) {
+            try await self.startStream(request: request, body: body)
+        }
         let response = HTTPClientStreamingResponse(
             status: head.status,
             headerFields: head.headerFields,
             httpVersion: httpVersion,
-            tlsVersion: tlsVersion
+            tlsVersion: tlsVersion,
+            idleTimeout: idleTimeout
         ) {
             try await channel.next()
         }

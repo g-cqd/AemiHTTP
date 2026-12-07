@@ -24,6 +24,12 @@ public struct HTTPClientConfiguration: Sendable {
     public var connectTimeout: Duration = .seconds(15)
     /// Deadline for one whole exchange (connect, request, response head and body).
     public var requestTimeout: Duration = .seconds(60)
+    /// The longest a streamed response (``HTTPClient/withResponse(_:body:_:)``) may go without
+    /// delivering anything: its head once the request is sent, then each body chunk.
+    ///
+    /// Exceeding it throws ``HTTPClientError/timedOut`` and closes the stream. `nil`, the default,
+    /// waits as long as the server keeps the stream open, which a long-lived event stream needs.
+    public var streamIdleTimeout: Duration?
     /// Upper bound on the response body, both on the wire and after content decoding.
     public var maxResponseBodyBytes: Int = 64 * 1_024 * 1_024
     /// Optional upper bound on decompressed/wire expansion ratio when `automaticDecompression` is on
