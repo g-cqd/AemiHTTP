@@ -43,7 +43,7 @@ extension PortableQUICClientConnection {
             releaseDescriptor(sockFD)
         }
         source.resume()
-        let box = PortableQUICClientReadSource(source)
+        let box = PortableQUICReadSource(source)
         let cancelSource: @Sendable () -> Void = { box.cancel() }
         cancelReadSource.withLock { $0 = cancelSource }
     }
