@@ -12,7 +12,11 @@ struct AemiFetcher: BenchFetcher {
     init(proto: String, caPath: String) throws {
         var configuration = HTTPClientConfiguration()
         configuration.maxResponseBodyBytes = 512 << 20
+        // The pool's two limits move together: idle connections beyond `maxIdleConnectionsPerHost`
+        // are closed when no request waits, so with 64 in flight the default 16 reopens the rest.
+        // Go's client here keeps 1024 idle, reqwest and undici are unbounded.
         configuration.maxConnectionsPerHost = 128
+        configuration.maxIdleConnectionsPerHost = 128
         switch proto {
             case "h1": configuration.preferredProtocols = [.http1_1]
             case "h2": configuration.preferredProtocols = [.http2]
