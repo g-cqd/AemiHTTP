@@ -220,6 +220,32 @@ QUIC-transport rows:
 | control stream closed [QPACK 4.2] | H3_CLOSED_CRITICAL_STREAM (0x0104) |
 | Insert Count Increment is 0 [QPACK 4.4.3] | QPACK_DECODER_STREAM_ERROR (0x0202) |
 
+### The portable QUIC backbone — h3spec 34/34 and 15/15, 2026-12-08
+
+`PortableQUICServerTransport` (`Sources/Protocols/HTTPQUIC`) owns its connection close, so none of
+the rows above is platform-blocked on it. Measured on arm64 macOS 27, h3spec v0.1.13
+`h3spec-mac-arm64`, against a release server built on the portable backbone serving `h3`:
+
+| Run | `-m "QUIC servers"` | `-m "HTTP/3 servers"` |
+|---|---|---|
+| portable, before the fixes below | 34 examples / 27 failures | 15 / 0 |
+| portable, now | **34 / 0** | **15 / 0** |
+| Network.framework (modern), same day | 34 / 4 | 15 / 11 |
+
+Reproduce: `h3spec 127.0.0.1 <port> -n -t 3000 -m "QUIC servers"` (and `-m "HTTP/3 servers"`).
+
+What the 27 failures were, and the in-repo tests that now pin each rule:
+
+| Rule | Fix | Test |
+|---|---|---|
+| RFC 9000 §10.2.3: CONNECTION_CLOSE in every space the peer can read; RFC 9001 §4.8: TLS failure = CRYPTO_ERROR 0x100 + alert; §10.2.2: no reply to the peer's close | `QUICFrame.closing(after:)`, `PortableQUICSendState.sealClose` | `QUICConnectionCloseTests` |
+| RFC 9000 §7.3, §7.4, §18.2: transport-parameter validation and connection-ID authentication | `QUICTransportParameters.decode(_:sentBy:)`, `authenticateClient`, `authenticateServer` | `QUICTransportParameterValidationTests` |
+| RFC 9001 §8.2: missing or unexpected quic_transport_parameters | `TLSQUICTransportParametersRule` | `QUICTransportParametersExtensionTests` |
+| RFC 9000 §17.2 reserved bits, §12.4 packets without frames | `QUICPacketCodec.authenticatedFrames` | `QUICFrameRuleTests` |
+| RFC 9000 §19.5, §19.7, §19.10, §19.11, §19.14, §19.15, §19.20 frame rules | `PortableQUICSendState.applyFrames`, `QUICStreamLedger.requireSendSide`, `QUICFrame.decodeAll` | `QUICFrameRuleTests` |
+
+The in-repo tests run in every `swift test`; the h3spec run is external evidence, not yet a CI job.
+
 ### The engine-owned 4.1.3 failure — closed, 2026-08-16
 
 The 12th failure — `H3_MESSAGE_ERROR if mandatory pseudo-header fields are absent [HTTP/3 4.1.3]`,

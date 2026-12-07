@@ -132,7 +132,8 @@ public struct QUICTransportParameters: Sendable, Equatable {
         return out
     }
 
-    /// Decodes QUIC transport parameters from TLS extension `0x0039` bytes.
+    /// Decodes QUIC transport parameters from TLS extension `0x0039` bytes, without the role and
+    /// value checks of ``decode(_:sentBy:)``.
     public static func decode(_ bytes: [UInt8]) throws(QUICProtocolError) -> Self {
         var params = Self(
             maxIdleTimeoutMs: 0,
@@ -144,48 +145,57 @@ public struct QUICTransportParameters: Sendable, Equatable {
             initialMaxStreamsBidi: 0,
             initialMaxStreamsUni: 0
         )
-        try bytes.withUnsafeBytes { raw -> Result<Void, QUICProtocolError> in
+        for (id, value) in try entries(bytes) {
+            switch id {
+                case 0x00:
+                    params.originalDestinationConnectionID = value
+                case 0x0F:
+                    params.initialSourceConnectionID = value
+                case 0x10:
+                    params.retrySourceConnectionID = value
+                default:
+                    if let keyPath = varintKeyPath(for: id) {
+                        params[keyPath: keyPath] = try varintValue(value, id: id)
+                    }
+            }
+        }
+        return params
+    }
+
+    /// The `(id, value)` entries of an encoded parameter list, in order, duplicates included.
+    static func entries(
+        _ bytes: [UInt8]
+    ) throws(QUICProtocolError) -> [(id: UInt64, value: [UInt8])] {
+        try bytes.withUnsafeBytes {
+            raw -> Result<[(id: UInt64, value: [UInt8])], QUICProtocolError> in
             Result { () throws(QUICProtocolError) in
                 var reader = unsafe ByteReader(raw)
+                var out: [(id: UInt64, value: [UInt8])] = []
                 while reader.remaining > 0 {
                     guard let id = QUICVarint.decode(&reader),
                         let len = QUICVarint.decode(&reader),
-                        len <= UInt64(reader.remaining)
+                        len <= UInt64(reader.remaining),
+                        let value = reader.takeBytes(Int(len), from: bytes)
                     else { throw .malformedPacket("truncated transport parameter") }
-                    let n = Int(len)
-                    guard let value = reader.takeBytes(n, from: bytes) else {
-                        throw .malformedPacket("truncated transport parameter value")
-                    }
-                    func varint() throws(QUICProtocolError) -> UInt64 {
-                        try value.withUnsafeBytes { vr -> Result<UInt64, QUICProtocolError> in
-                            Result { () throws(QUICProtocolError) in
-                                var r = unsafe ByteReader(vr)
-                                guard let v = QUICVarint.decode(&r), r.remaining == 0 else {
-                                    throw .malformedPacket(
-                                        "malformed varint transport parameter \(id)"
-                                    )
-                                }
-                                return v
-                            }
-                        }
-                        .get()
-                    }
-                    if id == 0x00 {
-                        params.originalDestinationConnectionID = value
-                    }
-                    else if id == 0x0F {
-                        params.initialSourceConnectionID = value
-                    }
-                    else if id == 0x10 {
-                        params.retrySourceConnectionID = value
-                    }
-                    else if let keyPath = Self.varintKeyPath(for: id) {
-                        params[keyPath: keyPath] = try varint()
-                    }
+                    out.append((id, value))
                 }
+                return out
             }
         }
         .get()
-        return params
+    }
+
+    /// The single variable-length integer a parameter value must consist of (§18).
+    static func varintValue(_ value: [UInt8], id: UInt64) throws(QUICProtocolError) -> UInt64 {
+        try value.withUnsafeBytes { raw -> Result<UInt64, QUICProtocolError> in
+            Result { () throws(QUICProtocolError) in
+                var reader = unsafe ByteReader(raw)
+                guard let decoded = QUICVarint.decode(&reader), reader.remaining == 0 else {
+                    throw .malformedPacket("malformed varint transport parameter \(id)")
+                }
+                return decoded
+            }
+        }
+        .get()
     }
 }

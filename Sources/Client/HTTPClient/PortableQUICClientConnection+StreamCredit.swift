@@ -100,9 +100,15 @@ extension PortableQUICClientConnection.CoreState {
         _ encoded: [UInt8]?
     ) throws(QUICProtocolError) -> [CheckedContinuation<Void, Never>] {
         guard let encoded else {
-            throw .transport(.protocolViolation, "missing quic_transport_parameters")
+            throw .transport(.transportParameter, "missing quic_transport_parameters")
         }
-        let params = try QUICTransportParameters.decode(encoded)
+        let params = try QUICTransportParameters.decode(encoded, sentBy: .server)
+        // RFC 9000 §7.3: by now the peer's ID is the Source ID of the server's Initial.
+        try params.authenticateServer(
+            originalDestinationConnectionID: originalDCID,
+            initialSourceConnectionID: peerConnectionID,
+            retrySourceConnectionID: acceptedRetrySourceConnectionID
+        )
         peerTransportParameters = params
         let maximum = QUICPeerStreamCredit.maximumCount
         peerBidiStreams.raise(to: min(params.initialMaxStreamsBidi, maximum))
@@ -110,14 +116,11 @@ extension PortableQUICClientConnection.CoreState {
         return takeStreamOpenWaiters()
     }
 
-    /// Applies a MAX_STREAMS frame (RFC 9000 §19.11); a count above 2^60 is a frame encoding error.
+    /// Applies a MAX_STREAMS frame (RFC 9000 §19.11); the decoder already refused counts above 2^60.
     mutating func applyMaxStreams(
         bidirectional: Bool,
         maximum: UInt64
-    ) throws(QUICProtocolError) -> [CheckedContinuation<Void, Never>] {
-        guard maximum <= QUICPeerStreamCredit.maximumCount else {
-            throw .malformedFrame("MAX_STREAMS above 2^60")
-        }
+    ) -> [CheckedContinuation<Void, Never>] {
         if bidirectional {
             peerBidiStreams.raise(to: maximum)
         }
@@ -136,6 +139,20 @@ extension PortableQUICClientConnection.CoreState {
 }
 
 extension PortableQUICClientConnection: PortableQUICConnectionCore {
+    static var role: QUICEndpointRole { .client }
+
+    func announce(_ stream: PortableQUICStream) {
+        inboundUniCont.yield(stream)
+    }
+
+    func streamsGranted(_ grants: [(bidirectional: Bool, maximum: UInt64)]) {
+        let openers = core.withLock { st in
+            grants.flatMap {
+                st.applyMaxStreams(bidirectional: $0.bidirectional, maximum: $0.maximum)
+            }
+        }
+        for opener in openers { opener.resume() }
+    }
 }
 
 extension PortableQUICClientConnection.CoreState: PortableQUICSendState {}

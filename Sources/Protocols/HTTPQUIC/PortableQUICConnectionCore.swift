@@ -31,8 +31,17 @@ public protocol PortableQUICConnectionCore: AnyObject, Sendable {
     /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
     func close(after error: any Error) async
 
-    /// Applies the frames of one authenticated packet of `space`.
-    func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws
+    /// Which end of the connection this is.
+    static var role: QUICEndpointRole { get }
+
+    /// Makes a stream the peer opened available to the application.
+    func announce(_ stream: PortableQUICStream)
+
+    /// Applies MAX_STREAMS grants from the peer (RFC 9000 §19.11).
+    func streamsGranted(_ grants: [(bidirectional: Bool, maximum: UInt64)])
+
+    /// Feeds contiguous CRYPTO data of `space` to TLS and sends what the handshake produces.
+    func receiveCrypto(_ data: [UInt8], space: QUICPacketSpace) async throws
 }
 
 extension PortableQUICConnectionCore {
@@ -94,30 +103,65 @@ extension PortableQUICConnectionCore {
         if fresh { try await processFrames(frames, space: space) }
     }
 
-    /// Refuses a packet carrying frames its packet type may not (RFC 9000 §12.4): closes and throws.
-    public func requirePermittedFrames(
-        _ frames: [QUICFrame], in space: QUICPacketSpace
-    ) async throws {
-        if let violation = QUICFrame.packetTypeViolation(in: frames, space: space) {
-            try await settle([], violation: violation) { _ in
-                // Nothing was accepted from this packet.
+    /// Applies the frames of one authenticated packet of `space`; a violation closes the
+    /// connection with the code it mandates and is rethrown.
+    public func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws {
+        let batch: PortableQUICFrameBatch
+        do {
+            if let misplaced = QUICFrame.packetTypeViolation(in: frames, space: space) {
+                throw misplaced
             }
+            batch = try withSendState { st throws(QUICProtocolError) in
+                try st.applyFrames(frames, space: space, role: Self.role, makeStream: makeStream)
+            }
+        }
+        catch {
+            await close(after: error)
+            throw error
+        }
+        for delivery in batch.deliveries where delivery.isNew { announce(delivery.stream) }
+        for delivery in batch.deliveries { delivery.deliver() }
+        if !batch.streamGrants.isEmpty { streamsGranted(batch.streamGrants) }
+        try resend(batch.lostFrames)
+        try answer(batch.pathChallenges)
+        guard !batch.cryptoData.isEmpty else {
+            return
+        }
+        do {
+            try await receiveCrypto(batch.cryptoData, space: space)
+        }
+        catch {
+            await close(after: error)
+            throw error
         }
     }
 
-    /// Ends a batch of frames: after a violation, closes the connection and throws it; otherwise
-    /// announces each stream the peer opened through `announce` and hands every reader its bytes.
-    public func settle(
-        _ deliveries: [PortableQUICDelivery],
-        violation: QUICProtocolError?,
-        announce: (PortableQUICStream) -> Void
-    ) async throws {
-        if let violation {
-            await close(after: violation)
-            throw violation
+    /// Sends each lost frame again in its own tracked 1-RTT packet (RFC 9000 §13.3).
+    func resend(_ frames: [QUICFrame]) throws {
+        for frame in frames {
+            let packet = try withSendState { st throws(QUICProtocolError) -> [UInt8]? in
+                guard !st.closed, let protector = st.applicationSend else {
+                    return nil
+                }
+                return try st.sealApplication([frame], tracking: [frame], protector: protector)
+            }
+            if let packet { try transmit(packet) }
         }
-        for delivery in deliveries where delivery.isNew { announce(delivery.stream) }
-        for delivery in deliveries { delivery.deliver() }
+    }
+
+    /// Echoes every PATH_CHALLENGE of a packet in one 1-RTT packet (RFC 9000 §8.2.2).
+    func answer(_ challenges: [[UInt8]]) throws {
+        guard !challenges.isEmpty else {
+            return
+        }
+        let packet = try withSendState { st throws(QUICProtocolError) -> [UInt8]? in
+            guard !st.closed, let protector = st.applicationSend else {
+                return nil
+            }
+            let responses = challenges.map(QUICFrame.pathResponse)
+            return try st.sealApplication(responses, tracking: [], protector: protector)
+        }
+        if let packet { try transmit(packet) }
     }
 
     /// Returns credit for bytes the application read, sending MAX_* frames when they are due.

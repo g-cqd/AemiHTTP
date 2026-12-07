@@ -126,6 +126,27 @@ public struct QUICStreamLedger: Sendable {
         return true
     }
 
+    /// Requires `sid` to be a stream this endpoint can send on (RFC 9000 §19.5, §19.10).
+    ///
+    /// STOP_SENDING and MAX_STREAM_DATA name such a stream: not receive-only, and if locally
+    /// initiated, already opened. A peer-initiated stream they name must fit the count (§4.6).
+    public func requireSendSide(_ sid: QUICStreamID) throws(QUICProtocolError) {
+        let index = sid.rawValue >> 2
+        if isPeerInitiated(sid) {
+            guard sid.isBidirectional else {
+                throw .transport(.streamState, "frame for a receive-only stream")
+            }
+            guard index < peerBidiStreams.limit else {
+                throw .transport(.streamLimit, "stream limit exceeded")
+            }
+            return
+        }
+        let opened = sid.isBidirectional ? localBidiOpened : localUniOpened
+        guard index < opened else {
+            throw .transport(.streamState, "frame for a stream not yet created")
+        }
+    }
+
     // MARK: - Receiving
 
     /// Validates and records a STREAM frame (RFC 9000 §4.1, §4.5, §19.8).

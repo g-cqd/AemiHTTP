@@ -21,9 +21,10 @@ extension TLSClientConnection {
             }
             selectedAlpn = alpn
         }
-        if let peerParams = extensions.quicTransportParameters {
-            peerQUICTransportParameters = peerParams
-        }
+        peerQUICTransportParameters = try TLSQUICTransportParametersRule.accept(
+            local: configuration.quicTransportParameters,
+            peer: extensions.quicTransportParameters
+        )
         if let limit = extensions.recordSizeLimit {
             peerRecordSizeLimit = limit
             record.maxOutboundFragmentLength = max(1, limit - 1)  // RFC 8449 §4: minus content type

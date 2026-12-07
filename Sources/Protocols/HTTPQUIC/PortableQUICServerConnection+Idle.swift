@@ -40,10 +40,7 @@ extension PortableQUICServerConnection.CoreState {
         guard handshakeComplete, !idle.handshakeComplete else {
             return
         }
-        let peer = tls.peerQUICTransportParameters.flatMap {
-            try? QUICTransportParameters.decode($0)
-        }
-        peerTransportParameters = peer
+        let peer = peerTransportParameters
         idle.handshakeCompleted(
             peerIdleTimeout: peer.map { .milliseconds(Int64(clamping: $0.maxIdleTimeoutMs)) },
             at: now

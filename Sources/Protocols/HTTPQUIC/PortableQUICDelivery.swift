@@ -17,7 +17,29 @@ public struct PortableQUICDelivery: Sendable {
     /// Whether the stream's end was reached.
     public let fin: Bool
     /// The peer's RESET_STREAM error code when the frame reset the stream instead.
-    public var resetCode: UInt64?
+    public let resetCode: UInt64?
+
+    /// Creates a delivery of `bytes`, ending the stream when `fin`.
+    public init(stream: PortableQUICStream, isNew: Bool, bytes: [UInt8], fin: Bool) {
+        self.stream = stream
+        self.isNew = isNew
+        self.bytes = bytes
+        self.fin = fin
+        self.resetCode = nil
+    }
+
+    private init(resetting stream: PortableQUICStream, code: UInt64) {
+        self.stream = stream
+        self.isNew = false
+        self.bytes = []
+        self.fin = false
+        self.resetCode = code
+    }
+
+    /// A delivery that ends the stream's reader with the peer's reset `code`.
+    public static func reset(_ stream: PortableQUICStream, code: UInt64) -> Self {
+        Self(resetting: stream, code: code)
+    }
 
     /// Hands the bytes to the stream's reader, or ends it with the peer's reset.
     public func deliver() {

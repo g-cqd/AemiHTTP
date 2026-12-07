@@ -85,6 +85,9 @@ public enum TLSHandshakeError: Error, Sendable, Equatable {
     /// (§4.4.2: "extensions in the Certificate message from the client MUST correspond to
     /// extensions in the CertificateRequest" — §6.2 `unsupported_extension`).
     case unrequestedCertificateExtension(TLSExtensionType)
+    /// An extension this connection does not support was offered, such as quic_transport_parameters
+    /// on a TLS connection not using QUIC (RFC 9001 §8.2: `unsupported_extension`).
+    case unsupportedExtension(TLSExtensionType)
     /// A KeyUpdate whose `request_update` is neither 0 nor 1 (§4.6.3: "MUST terminate the
     /// connection with an 'illegal_parameter' alert").
     case invalidKeyUpdate(UInt8)
@@ -139,7 +142,7 @@ public enum TLSHandshakeError: Error, Sendable, Equatable {
                 .badCertificate
             case .clientChainRejected(let rejection):
                 rejection.alertDescription
-            case .unrequestedCertificateExtension:
+            case .unrequestedCertificateExtension, .unsupportedExtension:
                 .unsupportedExtension
             case .signingFailed, .internalError:
                 .internalError

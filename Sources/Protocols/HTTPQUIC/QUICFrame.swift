@@ -124,6 +124,9 @@ public enum QUICFrame: Sendable, Equatable {
         }
     }
 
+    /// The largest stream count a MAX_STREAMS or STREAMS_BLOCKED frame may carry (RFC 9000 §4.6).
+    static let maximumStreamCount: UInt64 = 1 << 60
+
     // swiftlint:disable cyclomatic_complexity
     /// Decodes all QUIC frames from a decrypted packet payload.
     public static func decodeAll(_ payload: [UInt8]) throws(QUICProtocolError) -> [Self] {
@@ -255,6 +258,9 @@ public enum QUICFrame: Sendable, Equatable {
                             guard let m = QUICVarint.decode(&reader) else {
                                 throw .malformedFrame("truncated MAX_STREAMS")
                             }
+                            guard m <= Self.maximumStreamCount else {  // RFC 9000 §19.11
+                                throw .transport(.frameEncoding, "MAX_STREAMS above 2^60")
+                            }
                             frames.append(.maxStreams(bidirectional: frameType == 0x12, maximum: m))
                         case 0x14:
                             guard let l = QUICVarint.decode(&reader) else {
@@ -272,6 +278,9 @@ public enum QUICFrame: Sendable, Equatable {
                             guard let l = QUICVarint.decode(&reader) else {
                                 throw .malformedFrame("truncated STREAMS_BLOCKED")
                             }
+                            guard l <= Self.maximumStreamCount else {  // RFC 9000 §19.14
+                                throw .transport(.frameEncoding, "STREAMS_BLOCKED above 2^60")
+                            }
                             frames.append(
                                 .streamsBlocked(bidirectional: frameType == 0x16, limit: l)
                             )
@@ -281,10 +290,15 @@ public enum QUICFrame: Sendable, Equatable {
                                 let cidLen = reader.readByte(),
                                 Int(cidLen) + 16 <= reader.remaining
                             else { throw .malformedFrame("truncated NEW_CONNECTION_ID") }
-                            let cid =
-                                cidLen == 0
-                                ? []
-                                : try Self.requireBytes(&reader, count: Int(cidLen), from: payload)
+                            // RFC 9000 §19.15: lengths 1...20, and Retire Prior To <= Sequence Number.
+                            guard (1 ... 20).contains(cidLen) else {
+                                throw .transport(.frameEncoding, "NEW_CONNECTION_ID length")
+                            }
+                            guard retire <= seq else {
+                                throw .transport(.frameEncoding, "Retire Prior To above Sequence")
+                            }
+                            let cidCount = Int(cidLen)
+                            let cid = try Self.requireBytes(&reader, count: cidCount, from: payload)
                             let token = try Self.requireBytes(&reader, count: 16, from: payload)
                             frames.append(
                                 .newConnectionID(

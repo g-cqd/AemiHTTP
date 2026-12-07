@@ -116,6 +116,7 @@ extension PortableQUICClientConnection {
                             )
                         else { return nil }
                         st.handledRetry = true
+                        st.acceptedRetrySourceConnectionID = scid
                         st.peerConnectionID = scid
                         st.retryToken = token
                         let (ic, isrv) = QUICPacketProtection.initialProtectors(

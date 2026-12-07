@@ -111,8 +111,8 @@ struct PortableQUICClientCreditTests {
     @Test("A request stream finished both ways is forgotten")
     func finishedRequestStreamsAreFreed() async throws {
         let connection = try Self.makeConnection()
-        let applied = try connection.core.withLock { st in
-            try st.applyMaxStreams(bidirectional: true, maximum: 10)
+        let applied = connection.core.withLock { st in
+            st.applyMaxStreams(bidirectional: true, maximum: 10)
         }
         #expect(applied.isEmpty)
         let request = await connection.openStream(direction: .bidirectional)

@@ -40,9 +40,9 @@ Authoritative offline copies of every RFC this server implements or directly ext
 
 | RFC | Title | Governs | Source | Tests | Status |
 |----|-------|---------|--------|-------|--------|
-| [9000](rfc9000.txt) | QUIC Transport | variable-length integers (§16), stream-ID classification | `Sources/Core/HTTPCore/{QUICVarint,QUICStreamID}.swift` | `Tests/HTTPCoreTests/*` | ◐ varint/stream-ID only; transport is platform (`Sources/Transport/HTTPTransport/Quic/*` over Network.framework) |
-| [9001](rfc9001.txt) | Using TLS to Secure QUIC | QUIC handshake / keys | platform (Network.framework) | — | ✗ external |
-| [9002](rfc9002.txt) | QUIC Loss Detection & Congestion Control | recovery | platform (Network.framework) | — | ✗ external |
+| [9000](rfc9000.txt) | QUIC Transport | packets, frames, streams, flow control, connection close, transport parameters | `Sources/Core/HTTPCore/{QUICVarint,QUICStreamID}.swift`; portable: `Sources/Protocols/HTTPQUIC/*`, `Sources/Client/HTTPClient/PortableQUIC*` | `Tests/HTTPCoreTests/*`, `Tests/Protocols/HTTPQUICTests/*`, `Tests/Client/HTTPClientTests/PortableQUIC*` | ◐ portable client and server pass h3spec "QUIC servers" 34/34 (see CONFORMANCE.md); the server sends no Retry, and neither side issues NEW_CONNECTION_ID or migrates; the default Apple backbone is Network.framework |
+| [9001](rfc9001.txt) | Using TLS to Secure QUIC | QUIC handshake / keys, packet and header protection | portable: `Sources/Protocols/HTTPTLS` (`+QUIC`), `Sources/Protocols/HTTPQUIC/QUICPacketProtection*` | `Tests/Protocols/HTTPQUICTests/*`, `Tests/Protocols/HTTPTLSTests/QUICTransportParametersExtensionTests.swift` | ◐ portable; no 0-RTT |
+| [9002](rfc9002.txt) | QUIC Loss Detection & Congestion Control | recovery | portable: `Sources/Protocols/HTTPQUIC/QUICLossRecovery.swift` | `Tests/Protocols/HTTPQUICTests/QUICRecoveryAndSecurityTests.swift`, `QUICAckValidationTests.swift` | ◐ loss detection and NewReno state; sending is not yet congestion-window gated |
 
 ## WebSocket
 

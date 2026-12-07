@@ -235,47 +235,69 @@ extension PortableQUICSendState {
             .lostFrames
     }
 
-    /// Applies a STREAM, RESET_STREAM or CONNECTION_CLOSE frame; any other frame is the caller's.
+    /// Applies the frames of one authenticated packet of `space`, received by an endpoint of
+    /// `role`, and gathers what must happen once the lock is released.
     ///
-    /// What to announce, deliver or fail is collected for the caller to act on outside the lock. A
-    /// frame that breaks the peer's limits, or the peer closing, sets `violation`; the caller stops.
-    public mutating func applyPeerFrame(
-        _ frame: QUICFrame,
-        makeStream: (QUICStreamID) -> PortableQUICStream,
-        deliveries: inout [PortableQUICDelivery],
-        violation: inout QUICProtocolError?
-    ) {
-        do throws(QUICProtocolError) {
+    /// Throws the connection error a frame mandates (RFC 9000 §19), or the peer's own close.
+    public mutating func applyFrames(
+        _ frames: [QUICFrame],
+        space: QUICPacketSpace,
+        role: QUICEndpointRole,
+        makeStream: (QUICStreamID) -> PortableQUICStream
+    ) throws(QUICProtocolError) -> PortableQUICFrameBatch {
+        var batch = PortableQUICFrameBatch()
+        for frame in frames {
             switch frame {
-                case .stream(let rawID, let offset, let fin, let data):
-                    let delivery = try acceptStream(
-                        id: QUICStreamID(rawID),
-                        offset: offset,
-                        fin: fin,
-                        data: data,
-                        makeStream: makeStream
-                    )
-                    if let delivery { deliveries.append(delivery) }
-                case .resetStream(let rawID, let code, let finalSize):
-                    let reset = try acceptReset(id: QUICStreamID(rawID), finalSize: finalSize)
-                    if let reset {
-                        var delivery = PortableQUICDelivery(
-                            stream: reset,
-                            isNew: false,
-                            bytes: [],
-                            fin: false
-                        )
-                        delivery.resetCode = code
-                        deliveries.append(delivery)
+                case .ack:
+                    let lost = try applyAck(frame, in: space)
+                    if space == .application { batch.lostFrames += lost }
+                case .crypto(let offset, let data):
+                    batch.cryptoData += try acceptCrypto(offset: offset, data: data, in: space)
+                case .stream, .resetStream, .stopSending, .maxStreamData:
+                    if let delivery = try applyStreamFrame(frame, makeStream: makeStream) {
+                        batch.deliveries.append(delivery)
+                    }
+                case .maxStreams(let bidirectional, let maximum):
+                    batch.streamGrants.append((bidirectional, maximum))
+                case .pathChallenge(let payload):
+                    batch.pathChallenges.append(payload)
+                case .newToken, .handshakeDone:
+                    // §19.7, §19.20: only a server sends these.
+                    guard role == .client else {
+                        throw .transport(.protocolViolation, "server-only frame from a client")
                     }
                 case .connectionClose(_, let code, _, let reason):
-                    violation = .connectionClosed(errorCode: code, reason: reason)
+                    throw .connectionClosed(errorCode: code, reason: reason)
                 default:
                     break
             }
         }
-        catch {
-            violation = error
+        return batch
+    }
+
+    /// Applies a frame about one stream; returns what to hand its reader, if anything.
+    private mutating func applyStreamFrame(
+        _ frame: QUICFrame,
+        makeStream: (QUICStreamID) -> PortableQUICStream
+    ) throws(QUICProtocolError) -> PortableQUICDelivery? {
+        switch frame {
+            case .stream(let rawID, let offset, let fin, let data):
+                return try acceptStream(
+                    id: QUICStreamID(rawID),
+                    offset: offset,
+                    fin: fin,
+                    data: data,
+                    makeStream: makeStream
+                )
+            case .resetStream(let rawID, let code, let finalSize):
+                let stream = try acceptReset(id: QUICStreamID(rawID), finalSize: finalSize)
+                return stream.map { .reset($0, code: code) }
+            case .stopSending(let rawID, _), .maxStreamData(let rawID, _):
+                // §19.5, §19.10: only meaningful on a stream this endpoint can send on.
+                try ledger.requireSendSide(QUICStreamID(rawID))
+                return nil
+            default:
+                return nil
         }
     }
 

@@ -118,13 +118,8 @@ public enum QUICPacketCodec {
                         largest: largestReceived[.application] ?? 0
                     )
                 else { break }
-                packets.append(
-                    .shortHeader(
-                        packetNumber: pn,
-                        keyPhase: keyPhase,
-                        frames: try QUICFrame.decodeAll(plaintext)
-                    )
-                )
+                let frames = try authenticatedFrames(plaintext, firstByte: slice[0], isLong: false)
+                packets.append(.shortHeader(packetNumber: pn, keyPhase: keyPhase, frames: frames))
                 break
             }
             guard offset + 7 <= datagram.count else { break }
@@ -192,7 +187,7 @@ public enum QUICPacketCodec {
                     offset = packetEnd
                     continue
                 }
-                let frames = try QUICFrame.decodeAll(plaintext)
+                let frames = try authenticatedFrames(plaintext, firstByte: slice[0], isLong: true)
                 if packetType == 0 {
                     packets.append(
                         .initial(
@@ -297,6 +292,23 @@ public enum QUICPacketCodec {
         let header = Array(packet[0 ..< (pnOffset + pnLen)])
         let ciphertext = Array(packet[(pnOffset + pnLen)...])
         return (pn, try protector.open(ciphertext: ciphertext, header: header, packetNumber: pn))
+    }
+
+    /// The frames of a packet that authenticated, after the checks that only then apply: reserved
+    /// header bits are zero (RFC 9000 §17.2) and there is at least one frame (§12.4).
+    private static func authenticatedFrames(
+        _ plaintext: [UInt8],
+        firstByte: UInt8,
+        isLong: Bool
+    ) throws(QUICProtocolError) -> [QUICFrame] {
+        guard firstByte & (isLong ? 0x0C : 0x18) == 0 else {
+            throw .transport(.protocolViolation, "reserved header bits set")
+        }
+        let frames = try QUICFrame.decodeAll(plaintext)
+        guard !frames.isEmpty else {
+            throw .transport(.protocolViolation, "packet without frames")
+        }
+        return frames
     }
 
     private static func unprotectAndOpenShort(

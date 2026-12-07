@@ -12,6 +12,8 @@ public enum QUICTransportErrorCode: UInt64, Sendable, Equatable {
     case finalSize = 0x06
     /// The peer sent a frame whose fields cannot be valid, such as an offset past 2^62 - 1.
     case frameEncoding = 0x07
+    /// The peer's transport parameters are malformed, invalid or misplaced (RFC 9000 §7.4).
+    case transportParameter = 0x08
     /// The peer violated the protocol in a way no more specific code covers.
     case protocolViolation = 0x0A
     /// The peer sent more CRYPTO data than the receiver buffers (RFC 9000 §7.5).

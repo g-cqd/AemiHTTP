@@ -5,175 +5,113 @@ internal import HTTPTransport
 internal import Synchronization
 
 extension PortableQUICServerConnection {
-    // swiftlint:disable:next cyclomatic_complexity
-    func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws {
-        try await requirePermittedFrames(frames, in: space)
-        var cryptoChunks: [UInt8] = []
-        var deliveries: [PortableQUICDelivery] = []
-        var lostToResend: [QUICFrame] = []
-        var closeErr: QUICProtocolError?
-
-        core.withLock { st in
-            frameLoop: for frame in frames {
-                switch frame {
-                    case .ack:
-                        let lostFrames: [QUICFrame]
-                        do throws(QUICProtocolError) {
-                            lostFrames = try st.applyAck(frame, in: space)
-                        }
-                        catch {
-                            closeErr = error
-                            break frameLoop
-                        }
-                        lostToResend.append(contentsOf: lostFrames)
-
-                    case .crypto(let offset, let data):
-                        let ready: [UInt8]
-                        do throws(QUICProtocolError) {
-                            ready = try st.acceptCrypto(offset: offset, data: data, in: space)
-                        }
-                        catch {
-                            closeErr = error
-                            break frameLoop
-                        }
-                        if !ready.isEmpty { cryptoChunks.append(contentsOf: ready) }
-
-                    default:
-                        st.applyPeerFrame(
-                            frame,
-                            makeStream: makeStream,
-                            deliveries: &deliveries,
-                            violation: &closeErr
-                        )
-                        if closeErr != nil { break frameLoop }
+    func receiveCrypto(_ cryptoChunks: [UInt8], space _: QUICPacketSpace) async throws {
+        var tlsCopy = core.withLock(\.tls)
+        let events = try await tlsCopy.receiveQUICCrypto(cryptoChunks)
+        let flights = tlsCopy.drainQUICHandshakeFlights()
+        // swiftlint:disable:next closure_body_length
+        let outboundPackets: [[UInt8]] = try core.withLock { st in
+            // Checked before any key or flight leaves, so a bad peer gets only a close.
+            try st.adoptClientTransportParameters(tlsCopy.peerQUICTransportParameters)
+            st.tls = tlsCopy
+            if let hs = tlsCopy.quicHandshakeSecrets, st.handshakeSend == nil {
+                st.handshakeReceive = QUICPacketProtection(
+                    suite: hs.suite, trafficSecret: hs.client
+                )
+                st.handshakeSend = QUICPacketProtection(
+                    suite: hs.suite, trafficSecret: hs.server
+                )
+            }
+            if let app = tlsCopy.quicApplicationSecrets, st.applicationSend == nil {
+                let cApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.client)
+                let sApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.server)
+                st.applicationReceive = cApp
+                st.applicationReceiveNext = cApp.updatedKeyPhase()
+                st.applicationSend = sApp
+            }
+            var justCompleted = false
+            for ev in events {
+                if case .handshakeCompleted(let params) = ev {
+                    st.negotiatedALPN = params.alpnProtocol
+                    st.handshakeComplete = true
+                    justCompleted = true
                 }
             }
-        }
-
-        try await settle(deliveries, violation: closeErr) { inboundCont.yield($0) }
-
-        if !lostToResend.isEmpty, space == .application {
-            try retransmitApplicationFrames(lostToResend)
-        }
-
-        if !cryptoChunks.isEmpty {
-            var tlsCopy = core.withLock(\.tls)
-            let events = try await tlsCopy.receiveQUICCrypto(cryptoChunks)
-            let flights = tlsCopy.drainQUICHandshakeFlights()
-            // swiftlint:disable:next closure_body_length
-            let outboundPackets: [[UInt8]] = try core.withLock { st in
-                st.tls = tlsCopy
-                if let hs = tlsCopy.quicHandshakeSecrets, st.handshakeSend == nil {
-                    st.handshakeReceive = QUICPacketProtection(
-                        suite: hs.suite, trafficSecret: hs.client
-                    )
-                    st.handshakeSend = QUICPacketProtection(
-                        suite: hs.suite, trafficSecret: hs.server
-                    )
-                }
-                if let app = tlsCopy.quicApplicationSecrets, st.applicationSend == nil {
-                    let cApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.client)
-                    let sApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.server)
-                    st.applicationReceive = cApp
-                    st.applicationReceiveNext = cApp.updatedKeyPhase()
-                    st.applicationSend = sApp
-                }
-                var justCompleted = false
-                for ev in events {
-                    if case .handshakeCompleted(let params) = ev {
-                        st.negotiatedALPN = params.alpnProtocol
-                        st.handshakeComplete = true
-                        justCompleted = true
-                    }
-                }
-                var out: [[UInt8]] = []
-                for flight in flights {
-                    if flight.level == 0 {
-                        let pn = st.nextPN[.initial] ?? 0
-                        st.nextPN[.initial] = pn + 1
-                        let off = st.cryptoSendOffset[.initial] ?? 0
-                        st.cryptoSendOffset[.initial] = off + UInt64(flight.bytes.count)
-                        var f: [QUICFrame] = []
-                        if let ack = st.ack(for: .initial) { f.append(ack) }
-                        f.append(.crypto(offset: off, data: flight.bytes))
-                        out.append(
-                            try QUICPacketCodec.encodeInitial(
-                                dcid: st.peerConnectionID,
-                                scid: st.localConnectionID,
-                                packetNumber: pn,
-                                frames: f,
-                                protector: st.initialSend,
-                                minimumDatagramSize: 0
-                            )
+            var out: [[UInt8]] = []
+            for flight in flights {
+                if flight.level == 0 {
+                    let pn = st.nextPN[.initial] ?? 0
+                    st.nextPN[.initial] = pn + 1
+                    let off = st.cryptoSendOffset[.initial] ?? 0
+                    st.cryptoSendOffset[.initial] = off + UInt64(flight.bytes.count)
+                    var f: [QUICFrame] = []
+                    if let ack = st.ack(for: .initial) { f.append(ack) }
+                    f.append(.crypto(offset: off, data: flight.bytes))
+                    out.append(
+                        try QUICPacketCodec.encodeInitial(
+                            dcid: st.peerConnectionID,
+                            scid: st.localConnectionID,
+                            packetNumber: pn,
+                            frames: f,
+                            protector: st.initialSend,
+                            minimumDatagramSize: 0
                         )
-                    }
-                    else if flight.level == 2, let hsSrv = st.handshakeSend {
-                        // Chunk Handshake CRYPTO flight into <= 1150-byte UDP packets so certs fit under MTU!
-                        var idx = 0
-                        while idx < flight.bytes.count {
-                            let end = min(idx + 1_150, flight.bytes.count)
-                            let slice = Array(flight.bytes[idx ..< end])
-                            let pn = st.nextPN[.handshake] ?? 0
-                            st.nextPN[.handshake] = pn + 1
-                            let off = st.cryptoSendOffset[.handshake] ?? 0
-                            st.cryptoSendOffset[.handshake] = off + UInt64(slice.count)
-                            out.append(
-                                try QUICPacketCodec.encodeHandshake(
-                                    dcid: st.peerConnectionID,
-                                    scid: st.localConnectionID,
-                                    packetNumber: pn,
-                                    frames: [.crypto(offset: off, data: slice)],
-                                    protector: hsSrv
-                                )
-                            )
-                            idx = end
-                        }
-                    }
+                    )
                 }
-                if justCompleted, let app = st.applicationSend {
-                    // RFC 9001 §4.1.2: Server sends HANDSHAKE_DONE in 1-RTT packet once client Finished verifies
-                    let pn = st.nextPN[.application] ?? 0
-                    st.nextPN[.application] = pn + 1
-                    let f: [QUICFrame] = [.handshakeDone]
-                    if let hsSrv = st.handshakeSend, let ack = st.ack(for: .handshake) {
-                        let hsPN = st.nextPN[.handshake] ?? 0
-                        st.nextPN[.handshake] = hsPN + 1
+                else if flight.level == 2, let hsSrv = st.handshakeSend {
+                    // Chunk Handshake CRYPTO flight into <= 1150-byte UDP packets so certs fit under MTU!
+                    var idx = 0
+                    while idx < flight.bytes.count {
+                        let end = min(idx + 1_150, flight.bytes.count)
+                        let slice = Array(flight.bytes[idx ..< end])
+                        let pn = st.nextPN[.handshake] ?? 0
+                        st.nextPN[.handshake] = pn + 1
+                        let off = st.cryptoSendOffset[.handshake] ?? 0
+                        st.cryptoSendOffset[.handshake] = off + UInt64(slice.count)
                         out.append(
                             try QUICPacketCodec.encodeHandshake(
                                 dcid: st.peerConnectionID,
                                 scid: st.localConnectionID,
-                                packetNumber: hsPN,
-                                frames: [ack],
+                                packetNumber: pn,
+                                frames: [.crypto(offset: off, data: slice)],
                                 protector: hsSrv
                             )
                         )
+                        idx = end
                     }
+                }
+            }
+            if justCompleted, let app = st.applicationSend {
+                // RFC 9001 §4.1.2: Server sends HANDSHAKE_DONE in 1-RTT packet once client Finished verifies
+                let pn = st.nextPN[.application] ?? 0
+                st.nextPN[.application] = pn + 1
+                let f: [QUICFrame] = [.handshakeDone]
+                if let hsSrv = st.handshakeSend, let ack = st.ack(for: .handshake) {
+                    let hsPN = st.nextPN[.handshake] ?? 0
+                    st.nextPN[.handshake] = hsPN + 1
                     out.append(
-                        try QUICPacketCodec.encodeShortHeader(
+                        try QUICPacketCodec.encodeHandshake(
                             dcid: st.peerConnectionID,
-                            packetNumber: pn,
-                            keyPhase: st.sendKeyPhase,
-                            frames: f,
-                            protector: app
+                            scid: st.localConnectionID,
+                            packetNumber: hsPN,
+                            frames: [ack],
+                            protector: hsSrv
                         )
                     )
                 }
-                return out
+                out.append(
+                    try QUICPacketCodec.encodeShortHeader(
+                        dcid: st.peerConnectionID,
+                        packetNumber: pn,
+                        keyPhase: st.sendKeyPhase,
+                        frames: f,
+                        protector: app
+                    )
+                )
             }
-            for pkt in outboundPackets { try transmit(pkt) }
+            return out
         }
-    }
-
-    func retransmitApplicationFrames(_ frames: [QUICFrame]) throws {
-        for frame in frames {
-            let pkt: [UInt8]? = try core.withLock { st in
-                guard !st.closed, let app = st.applicationSend else {
-                    return nil
-                }
-                return try st.sealApplication([frame], tracking: [frame], protector: app)
-            }
-            if let pkt { try transmit(pkt) }
-        }
+        for pkt in outboundPackets { try transmit(pkt) }
     }
 
     /// Sends a pending ACK and any pending MAX_* credit frames in one 1-RTT packet per batch.
@@ -186,6 +124,18 @@ extension PortableQUICServerConnection {
 }
 
 extension PortableQUICServerConnection: PortableQUICConnectionCore {
+    static var role: QUICEndpointRole { .server }
+
+    func announce(_ stream: PortableQUICStream) {
+        inboundCont.yield(stream)
+    }
+
+    /// The server opens only its own control and QPACK streams, within the client's initial
+    /// grant; later MAX_STREAMS raises are not needed for that.
+    func streamsGranted(_: [(bidirectional: Bool, maximum: UInt64)]) {
+        // Nothing waits on stream credit on the server side.
+    }
+
     func transmit(_ datagram: [UInt8]) throws {
         let ready = core.withLock { $0.amplification.send(datagram) }
         for allowed in ready { try sendToSocket(allowed) }
@@ -201,3 +151,16 @@ extension PortableQUICServerConnection: PortableQUICConnectionCore {
 }
 
 extension PortableQUICServerConnection.CoreState: PortableQUICSendState {}
+
+extension PortableQUICServerConnection.CoreState {
+    /// Validates the client's transport parameters once TLS delivers them and authenticates its
+    /// connection ID (RFC 9000 §7.3, §7.4, §18.2).
+    mutating func adoptClientTransportParameters(_ encoded: [UInt8]?) throws(QUICProtocolError) {
+        guard peerTransportParameters == nil, let encoded else {
+            return
+        }
+        let params = try QUICTransportParameters.decode(encoded, sentBy: .client)
+        try params.authenticateClient(initialSourceConnectionID: peerConnectionID)
+        peerTransportParameters = params
+    }
+}

@@ -53,6 +53,8 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var initialClientHelloBytes: [UInt8] = []
         var originalDCID: [UInt8] = []
         var handledRetry = false
+        /// The Source Connection ID of the Retry this client accepted, which the server must echo.
+        var acceptedRetrySourceConnectionID: [UInt8]?
         var recovery = QUICLossRecovery()
         var nextPN: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0, .application: 0]
         var largestRecvPN: [QUICPacketSpace: UInt64] = [:]
