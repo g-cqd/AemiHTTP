@@ -23,6 +23,11 @@ final class PullChunkChannel: Sendable {
         state.withLock { $0.finished && $0.offset >= $0.buffer.count }
     }
 
+    /// Whether a reader is parked waiting for the peer.
+    var isParked: Bool {
+        state.withLock { $0.waiter != nil }
+    }
+
     func push(_ chunk: [UInt8]) {
         guard !chunk.isEmpty else {
             return
@@ -60,7 +65,6 @@ final class PullChunkChannel: Sendable {
         }
     }
 
-    // swiftlint:disable:next cyclomatic_complexity
     func next() async throws -> [UInt8]? {
         enum Immediate {
             case chunk([UInt8])
@@ -94,43 +98,61 @@ final class PullChunkChannel: Sendable {
             case .fail(let err):
                 throw err
             case .suspend:
-                return try await withCheckedThrowingContinuation { cont in
-                    enum Fast {
-                        case chunk([UInt8])
-                        case eof
-                        case fail(any Error)
-                        case parked
+                // A cancelled reader leaves at once: without this, a consumer cancelled (or timed
+                // out) while parked stayed parked until the peer sent more.
+                return try await withTaskCancellationHandler {
+                    try await park()
+                } onCancel: {
+                    let parked = state.withLock { s -> CheckedContinuation<[UInt8]?, any Error>? in
+                        defer { s.waiter = nil }
+                        return s.waiter
                     }
-                    let fast: Fast = state.withLock { s in
-                        if s.offset < s.buffer.count {
-                            let c = s.buffer[s.offset]
-                            s.offset += 1
-                            return .chunk(c)
-                        }
-                        if s.finished {
-                            if let err = s.terminalError {
-                                return .fail(err)
-                            }
-                            return .eof
-                        }
-                        s.waiter = cont
-                        return .parked
-                    }
-                    switch fast {
-                        case .chunk(let c):
-                            cont.resume(returning: c)
-                        case .eof:
-                            cont.resume(returning: nil)
-                        case .fail(let err):
-                            cont.resume(throwing: err)
-                        case .parked:
-                            break
-                    }
+                    parked?.resume(throwing: CancellationError())
                 }
         }
     }
 
     deinit {
         // Cleanup is driven explicitly by close/shutdown.
+    }
+
+    /// Parks until a chunk, the end, or a failure arrives; fails at once when already cancelled.
+    private func park() async throws -> [UInt8]? {
+        try await withCheckedThrowingContinuation { cont in
+            enum Fast {
+                case chunk([UInt8])
+                case eof
+                case fail(any Error)
+                case parked
+            }
+            let fast: Fast = state.withLock { s in
+                if s.offset < s.buffer.count {
+                    let c = s.buffer[s.offset]
+                    s.offset += 1
+                    return .chunk(c)
+                }
+                if s.finished {
+                    if let err = s.terminalError {
+                        return .fail(err)
+                    }
+                    return .eof
+                }
+                if Task.isCancelled {
+                    return .fail(CancellationError())
+                }
+                s.waiter = cont
+                return .parked
+            }
+            switch fast {
+                case .chunk(let c):
+                    cont.resume(returning: c)
+                case .eof:
+                    cont.resume(returning: nil)
+                case .fail(let err):
+                    cont.resume(throwing: err)
+                case .parked:
+                    break
+            }
+        }
     }
 }
