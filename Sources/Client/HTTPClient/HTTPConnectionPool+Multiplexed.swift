@@ -67,9 +67,10 @@ extension HTTPConnectionPool {
                     await driver.close()
                     throw error
                 }
-                let (h1Woken, h2Woken) = shards.withLock(forKey: origin) {
+                let (h1Handover, h2Woken) = shards.withLock(forKey: origin) {
                     shard -> (
-                        CheckedContinuation<Void, Never>?, [CheckedContinuation<Void, Never>]
+                        (CheckedContinuation<Grant, Never>, Grant)?,
+                        [CheckedContinuation<Void, Never>]
                     ) in
                     var state = shard.origins[origin, default: OriginState()]
                     state.h2Drivers.append(driver)
@@ -81,7 +82,9 @@ extension HTTPConnectionPool {
                     let slotWaiter = finishRelease(&state, origin: origin, in: &shard)
                     return (slotWaiter, dialWaiters)
                 }
-                h1Woken?.resume()
+                if let (waiter, grant) = h1Handover {
+                    waiter.resume(returning: grant)
+                }
                 for waiter in h2Woken {
                     waiter.resume()
                 }

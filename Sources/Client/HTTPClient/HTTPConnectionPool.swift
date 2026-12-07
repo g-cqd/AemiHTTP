@@ -28,10 +28,26 @@ final class HTTPConnectionPool: Sendable {
         let continuation: CheckedContinuation<Void, Never>
     }
 
+    /// What a waiting HTTP/1.1 request is handed when it is woken.
+    enum Grant {
+        /// A connection, already counted in `leased`: the releaser's lease passes to the waiter.
+        case connection(HTTPClientConnection)
+        /// A slot under the ceiling, already counted in `leased`, to dial with.
+        case dialSlot
+        /// Nothing reserved: look again (shutdown, cancellation, an idle connection appeared).
+        case retry
+    }
+
+    /// A request waiting for an HTTP/1.1 connection or a slot to dial one.
+    struct SlotWaiter {
+        let id: UInt64
+        let continuation: CheckedContinuation<Grant, Never>
+    }
+
     struct OriginState {
         var idle: [IdleEntry] = []
         var leased = 0
-        var waiters: [Waiter] = []
+        var waiters: [SlotWaiter] = []
         var h2Drivers: [HTTP2ClientDriver] = []
         var h2DialInFlight = false
         var h2DialWaiters: [Waiter] = []
@@ -111,18 +127,29 @@ final class HTTPConnectionPool: Sendable {
         return .http1(connection, fresh: fresh)
     }
 
-    /// Returns an HTTP/1.1 `connection`: kept idle when reusable and under the idle cap, else closed.
+    /// Returns an HTTP/1.1 `connection`: handed to a waiting request when there is one, else kept
+    /// idle when reusable and under the idle cap, else closed.
+    ///
+    /// The idle cap bounds connections nobody is waiting for. Closing a reusable connection while a
+    /// request waits made that request open, and handshake, a new one: at 64 requests in flight over
+    /// the default 16 idle slots, most requests paid a TLS handshake (measured 2026-12-07).
     func release(_ connection: HTTPClientConnection) async {
         let origin = connection.origin
         let reusable = await connection.isReusable
         let now = ContinuousClock.now
-        let (shouldClose, woken) = shards.withLock(forKey: origin) {
-            shard -> (Bool, CheckedContinuation<Void, Never>?) in
+        let open = reusable && !isShutDown.load(ordering: .acquiring)
+        let (shouldClose, handover) = shards.withLock(forKey: origin) {
+            shard -> (Bool, (CheckedContinuation<Grant, Never>, Grant)?) in
             var state = shard.origins[origin, default: OriginState()]
+            if open, !state.waiters.isEmpty {
+                // The lease passes to the oldest waiter with the connection: no new request can
+                // take it in between, so the waiter never dials while a connection was free.
+                let waiter = state.waiters.removeFirst()
+                shard.origins[origin] = state
+                return (false, (waiter.continuation, .connection(connection)))
+            }
             var closeConn = true
-            if reusable, !isShutDown.load(ordering: .acquiring),
-                state.idle.count < configuration.maxIdleConnectionsPerHost
-            {
+            if open, state.idle.count < configuration.maxIdleConnectionsPerHost {
                 state.idle.append(IdleEntry(connection: connection, since: now))
                 closeConn = false
             }
@@ -131,7 +158,9 @@ final class HTTPConnectionPool: Sendable {
         if shouldClose {
             taskProvider.task { await connection.close() }
         }
-        woken?.resume()
+        if let (waiter, grant) = handover {
+            waiter.resume(returning: grant)
+        }
     }
 
     /// Closes every idle HTTP/1.1 connection and every active HTTP/2 & HTTP/3 driver, refusing further acquires.
@@ -148,24 +177,28 @@ final class HTTPConnectionPool: Sendable {
                 [HTTPClientConnection],
                 [HTTP2ClientDriver],
                 [HTTP3ClientDriver],
-                [CheckedContinuation<Void, Never>]
+                [CheckedContinuation<Void, Never>],
+                [CheckedContinuation<Grant, Never>]
             ) in
             let idle = shard.origins.values.flatMap(\.idle).map(\.connection)
             let h2 = shard.origins.values.flatMap(\.h2Drivers)
             let h3 = shard.origins.values.flatMap(\.h3Drivers)
-            let waiters =
-                shard.origins.values.flatMap(\.waiters).map(\.continuation)
-                + shard.origins.values.flatMap(\.h2DialWaiters).map(\.continuation)
+            let dialWaiters =
+                shard.origins.values.flatMap(\.h2DialWaiters).map(\.continuation)
                 + shard.origins.values.flatMap(\.h3DialWaiters).map(\.continuation)
+            let slotWaiters = shard.origins.values.flatMap(\.waiters).map(\.continuation)
             shard.origins.removeAll()
-            return (idle, h2, h3, waiters)
+            return (idle, h2, h3, dialWaiters, slotWaiters)
         }
-        for (_, _, _, waiters) in collected {
-            for waiter in waiters {
+        for (_, _, _, dialWaiters, slotWaiters) in collected {
+            for waiter in dialWaiters {
                 waiter.resume()
             }
+            for waiter in slotWaiters {
+                waiter.resume(returning: .retry)
+            }
         }
-        for (idle, h2, h3, _) in collected {
+        for (idle, h2, h3, _, _) in collected {
             for connection in idle {
                 await connection.close()
             }
@@ -202,7 +235,18 @@ final class HTTPConnectionPool: Sendable {
                     )
                 case .wait(let expired):
                     closeInBackground(expired)
-                    try await waitForSlot(origin, ceiling: ceiling)
+                    switch try await waitForSlot(origin, ceiling: ceiling) {
+                        case .connection(let connection):
+                            return (connection, false, nil)
+                        case .dialSlot:
+                            return try await finishDial(
+                                origin: origin,
+                                allowH2Promotion: allowH2Promotion,
+                                markedH2Dial: false
+                            )
+                        case .retry:
+                            continue
+                    }
             }
         }
     }
@@ -251,77 +295,11 @@ final class HTTPConnectionPool: Sendable {
         }
     }
 
-    private func waitForSlot(_ origin: HTTPOrigin, ceiling: Int) async throws {
-        let waiterID = nextWaiterID(for: origin)
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                let wakeNow = shards.withLock(forKey: origin) { shard -> Bool in
-                    if isShutDown.load(ordering: .acquiring) || Task.isCancelled {
-                        return true
-                    }
-                    var state = shard.origins[origin, default: OriginState()]
-                    if state.leased < ceiling || !state.idle.isEmpty {
-                        return true
-                    }
-                    state.waiters.append(Waiter(id: waiterID, continuation: continuation))
-                    shard.origins[origin] = state
-                    return false
-                }
-                if wakeNow {
-                    continuation.resume()
-                }
-            }
-        } onCancel: {
-            let cancelled = shards.withLock(forKey: origin) {
-                shard -> CheckedContinuation<Void, Never>? in
-                guard var state = shard.origins[origin],
-                    let index = state.waiters.firstIndex(where: { $0.id == waiterID })
-                else {
-                    return nil
-                }
-                let entry = state.waiters.remove(at: index)
-                shard.origins[origin] = state
-                return entry.continuation
-            }
-            cancelled?.resume()
-        }
-        try Task.checkCancellation()
-        guard !isShutDown.load(ordering: .acquiring) else {
-            throw HTTPClientError.connectionClosed
-        }
-    }
-
     func nextWaiterID(for origin: HTTPOrigin) -> UInt64 {
         shards.withLock(forKey: origin) { shard in
             shard.nextWaiterID &+= 1
             return shard.nextWaiterID
         }
-    }
-
-    func releaseSlot(_ origin: HTTPOrigin) {
-        let woken = shards.withLock(forKey: origin) { shard -> CheckedContinuation<Void, Never>? in
-            guard var state = shard.origins[origin] else {
-                return nil
-            }
-            return finishRelease(&state, origin: origin, in: &shard)
-        }
-        woken?.resume()
-    }
-
-    func finishRelease(
-        _ state: inout OriginState,
-        origin: HTTPOrigin,
-        in shard: inout ShardState
-    ) -> CheckedContinuation<Void, Never>? {
-        state.leased = max(0, state.leased - 1)
-        let nextWaiter = state.waiters.isEmpty ? nil : state.waiters.removeFirst().continuation
-        if state.isEmpty {
-            shard.origins.removeValue(forKey: origin)
-        }
-        else {
-            shard.origins[origin] = state
-        }
-        return nextWaiter
     }
 
     /// The configured anchors, else the platform bundle every client in the process shares.

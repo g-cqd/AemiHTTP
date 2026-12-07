@@ -157,6 +157,33 @@ struct HTTPClientLoopbackTests {
         }
     }
 
+    @Test("a released connection goes to a waiting request even when the idle pool is full")
+    func releaseHandsOverToAWaiter() async throws {
+        // Found 2026-12-07 benchmarking 64 requests in flight: a release with a full idle pool closed
+        // the connection and woke a waiter that then opened, and handshook, a new one. With 8
+        // connections allowed and 1 idle slot, 80 concurrent requests opened ~70 connections; the
+        // idle limit should only bound connections nobody is waiting for.
+        try await Self.withServer { port, peers in
+            var configuration = HTTPClientConfiguration()
+            configuration.maxConnectionsPerHost = 8
+            configuration.maxIdleConnectionsPerHost = 1
+            let client = HTTPClient(configuration: configuration)
+            try await withThrowingTaskGroup(of: Int.self) { group in
+                for _ in 0 ..< 80 {
+                    group.addTask {
+                        try await client.get("http://127.0.0.1:\(port)/hello").body.count
+                    }
+                }
+                for try await count in group {
+                    #expect(count == 5)
+                }
+            }
+            let opened = peers.ports.withLock(\.count)
+            #expect(opened <= 8, "80 requests over 8 connections opened \(opened)")
+            await client.shutdown()
+        }
+    }
+
     @Test("decodes zstd and gzip responses and enforces the decoded body bound")
     func contentDecodingAndBounds() async throws {
         try await Self.withServer { port, _ in
