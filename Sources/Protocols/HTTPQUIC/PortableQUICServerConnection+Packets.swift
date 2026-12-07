@@ -16,15 +16,16 @@ extension PortableQUICServerConnection {
         core.withLock { st in
             frameLoop: for frame in frames {
                 switch frame {
-                    case .ack(let largest, let delay, let firstRange, let extra):
-                        let outcome = st.recovery.onAckReceived(
-                            space: space,
-                            largestAcked: largest,
-                            ackDelayMs: delay,
-                            firstRange: firstRange,
-                            extraRanges: extra
-                        )
-                        lostToResend.append(contentsOf: outcome.lostFrames)
+                    case .ack:
+                        let lostFrames: [QUICFrame]
+                        do throws(QUICProtocolError) {
+                            lostFrames = try st.applyAck(frame, in: space)
+                        }
+                        catch {
+                            closeErr = error
+                            break frameLoop
+                        }
+                        lostToResend.append(contentsOf: lostFrames)
 
                     case .crypto(let offset, let data):
                         var reasm = st.cryptoReassemblers[space] ?? QUICByteReassembler()

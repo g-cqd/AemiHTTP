@@ -83,43 +83,92 @@ public struct QUICLossRecovery: Sendable {
         }
     }
 
-    /// Processes an inbound `ACK` frame, updates RTT, detects lost packets, and advances NewReno (RFC 9002 §A.7).
-    public mutating func onAckReceived(
+    /// The most ACK ranges processed from one frame; the rest are ignored, as if not yet acked.
+    public static let maximumAckRanges = 256
+
+    /// The peer's ACK Delay field as a duration: `field × 2^exponent` microseconds (RFC 9000 §19.3),
+    /// saturating rather than overflowing for hostile values.
+    public static func ackDelay(field: UInt64, exponent: UInt64) -> Duration {
+        let shift = min(exponent, 20)
+        let microseconds = field > (UInt64(Int64.max) >> shift) ? UInt64(Int64.max) : field << shift
+        return .microseconds(Int64(clamping: microseconds))
+    }
+
+    /// Decodes an ACK frame's ranges, highest first, rejecting what RFC 9000 §19.3.1 forbids.
+    static func ackRanges(
+        largest: UInt64,
+        firstRange: UInt64,
+        extraRanges: [QUICACKRange]
+    ) throws(QUICProtocolError) -> [ClosedRange<UInt64>] {
+        guard firstRange <= largest else {
+            throw .transport(.frameEncoding, "ACK range below packet 0")
+        }
+        var ranges = [largest - firstRange ... largest]
+        var smallest = largest - firstRange
+        for extra in extraRanges.prefix(maximumAckRanges - 1) {
+            let (gapped, overflow) = extra.gap.addingReportingOverflow(2)
+            guard !overflow, smallest >= gapped, smallest - gapped >= extra.length else {
+                throw .transport(.frameEncoding, "ACK range below packet 0")
+            }
+            let high = smallest - gapped
+            smallest = high - extra.length
+            ranges.append(smallest ... high)
+        }
+        return ranges
+    }
+
+    /// Processes a peer's ACK frame after checking it (RFC 9000 §13.1, §19.3).
+    ///
+    /// `sentUpTo` is the next packet number this endpoint would send in `space`: acknowledging that
+    /// or anything higher is a PROTOCOL_VIOLATION. Work is linear in ranges plus packets in flight.
+    public mutating func validatedAck(
         space: QUICPacketSpace,
-        largestAcked incomingLargest: UInt64,
-        ackDelayMs: UInt64,
+        largest: UInt64,
+        delay: Duration,
         firstRange: UInt64,
         extraRanges: [QUICACKRange],
+        sentUpTo: UInt64,
         now: ContinuousClock.Instant = .now
+    ) throws(QUICProtocolError) -> QUICAckOutcome {
+        guard largest < sentUpTo else {
+            throw .transport(.protocolViolation, "ACK of an unsent packet")
+        }
+        let ranges = try Self.ackRanges(
+            largest: largest,
+            firstRange: firstRange,
+            extraRanges: extraRanges
+        )
+        return acknowledge(ranges, space: space, largest: largest, delay: delay, now: now)
+    }
+
+    /// Removes the packets in `ranges` (highest first) from flight, then updates RTT and congestion.
+    ///
+    /// One merge-walk over both sorted sequences, so a frame costs its ranges plus packets in
+    /// flight, not their product. Loss detection follows.
+    private mutating func acknowledge(
+        _ ranges: [ClosedRange<UInt64>],
+        space: QUICPacketSpace,
+        largest incomingLargest: UInt64,
+        delay: Duration,
+        now: ContinuousClock.Instant
     ) -> QUICAckOutcome {
-        if let prevLargest = largestAcked[space] {
-            if incomingLargest > prevLargest {
-                largestAcked[space] = incomingLargest
-            }
-        }
-        else {
-            largestAcked[space] = incomingLargest
-        }
-
-        // Expand ACK ranges into acknowledged packet intervals
-        var ranges: [ClosedRange<UInt64>] = []
-        let firstLow = incomingLargest >= firstRange ? incomingLargest - firstRange : 0
-        ranges.append(firstLow ... incomingLargest)
-        var smallest = firstLow
-        for extra in extraRanges {
-            let gap = extra.gap + 2
-            guard smallest >= gap else { break }
-            let high = smallest - gap
-            let low = high >= extra.length ? high - extra.length : 0
-            ranges.append(low ... high)
-            smallest = low
-        }
-
+        largestAcked[space] = max(largestAcked[space] ?? incomingLargest, incomingLargest)
         var newlyAcked: [QUICSentPacket] = []
-        if var table = sentPackets[space] {
-            for (pn, pkt) in table where ranges.contains(where: { $0.contains(pn) }) {
-                newlyAcked.append(pkt)
-                table.removeValue(forKey: pn)
+        if var table = sentPackets[space], !table.isEmpty {
+            let inFlight = table.keys.sorted(by: >)
+            var rangeIndex = 0
+            for number in inFlight {
+                while rangeIndex < ranges.count, ranges[rangeIndex].lowerBound > number {
+                    rangeIndex += 1
+                }
+                guard rangeIndex < ranges.count else {
+                    break
+                }
+                if ranges[rangeIndex].contains(number),
+                    let packet = table.removeValue(forKey: number)
+                {
+                    newlyAcked.append(packet)
+                }
             }
             sentPackets[space] = table
         }
@@ -134,7 +183,7 @@ public struct QUICLossRecovery: Sendable {
         }) {
             let sample = now - largestPkt.timeSent
             if sample > .zero {
-                updateRTT(latest: sample, ackDelay: .milliseconds(Int64(ackDelayMs)))
+                updateRTT(latest: sample, ackDelay: delay)
             }
         }
 
@@ -163,6 +212,11 @@ public struct QUICLossRecovery: Sendable {
             onCongestionEvent(sentTime: lost.map(\.timeSent).max() ?? now, now: now)
         }
         return lost.flatMap(\.frames).filter(Self.isRetransmittable)
+    }
+
+    /// The packet numbers of `space` still in flight, ascending.
+    public func inFlightPacketNumbers(space: QUICPacketSpace) -> [UInt64] {
+        (sentPackets[space] ?? [:]).keys.sorted()
     }
 
     /// Computes the current Probe Timeout duration `smoothedRTT + max(4*rttVar, kGranularity) + maxAckDelay`,

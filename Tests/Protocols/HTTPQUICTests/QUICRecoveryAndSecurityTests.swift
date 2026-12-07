@@ -98,7 +98,7 @@ struct QUICRecoveryAndSecurityTests {
     }
 
     @Test("RFC 9002 RTT estimation, packet-threshold loss detection, PTO backoff, and NewReno cwnd")
-    func rfc9002LossRecoveryAndCongestion() {
+    func rfc9002LossRecoveryAndCongestion() throws {
         var recovery = QUICLossRecovery()
         let t0 = ContinuousClock.now
         let initialCwnd = recovery.congestionWindow
@@ -118,12 +118,13 @@ struct QUICRecoveryAndSecurityTests {
         #expect(recovery.bytesInFlight == 6_000)
 
         // ACK pn 2..4 (50ms RTT) -> pn 0 and pn 1 are >= 3 packets behind largestAcked (4), so declared lost!
-        let outcome = recovery.onAckReceived(
+        let outcome = try recovery.validatedAck(
             space: .application,
-            largestAcked: 4,
-            ackDelayMs: 5,
+            largest: 4,
+            delay: .milliseconds(5),
             firstRange: 2,
             extraRanges: [],
+            sentUpTo: 5,
             now: t0.advanced(by: .milliseconds(54))
         )
         #expect(outcome.lostFrames.count == 2)
@@ -142,12 +143,13 @@ struct QUICRecoveryAndSecurityTests {
             frames: [.ping],
             now: t0.advanced(by: .milliseconds(100))
         )
-        _ = recovery.onAckReceived(
+        _ = try recovery.validatedAck(
             space: .application,
-            largestAcked: 5,
-            ackDelayMs: 0,
+            largest: 5,
+            delay: .zero,
             firstRange: 0,
             extraRanges: [],
+            sentUpTo: 6,
             now: t0.advanced(by: .milliseconds(150))
         )
         #expect(recovery.congestionWindow > afterLossCwnd)

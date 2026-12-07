@@ -31,6 +31,8 @@ public protocol PortableQUICSendState {
     var ackNeeded: [QUICPacketSpace: Bool] { get set }
     /// The largest packet number received in each space.
     var largestRecvPN: [QUICPacketSpace: UInt64] { get set }
+    /// The peer's transport parameters, once the handshake delivered them.
+    var peerTransportParameters: QUICTransportParameters? { get }
     /// The packet numbers received in each space, for duplicates and ACK ranges.
     var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] { get set }
     /// When the 1-RTT ACK is due (RFC 9000 §13.2).
@@ -178,6 +180,33 @@ extension PortableQUICSendState {
         if isLast { frames += ledger.takeControlFrames() }
         if let ack = takeAck(for: .application) { frames.append(ack) }
         return try sealApplication(frames, tracking: frames, protector: protector)
+    }
+
+    /// Checks a peer's ACK frame and applies it to loss recovery (RFC 9000 §13.1, §19.3).
+    ///
+    /// Returns the frames of packets it declared lost, for the caller to resend.
+    public mutating func applyAck(
+        _ frame: QUICFrame,
+        in space: QUICPacketSpace
+    ) throws(QUICProtocolError) -> [QUICFrame] {
+        guard case .ack(let largest, let delayField, let firstRange, let extra) = frame else {
+            return []
+        }
+        // Handshake-space ACK delays are not used (RFC 9002 §5.3); the exponent default is 3.
+        let exponent = peerTransportParameters?.ackDelayExponent ?? 3
+        let delay =
+            space == .application
+            ? QUICLossRecovery.ackDelay(field: delayField, exponent: exponent) : .zero
+        return
+            try recovery.validatedAck(
+                space: space,
+                largest: largest,
+                delay: delay,
+                firstRange: firstRange,
+                extraRanges: extra,
+                sentUpTo: nextPN[space] ?? 0
+            )
+            .lostFrames
     }
 
     /// Applies a STREAM, RESET_STREAM or CONNECTION_CLOSE frame; any other frame is the caller's.

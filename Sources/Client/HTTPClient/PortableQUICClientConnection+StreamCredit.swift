@@ -103,6 +103,7 @@ extension PortableQUICClientConnection.CoreState {
             throw .transport(.protocolViolation, "missing quic_transport_parameters")
         }
         let params = try QUICTransportParameters.decode(encoded)
+        peerTransportParameters = params
         let maximum = QUICPeerStreamCredit.maximumCount
         peerBidiStreams.raise(to: min(params.initialMaxStreamsBidi, maximum))
         peerUniStreams.raise(to: min(params.initialMaxStreamsUni, maximum))

@@ -186,4 +186,14 @@ struct QUICReceiveHardeningTests {
         try await server.receivePing(3)
         #expect(server.sent.list.withLock(\.count) == afterFirst)
     }
+
+    @Test("A server closes with PROTOCOL_VIOLATION on an ACK for a packet it never sent (§13.1)")
+    func ackOfUnsentPacketCloses() async throws {
+        let server = OneRTTServer.make()
+        let forged = QUICFrame.ack(largest: 1_000, delay: 0, firstRange: 0, extraRanges: [])
+        let refused = QUICProtocolError.transport(.protocolViolation, "ACK of an unsent packet")
+        await #expect(throws: refused) {
+            try await server.connection.processFrames([forged], space: .application)
+        }
+    }
 }

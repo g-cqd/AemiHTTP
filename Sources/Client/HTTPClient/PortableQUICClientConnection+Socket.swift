@@ -29,16 +29,17 @@ extension PortableQUICClientConnection {
         core.withLock { st in
             frameLoop: for frame in frames {
                 switch frame {
-                    case .ack(let largest, let delay, let firstRange, let extra):
-                        let outcome = st.recovery.onAckReceived(
-                            space: space,
-                            largestAcked: largest,
-                            ackDelayMs: delay,
-                            firstRange: firstRange,
-                            extraRanges: extra
-                        )
-                        if !outcome.lostFrames.isEmpty, space == .application {
-                            for lost in outcome.lostFrames {
+                    case .ack:
+                        let lostFrames: [QUICFrame]
+                        do throws(QUICProtocolError) {
+                            lostFrames = try st.applyAck(frame, in: space)
+                        }
+                        catch {
+                            closeError = error
+                            break frameLoop
+                        }
+                        if !lostFrames.isEmpty, space == .application {
+                            for lost in lostFrames {
                                 if let app = st.appClient {
                                     let pn = st.nextPN[.application] ?? 0
                                     st.nextPN[.application] = pn + 1

@@ -30,6 +30,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var nextPN: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0, .application: 0]
         var largestRecvPN: [QUICPacketSpace: UInt64] = [:]
         var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] = [:]
+        /// The peer's transport parameters, once the handshake delivered them.
+        var peerTransportParameters: QUICTransportParameters?
         var ackNeeded: [QUICPacketSpace: Bool] = [:]
         var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] = [:]
         var cryptoSendOffset: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0]
