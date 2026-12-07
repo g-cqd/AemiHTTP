@@ -65,33 +65,95 @@ extension HTTPConnectionPool {
             return false
         }
         if shouldWaitForH3 {
+            // A dial is in flight: only an HTTP/3-only client has nothing better than waiting.
+            guard h3Only else {
+                return nil
+            }
             try await waitForH3Dial(origin)
             if let existing = findReadyH3Driver(for: origin) {
                 return .http3(existing, fresh: false)
             }
             return nil
         }
-        let targetHost = discovered?.host ?? origin.host
-        let targetPort = discovered?.port ?? origin.port
+        let target = (host: discovered?.host ?? origin.host, port: discovered?.port ?? origin.port)
+        guard h3Only else {
+            startBackgroundH3Dial(origin, dialer: dialer, target: target)
+            return await awaitH3Dial(origin, within: configuration.http3FallbackDelay)
+        }
         do {
-            let quic = try await dialer.connect(
-                host: targetHost,
-                port: targetPort,
-                alpnProtocols: ["h3"]
-            )
-            let driver = HTTP3ClientDriver(origin: origin, quic: quic, limits: limits)
-            try await driver.start()
+            let driver = try await dialH3(origin, dialer: dialer, target: target)
             wakeH3DialWaiters(for: origin, adding: driver)
             return .http3(driver, fresh: true)
         }
         catch {
             wakeH3DialWaiters(for: origin, adding: nil)
             altSvc.withLock { $0.recordQUICFailure(for: origin) }
-            if h3Only {
-                throw error
-            }
-            return nil
+            throw error
         }
+    }
+
+    /// Dials QUIC to `target` and starts an HTTP/3 driver on it for `origin`.
+    private func dialH3(
+        _ origin: HTTPOrigin,
+        dialer: any QUICClientDialer,
+        target: (host: String, port: UInt16)
+    ) async throws -> HTTP3ClientDriver {
+        let quic = try await dialer.connect(
+            host: target.host,
+            port: target.port,
+            alpnProtocols: ["h3"]
+        )
+        let driver = HTTP3ClientDriver(origin: origin, quic: quic, limits: limits)
+        try await driver.start()
+        return driver
+    }
+
+    /// Dials HTTP/3 as a pool-owned task bounded by the connect timeout: a driver that arrives late
+    /// still serves later requests, a failure marks the Alt-Svc endpoint broken, and shutdown
+    /// cancels a dial still running.
+    private func startBackgroundH3Dial(
+        _ origin: HTTPOrigin,
+        dialer: any QUICClientDialer,
+        target: (host: String, port: UInt16)
+    ) {
+        let timeout = configuration.connectTimeout
+        let dial = taskProvider.task { [self] in
+            do {
+                let driver = try await withDeadline(timeout) {
+                    try await self.dialH3(origin, dialer: dialer, target: target)
+                }
+                guard !isShutDown.load(ordering: .acquiring) else {
+                    await driver.close()
+                    wakeH3DialWaiters(for: origin, adding: nil)
+                    return
+                }
+                wakeH3DialWaiters(for: origin, adding: driver)
+            }
+            catch {
+                wakeH3DialWaiters(for: origin, adding: nil)
+                altSvc.withLock { $0.recordQUICFailure(for: origin) }
+            }
+        }
+        shards.withLock(forKey: origin) { shard in
+            // A dial that already settled has nothing left to cancel.
+            if shard.origins[origin]?.h3DialInFlight == true {
+                shard.origins[origin]?.h3DialTask = dial
+            }
+        }
+    }
+
+    /// Waits up to `delay` for the in-flight HTTP/3 dial, returning its driver if it is ready.
+    private func awaitH3Dial(
+        _ origin: HTTPOrigin,
+        within delay: Duration
+    ) async -> PooledConnection? {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await self.waitForH3Dial(origin) }
+            group.addTask { try? await Task.sleep(for: delay) }
+            await group.next()
+            group.cancelAll()
+        }
+        return findReadyH3Driver(for: origin).map { .http3($0, fresh: true) }
     }
 
     func tryAcquireHTTP2(_ origin: HTTPOrigin) async throws -> PooledConnection? {
@@ -292,6 +354,7 @@ extension HTTPConnectionPool {
             var st = shard.origins[origin, default: OriginState()]
             if let driver { st.h3Drivers.append(driver) }
             st.h3DialInFlight = false
+            st.h3DialTask = nil
             let w = st.h3DialWaiters
             st.h3DialWaiters.removeAll()
             shard.origins[origin] = st

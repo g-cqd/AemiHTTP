@@ -38,6 +38,8 @@ final class HTTPConnectionPool: Sendable {
         var h3Drivers: [HTTP3ClientDriver] = []
         var h3DialInFlight = false
         var h3DialWaiters: [Waiter] = []
+        /// The HTTP/3 dial carrying on after its first request went over TCP; cancelled at shutdown.
+        var h3DialTask: Task<Void, Never>?
 
         var isEmpty: Bool {
             idle.isEmpty && leased == 0 && waiters.isEmpty && h2Drivers.isEmpty
@@ -129,6 +131,12 @@ final class HTTPConnectionPool: Sendable {
     /// Closes every idle HTTP/1.1 connection and every active HTTP/2 & HTTP/3 driver, refusing further acquires.
     func shutdown() async {
         isShutDown.store(true, ordering: .releasing)
+        let dials = shards.withEveryLock { shard in
+            shard.origins.values.compactMap(\.h3DialTask)
+        }
+        for dial in dials.joined() {
+            dial.cancel()
+        }
         let collected = shards.withEveryLock {
             shard -> (
                 [HTTPClientConnection],

@@ -37,6 +37,7 @@
 
         private static func withServer(
             maxVersion: TLSVersion = .tlsV13,
+            advertisingHTTP3: Bool = false,
             _ body: @Sendable (UInt16, [UInt8]) async throws -> Void
         ) async throws {
             var (tls, certificate) = try serverIdentity()
@@ -53,7 +54,11 @@
             let server = HTTPServer(
                 transport: transport,
                 responder: ClosureResponder { _, _, _ in
-                    ServerResponse(HTTPResponse(status: .ok), body: Array("secure".utf8))
+                    var head = HTTPResponse(status: .ok)
+                    if advertisingHTTP3, let altSvc = HTTPFieldName("alt-svc") {
+                        _ = head.headerFields.append("h3=\":9\"; ma=60", for: altSvc)
+                    }
+                    return ServerResponse(head, body: Array("secure".utf8))
                 }
             )
             let runTask = Task { try? await server.run() }
@@ -143,6 +148,55 @@
                     _ = try await portable.get("https://localhost:\(port)/")
                 }
                 await portable.shutdown()
+            }
+        }
+
+        /// A QUIC dialer whose handshake never answers, like a network that drops UDP.
+        private struct UnansweredQUICDialer: QUICClientDialer {
+            let cancelled: AsyncEventProbe<Bool>
+
+            func connect(
+                host _: String,
+                port _: UInt16,
+                alpnProtocols _: [String]
+            ) async throws -> any QUICConnection {
+                await withTaskCancellationHandler {
+                    try? await Task.sleep(for: .seconds(3_600))
+                } onCancel: {
+                    cancelled.record(true)
+                }
+                throw CancellationError()
+            }
+        }
+
+        @Test(
+            "an HTTP/3 dial that never answers costs no request: TCP carries it within the delay",
+            .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)))
+        func unansweredHTTP3FallsBackToTCP() async throws {
+            try await Self.withServer(advertisingHTTP3: true) { port, certificate in
+                let cancelled = AsyncEventProbe<Bool>()
+                var configuration = HTTPClientConfiguration()
+                configuration.trustAnchors = try TLSTrustAnchors(rootsDER: [certificate])
+                configuration.preferredProtocols = [.http3, .http2, .http1_1]
+                configuration.quicDialer = UnansweredQUICDialer(cancelled: cancelled)
+                configuration.connectTimeout = .seconds(5)
+                let client = HTTPClient(configuration: configuration)
+                let url = "https://localhost:\(port)/"
+                let learning = try await client.get(url)
+                #expect(learning.httpVersion == .http2, "the first request learns Alt-Svc")
+
+                let clock = ContinuousClock()
+                for attempt in 0 ..< 2 {
+                    // The first dials QUIC and gives up waiting after the delay; the second finds
+                    // that dial still in flight and does not wait for it at all.
+                    let start = clock.now
+                    let response = try await client.get(url)
+                    let elapsed = clock.now - start
+                    #expect(response.status == .ok && response.httpVersion == .http2)
+                    #expect(elapsed < .seconds(2), "attempt \(attempt) took \(elapsed)")
+                }
+                await client.shutdown()
+                _ = try await cancelled.wait(forAtLeast: 1, timeout: .seconds(10))
             }
         }
 

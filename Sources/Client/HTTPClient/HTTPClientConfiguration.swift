@@ -64,6 +64,12 @@ public struct HTTPClientConfiguration: Sendable {
     /// The default is HTTP/2 over TLS ALPN, falling back transparently to HTTP/1.1. Add `.http3`
     /// to enable HTTP/3 over QUIC.
     public var preferredProtocols: [HTTPClientProtocol] = [.http2, .http1_1]
+    /// How long a request waits for a first HTTP/3 connection to an origin before it goes over TCP.
+    ///
+    /// The QUIC dial carries on, and later requests use it once it is ready, so a network that
+    /// drops UDP costs one delay, not a failed request. The default is RFC 8305's recommended
+    /// connection attempt delay. Ignored when HTTP/3 is the only protocol in ``preferredProtocols``.
+    public var http3FallbackDelay: Duration = .milliseconds(250)
     /// Optional QUIC client dialer used when `.http3` is in ``preferredProtocols``.
     ///
     /// On Apple platforms (`macOS 26+`), defaults to ``NetworkQUICClientDialer`` when `nil` and
