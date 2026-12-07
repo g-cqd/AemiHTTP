@@ -95,6 +95,9 @@ actor HTTPClientConnection {
         var configuration = TLSClientConfiguration(serverName: origin.host, trustRootsDER: [])
         configuration.alpnProtocols = alpnProtocols
         configuration.certificateVerifier = TLSRSACertificateVerifier()
+        // One host name may front several TLS servers: tickets are kept per host and port.
+        configuration.sessionCache = tls.sessionCache
+        configuration.sessionCacheKey = origin.hostHeader
         let connection = HTTPClientConnection(
             origin: origin,
             transport: transport,

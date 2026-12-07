@@ -20,6 +20,9 @@ enum TLSClientCodec {
         let serverName: String?
         let keyShares: [(group: TLSNamedGroup, exchange: [UInt8])]
         let cookie: [UInt8]?
+        /// One resumption PSK offered (§4.2.11), with a zero binder of the PSK hash's length that
+        /// the caller replaces once it has hashed the truncated message (§4.2.11.2).
+        var preSharedKey: (identity: [UInt8], obfuscatedAge: UInt32, binderLength: Int)?
     }
 
     /// A parsed ServerHello or HelloRetryRequest (§4.1.3 / §4.1.4).
@@ -31,6 +34,8 @@ enum TLSClientCodec {
         var keyShareGroup: TLSNamedGroup?
         var keyShareExchange: [UInt8]?
         var cookie: [UInt8]?
+        /// The §4.2.11 `selected_identity`: the server resumes with the PSK at that index.
+        var selectedIdentity: UInt16?
 
         var isHelloRetryRequest: Bool {
             random == TLSServerHelloEncoder.helloRetryRequestRandom
@@ -103,6 +108,25 @@ enum TLSClientCodec {
                 }
             }
         }
+        if let offer = hello.preSharedKey {
+            // §4.2.11: "MUST be the last extension in the ClientHello", so its binders end the
+            // message and Truncate(ClientHello) is everything before them.
+            ext.extensionField(.preSharedKey) { psk in
+                psk.vector16 { identities in
+                    identities.vector16 { $0.raw(offer.identity) }
+                    identities.u32(offer.obfuscatedAge)
+                }
+                psk.vector16 { binders in
+                    binders.vector8 { $0.raw([UInt8](repeating: 0, count: offer.binderLength)) }
+                }
+            }
+        }
+    }
+
+    /// The octets of a ClientHello ending in one `binderLength` binder that precede its binders
+    /// vector: the length of `Truncate(ClientHello)` (§4.2.11.2).
+    static func truncatedLength(ofHello hello: [UInt8], binderLength: Int) -> Int {
+        hello.count - (2 + 1 + binderLength)
     }
 
     private static func appendU16List(
@@ -161,8 +185,8 @@ enum TLSClientCodec {
                     guard hello.cookie?.isEmpty == false else {
                         throw .malformed("empty HelloRetryRequest cookie")
                     }
-                case .preSharedKey:
-                    _ = try ext.u16("ServerHello.pre_shared_key")
+                case .preSharedKey where !isRetry:
+                    hello.selectedIdentity = try ext.u16("ServerHello.pre_shared_key")
                 default:
                     throw .extensionNotPermitted(type)  // §4.1.3: only what the client offered
             }

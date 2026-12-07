@@ -7,15 +7,18 @@
 
 internal import HTTPTLS
 
-/// What a dial needs to know about TLS: the stack, the pinned anchors, the version floor.
+/// What a dial needs to know about TLS: the stack, the pinned anchors, the version floor, and
+/// where the portable stack keeps its session tickets.
 struct HTTPClientTLSSettings: Sendable {
     let stack: HTTPClientTLSStack
     let anchors: TLSTrustAnchors?
     let minimumVersion: HTTPClientTLSVersion
+    let sessionCache: TLSClientSessionCache?
 
-    init(_ configuration: HTTPClientConfiguration) {
+    init(_ configuration: HTTPClientConfiguration, sessionCache: TLSClientSessionCache? = nil) {
         stack = configuration.tlsStack
         anchors = configuration.trustAnchors
         minimumVersion = configuration.minimumTLSVersion
+        self.sessionCache = sessionCache
     }
 }

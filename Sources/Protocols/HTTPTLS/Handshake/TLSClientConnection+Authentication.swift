@@ -29,7 +29,8 @@ extension TLSClientConnection {
             record.maxOutboundFragmentLength = max(1, limit - 1)  // RFC 8449 §4: minus content type
         }
         transcript?.append(message.raw)
-        state = .expectingServerCertificateOrRequest
+        // §2.2: a resumed handshake authenticates the server by the PSK, not a certificate.
+        state = resumed ? .expectingServerFinished : .expectingServerCertificateOrRequest
     }
 
     /// §4.3.2: a CertificateRequest — this client has no certificate, so it will answer with an
@@ -116,13 +117,21 @@ extension TLSClientConnection {
             clientSecret: clientSecret,
             application: applicationSecrets
         )
+        // §7.1: the resumption master secret covers the transcript through the client Finished.
+        resumptionMasterSecret = try? ladder.resumptionMasterSecret(
+            transcriptHash: transcript?.currentHash ?? []
+        )
+        if resumed {
+            configuration.sessionCache?.recordResumption()
+        }
+        offeredTicket = nil
         schedule = ladder
         let parameters = TLSNegotiatedParameters(
             cipherSuite: suite,
             group: selectedGroup,
             alpnProtocol: selectedAlpn,
             serverName: configuration.serverName,
-            resumed: false,
+            resumed: resumed,
             usedHelloRetry: usedHelloRetry,
             clientCertificateChainDER: [],
             peerRecordSizeLimit: peerRecordSizeLimit

@@ -46,6 +46,13 @@ public struct TLSClientConfiguration: Sendable {
     public var maxConsecutivePeerKeyUpdates = 32
     /// Randomness and ephemeral key source (§4.1.2 / §4.2.8).
     public var entropy: any TLSServerEntropy = TLSSystemEntropy()
+    /// Where session tickets are kept and taken for PSK resumption (RFC 8446 §2.2); `nil` never
+    /// resumes and ignores tickets.
+    public var sessionCache: TLSClientSessionCache?
+    /// The server the cached tickets belong to; `nil` uses ``serverName``.
+    ///
+    /// Name the port too when one host name serves several TLS endpoints.
+    public var sessionCacheKey: String?
 
     /// Creates a client configuration for `serverName` anchored to `trustRootsDER`.
     public init(serverName: String?, trustRootsDER: [[UInt8]]) {

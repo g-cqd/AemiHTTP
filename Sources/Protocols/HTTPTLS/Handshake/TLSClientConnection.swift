@@ -54,6 +54,12 @@ public struct TLSClientConnection: Sendable {
     var sentCloseNotify = false
     var keyUpdates = TLSKeyUpdateState()
     var deframer = TLSRecordDeframer()
+    /// The cached ticket offered in this handshake's ClientHello, if any (§4.2.11).
+    var offeredTicket: TLSClientSessionTicket?
+    /// Whether the server accepted the offered PSK, so the handshake resumed (§2.2).
+    var resumed = false
+    /// `resumption_master_secret` (§7.1), from which each NewSessionTicket's PSK is derived.
+    var resumptionMasterSecret: SymmetricKey?
 
     /// Creates a TLS 1.3 client connection, validating `configuration.trustRootsDER` upfront.
     public init(
@@ -110,6 +116,7 @@ public struct TLSClientConnection: Sendable {
         for group in offeredGroups {
             offeredKeys[group] = configuration.entropy.ephemeralPrivateKey(for: group)
         }
+        takeSessionTicket()
         let hello = try clientHello(cookie: nil)
         clientHello1Raw = hello
         if configuration.quicTransportParameters != nil {

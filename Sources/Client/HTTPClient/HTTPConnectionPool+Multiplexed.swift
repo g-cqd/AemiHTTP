@@ -51,7 +51,7 @@ extension HTTPConnectionPool {
             let offers = (allowH2Promotion && origin.isSecure) ? alpnOffers : ["http/1.1"]
             let connection = try await HTTPClientConnection.open(
                 origin: origin,
-                tls: HTTPClientTLSSettings(configuration),
+                tls: HTTPClientTLSSettings(configuration, sessionCache: tlsSessionCache),
                 alpnProtocols: offers,
                 addressFilter: configuration.connectAddressFilter,
                 proxy: try await router.route(for: origin)

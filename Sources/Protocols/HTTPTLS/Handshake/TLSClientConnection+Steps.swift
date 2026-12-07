@@ -65,8 +65,10 @@ extension TLSClientConnection {
             case .keyUpdate:
                 let limit = configuration.maxConsecutivePeerKeyUpdates
                 try keyUpdates.receive(message, limit: limit, record: &record)
+            case .newSessionTicket:
+                try processNewSessionTicket(message)
             default:
-                break  // NewSessionTicket: a stateless 1-RTT client accepts and does not store it
+                break  // `accepts(_:)` admits nothing else
         }
     }
 
@@ -90,6 +92,7 @@ extension TLSClientConnection {
         else {
             throw .illegalParameter("ServerHello key_share mismatch")
         }
+        let preSharedKey = try acceptedPreSharedKey(hello)
         transcript?.append(message.raw)
         let shared = try TLSKeyExchange.clientSharedSecret(
             group: group,
@@ -98,7 +101,11 @@ extension TLSClientConnection {
         )
         selectedGroup = group
         wipeOfferedKeys()
-        try installHandshakeKeys(suite: hello.cipherSuite, sharedSecret: shared)
+        try installHandshakeKeys(
+            suite: hello.cipherSuite,
+            sharedSecret: shared,
+            preSharedKey: preSharedKey
+        )
         state = .expectingEncryptedExtensions
     }
 
@@ -137,6 +144,7 @@ extension TLSClientConnection {
         }
         transcript?.collapseForHelloRetry()
         transcript?.append(message.raw)
+        dropTicketIfIncompatible(with: hello.cipherSuite)
         try sendCompatibilityCCSIfNeeded()
         wipeOfferedKeys()
         offeredGroups = [retryGroup]
@@ -172,16 +180,21 @@ extension TLSClientConnection {
             let exchange = try TLSKeyExchange.clientPublicShare(group: group, privateKey: key)
             shares.append((group: group, exchange: exchange))
         }
-        return TLSClientCodec.clientHello(
+        var hello = TLSClientCodec.clientHello(
             TLSClientCodec.HelloParameters(
                 random: clientRandom,
                 sessionID: sessionID,
                 configuration: configuration,
                 serverName: Self.sniHostname(configuration.serverName),
                 keyShares: shares,
-                cookie: cookie
+                cookie: cookie,
+                preSharedKey: preSharedKeyOffer()
             )
         )
+        // After a HelloRetryRequest the binder also covers message_hash(ClientHello1) and the
+        // HelloRetryRequest, which `transcript` holds by then (§4.2.11.2).
+        try bindPreSharedKey(&hello, prior: transcript)
+        return hello
     }
 
     /// Appendix D.4: one unprotected `change_cipher_spec` before the first protected record.
@@ -203,12 +216,13 @@ extension TLSClientConnection {
     /// §7.1: derives and installs the handshake traffic keys.
     private mutating func installHandshakeKeys(
         suite: TLSCipherSuite,
-        sharedSecret: SymmetricKey
+        sharedSecret: SymmetricKey,
+        preSharedKey: SymmetricKey?
     ) throws(TLSHandshakeError) {
         var ladder = TLSKeySchedule(hash: suite.hash)
         let transcriptHash = transcript?.currentHash ?? []
         do {
-            try ladder.deriveEarlySecret()
+            try ladder.deriveEarlySecret(preSharedKey: preSharedKey)
             try ladder.deriveHandshakeSecret(ecdhe: sharedSecret)
             clientHandshakeSecret = try ladder.clientHandshakeTrafficSecret(
                 transcriptHash: transcriptHash

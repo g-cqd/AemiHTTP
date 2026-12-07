@@ -69,6 +69,8 @@ final class HTTPConnectionPool: Sendable {
     let isShutDown = Atomic<Bool>(false)
     /// The proxy each origin goes through, shared with the client so requests and dials agree.
     let router: ProxyRouter
+    /// Session tickets the portable TLS stack resumes from (RFC 8446 §2.2), per origin.
+    let tlsSessionCache = TLSClientSessionCache()
 
     init(
         configuration: HTTPClientConfiguration,
