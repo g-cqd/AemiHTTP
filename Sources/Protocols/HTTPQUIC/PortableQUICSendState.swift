@@ -22,13 +22,21 @@ public protocol PortableQUICSendState {
     /// The packet protection for Initial packets this endpoint sends.
     var initialSend: QUICPacketProtection { get }
     /// The packet protection for Handshake packets this endpoint sends, once derived.
-    var handshakeSend: QUICPacketProtection? { get }
+    var handshakeSend: QUICPacketProtection? { get set }
+    /// The packet protection for Handshake packets this endpoint receives, once derived.
+    var handshakeReceive: QUICPacketProtection? { get set }
+    /// The packet protection for 1-RTT packets this endpoint receives, once derived.
+    var applicationReceive: QUICPacketProtection? { get set }
+    /// The 1-RTT receive protection of the next key phase (RFC 9001 §6).
+    var applicationReceiveNext: QUICPacketProtection? { get set }
     /// The token a client's Initial packets carry after a Retry; empty otherwise.
     var initialToken: [UInt8] { get }
+    /// How many CRYPTO bytes were sent in each space.
+    var cryptoSendOffset: [QUICPacketSpace: UInt64] { get set }
     /// Whether the TLS handshake completed.
     var handshakeComplete: Bool { get }
     /// The packet protection for 1-RTT packets this endpoint sends, once derived.
-    var applicationSend: QUICPacketProtection? { get }
+    var applicationSend: QUICPacketProtection? { get set }
     /// The key phase bit of the current sending keys (RFC 9001 §6).
     var sendKeyPhase: Bool { get }
     /// The next packet number of each packet number space.
@@ -264,10 +272,7 @@ extension PortableQUICSendState {
                 case .pathChallenge(let payload):
                     batch.pathChallenges.append(payload)
                 case .newToken, .handshakeDone:
-                    // §19.7, §19.20: only a server sends these.
-                    guard role == .client else {
-                        throw .transport(.protocolViolation, "server-only frame from a client")
-                    }
+                    try applyServerOnlyFrame(frame, role: role)
                 case .connectionClose(_, let code, _, let reason):
                     throw .connectionClosed(errorCode: code, reason: reason)
                 default:
@@ -275,6 +280,19 @@ extension PortableQUICSendState {
             }
         }
         return batch
+    }
+
+    /// Applies NEW_TOKEN or HANDSHAKE_DONE, which only a server sends (RFC 9000 §19.7, §19.20).
+    private mutating func applyServerOnlyFrame(
+        _ frame: QUICFrame,
+        role: QUICEndpointRole
+    ) throws(QUICProtocolError) {
+        guard role == .client else {
+            throw .transport(.protocolViolation, "server-only frame from a client")
+        }
+        // RFC 9001 §4.9.2: HANDSHAKE_DONE confirms the handshake; Handshake packets are no longer
+        // sent, so nothing of that space is resent.
+        if case .handshakeDone = frame { recovery.discardSpace(.handshake) }
     }
 
     /// Applies a frame about one stream; returns what to hand its reader, if anything.
@@ -334,104 +352,6 @@ extension PortableQUICSendState {
         }
         defer { forgetFreedStreams() }
         return streamBoxes[sid]
-    }
-
-    /// Seals `close` into one packet per space the peer may be able to read (RFC 9000 §10.2.3).
-    ///
-    /// Before the handshake completes that is Initial and Handshake as well as 1-RTT, since the
-    /// peer may not yet hold later keys; afterwards only 1-RTT.
-    public mutating func sealClose(_ close: QUICFrame) -> [[UInt8]] {
-        var packets: [[UInt8]] = []
-        if !handshakeComplete {
-            packets += sealLongHeader([close.sendable(in: .initial)], in: .initial)
-            packets += sealLongHeader([close.sendable(in: .handshake)], in: .handshake)
-        }
-        if let protector = applicationSend,
-            let packet = try? sealApplication([close], tracking: [], protector: protector)
-        {
-            packets.append(packet)
-        }
-        return packets
-    }
-
-    /// Seals one Initial or Handshake packet carrying `frames`, if that space has keys.
-    ///
-    /// Loss recovery tracks it when `tracking` is not empty; `minimumDatagramSize` pads it, as a
-    /// client's ack-eliciting Initial must be (RFC 9000 §14.1).
-    public mutating func sealLongHeader(
-        _ frames: [QUICFrame],
-        in space: QUICPacketSpace,
-        tracking retransmittable: [QUICFrame] = [],
-        minimumDatagramSize: Int = 0
-    ) -> [[UInt8]] {
-        let pn = nextPN[space] ?? 0
-        let packet: [UInt8]?
-        switch space {
-            case .initial:
-                packet = try? QUICPacketCodec.encodeInitial(
-                    dcid: peerConnectionID,
-                    scid: localConnectionID,
-                    token: initialToken,
-                    packetNumber: pn,
-                    frames: frames,
-                    protector: initialSend,
-                    minimumDatagramSize: minimumDatagramSize
-                )
-            case .handshake:
-                packet = handshakeSend.flatMap { keys in
-                    try? QUICPacketCodec.encodeHandshake(
-                        dcid: peerConnectionID,
-                        scid: localConnectionID,
-                        packetNumber: pn,
-                        frames: frames,
-                        protector: keys
-                    )
-                }
-            case .application:
-                packet = nil
-        }
-        guard let packet else {
-            return []
-        }
-        nextPN[space] = pn + 1
-        if !retransmittable.isEmpty {
-            recovery.onPacketSent(
-                space: space,
-                packetNumber: pn,
-                bytes: packet.count,
-                ackEliciting: true,
-                frames: retransmittable
-            )
-        }
-        return [packet]
-    }
-
-    /// Seals what a loss detection timeout asks for (RFC 9002 §6.2.4).
-    ///
-    /// Lost 1-RTT frames go one per packet, since lost STREAM frames may each fill one; a probe's
-    /// frames came from one packet and go out in one.
-    public mutating func sealLossRecovery(
-        _ timeout: QUICLossTimeout,
-        clientInitialPadding: Int
-    ) -> [[UInt8]] {
-        let payload = timeout.payload
-        guard !payload.isEmpty, !closed else {
-            return []
-        }
-        guard timeout.space == .application else {
-            let padding = timeout.space == .initial ? clientInitialPadding : 0
-            return sealLongHeader(
-                payload,
-                in: timeout.space,
-                tracking: payload,
-                minimumDatagramSize: padding
-            )
-        }
-        guard let protector = applicationSend else {
-            return []
-        }
-        let packets = timeout.isProbe ? [payload] : payload.map { [$0] }
-        return packets.compactMap { try? sealApplication($0, tracking: $0, protector: protector) }
     }
 
     /// Seals a RESET_STREAM for `sid`, tracked by loss recovery so it is delivered reliably.

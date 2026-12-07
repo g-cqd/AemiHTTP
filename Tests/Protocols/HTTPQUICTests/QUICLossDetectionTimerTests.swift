@@ -78,7 +78,7 @@ struct QUICLossDetectionTimerTests {
             handshakeConfirmed: true,
             now: Self.start + .milliseconds(12)
         )
-        #expect(outcome == .lost(.application, frames: [.maxData(0)]))
+        #expect(outcome == [.lost(.application, frames: [.maxData(0)])])
         #expect(recovery.inFlightPacketNumbers(space: .application).isEmpty)
         #expect(recovery.ptoCount == 0)
     }
@@ -92,7 +92,7 @@ struct QUICLossDetectionTimerTests {
             handshakeConfirmed: true,
             now: first?.deadline ?? Self.start
         )
-        #expect(outcome == .probe(.application, frames: [.maxData(0)]))
+        #expect(outcome == [.probe(.application, frames: [.maxData(0)])])
         #expect(recovery.ptoCount == 1)
         // The next probe timeout is twice as long, still measured from the last packet sent.
         let backedOff = recovery.lossDetectionDeadline(handshakeConfirmed: true)
@@ -104,7 +104,7 @@ struct QUICLossDetectionTimerTests {
     func earlyTimeoutIsIgnored() {
         var recovery = QUICLossRecovery()
         Self.sent([0], into: &recovery)
-        #expect(recovery.onLossDetectionTimeout(handshakeConfirmed: true, now: Self.start) == nil)
+        #expect(recovery.onLossDetectionTimeout(handshakeConfirmed: true, now: Self.start).isEmpty)
         #expect(recovery.ptoCount == 0)
     }
 
@@ -150,6 +150,32 @@ struct QUICLossDetectionTimerTests {
             unvalidatedProbeSpace: .handshake,
             now: armed?.deadline ?? Self.start
         )
-        #expect(outcome == .probe(.handshake, frames: []))
+        #expect(outcome == [.probe(.handshake, frames: [])])
+    }
+
+    @Test("A probe timeout also probes every other space with data in flight (§6.2.4)")
+    func probesEverySpaceInFlight() {
+        var recovery = QUICLossRecovery()
+        for space in [QUICPacketSpace.initial, .handshake] {
+            recovery.onPacketSent(
+                space: space,
+                packetNumber: 0,
+                bytes: 1_200,
+                ackEliciting: true,
+                frames: [.crypto(offset: 0, data: [space == .initial ? 1 : 2])],
+                now: Self.start
+            )
+        }
+        let armed = recovery.lossDetectionDeadline(handshakeConfirmed: false)
+        let outcome = recovery.onLossDetectionTimeout(
+            handshakeConfirmed: false,
+            now: armed?.deadline ?? Self.start
+        )
+        #expect(
+            outcome == [
+                .probe(.initial, frames: [.crypto(offset: 0, data: [1])]),
+                .probe(.handshake, frames: [.crypto(offset: 0, data: [2])])
+            ]
+        )
     }
 }

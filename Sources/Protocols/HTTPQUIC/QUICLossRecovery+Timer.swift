@@ -40,27 +40,32 @@ extension QUICLossRecovery {
         return earliest
     }
 
-    /// Handles the loss detection timer firing at `now`; `nil` when nothing was due yet.
+    /// Handles the loss detection timer firing at `now`: what to send, empty when nothing was due.
+    ///
+    /// A probe timeout probes the expired space first, then every other space with ack-eliciting
+    /// data in flight, since the peer may hold keys for only one of them (RFC 9002 §6.2.4).
     public mutating func onLossDetectionTimeout(
         handshakeConfirmed: Bool,
         unvalidatedProbeSpace: QUICPacketSpace? = nil,
         now: ContinuousClock.Instant = .now
-    ) -> QUICLossTimeout? {
+    ) -> [QUICLossTimeout] {
         let armed = lossDetectionDeadline(
             handshakeConfirmed: handshakeConfirmed,
             unvalidatedProbeSpace: unvalidatedProbeSpace
         )
-        guard let armed,
-            armed.deadline <= now
-        else {
-            return nil
+        guard let armed, armed.deadline <= now else {
+            return []
         }
         switch armed.event {
             case .timeThreshold(let space):
-                return .lost(space, frames: detectTimeLostFrames(space: space, now: now))
-            case .probe(let space):
+                return [.lost(space, frames: detectTimeLostFrames(space: space, now: now))]
+            case .probe(let expired):
                 onPTOExpired()
-                return .probe(space, frames: oldestUnackedFrames(in: space))
+                let others = Self.spaces.filter { space in
+                    space != expired && ackElicitingInFlight[space, default: 0] > 0
+                        && (space != .application || handshakeConfirmed)
+                }
+                return ([expired] + others).map { .probe($0, frames: oldestUnackedFrames(in: $0)) }
         }
     }
 

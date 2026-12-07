@@ -120,12 +120,12 @@ extension PortableQUICConnectionCore {
     /// Declares packets lost or sends a probe when the loss detection timer fires, then re-arms.
     func handleLossDetectionTimeout() {
         let packets = withSendState { st -> [[UInt8]] in
-            let timeout = st.recovery.onLossDetectionTimeout(
+            let timeouts = st.recovery.onLossDetectionTimeout(
                 handshakeConfirmed: st.handshakeComplete,
                 unvalidatedProbeSpace: Self.unvalidatedProbeSpace(st)
             )
             let padding = Self.role == .client ? QUICPacketCodec.minimumInitialDatagramSize : 0
-            return timeout.map { st.sealLossRecovery($0, clientInitialPadding: padding) } ?? []
+            return timeouts.flatMap { st.sealLossRecovery($0, clientInitialPadding: padding) }
         }
         for packet in packets { try? transmit(packet) }
         scheduleLossDetection()
@@ -173,6 +173,7 @@ extension PortableQUICConnectionCore {
             await close(after: error)
             throw error
         }
+        scheduleLossDetection()
     }
 
     /// Sends each lost frame again in its own tracked 1-RTT packet (RFC 9000 §13.3).

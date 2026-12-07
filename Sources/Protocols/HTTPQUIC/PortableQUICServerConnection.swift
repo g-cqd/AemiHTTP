@@ -304,6 +304,11 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                     false
                 }
             }
+        if validates {
+            // RFC 9001 §4.9.1: once the client sends Handshake packets it no longer reads Initial
+            // ones, so the server stops resending its Initial packets.
+            core.withLock { $0.recovery.discardSpace(.initial) }
+        }
         try releaseHeldDatagrams(validatingAddress: validates)
         core.withLock { st in st.noteActivity(authenticated: !decoded.isEmpty) }
         try flushControlFrames()

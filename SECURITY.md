@@ -94,6 +94,7 @@ CVE references name the published vulnerability class each row defends against (
 | Stream count and flow control enforced (STREAM_LIMIT / FLOW_CONTROL / STREAM_STATE / FINAL_SIZE), credit returned as the application reads, finished streams freed | RFC 9000 §4; CWE-770; CVE-2025-47950, CVE-2026-32934, CVE-2026-44433 class | `QUICStreamLedger`; `PortableQUICServerCreditTests`, `PortableQUICClientCreditTests` |
 | Reassembly bounded without silent loss: CRYPTO ≤ 128 KiB / 32 ranges → CRYPTO_BUFFER_EXCEEDED; STREAM ≤ window / 128 ranges → INTERNAL_ERROR | RFC 9000 §7.5; CVE-2026-10740, CVE-2026-25800 class | `QUICByteReassembler`; `QUICByteReassemblerLimitTests`, `QUICReceiveHardeningTests` |
 | Anti-amplification: ≤ 3× received bytes to an unvalidated address, every received byte counted | RFC 9000 §8.1; CVE-2026-35191 class | `QUICAmplificationLimit`; `PortableQUICServerAmplificationTests` |
+| Every handshake flight and HANDSHAKE_DONE is tracked by loss recovery and resent on the probe timeout, in each space with data in flight | RFC 9002 §6.2; RFC 9001 §4.9 | `PortableQUICSendState.sealCryptoFlights`, `QUICLossRecovery.onLossDetectionTimeout`; `PortableQUICHandshakeLossTests` |
 | Idle timeout and handshake deadline discard abandoned sessions | RFC 9000 §10.1; CVE-2026-88878 class | `QUICIdleTimer`; `PortableQUICEndToEndTests.idleSessionsExpire` |
 | ACK-only packets are not retained by loss recovery | CVE-2026-63075 class | `PortableQUICSendState.sealControlPacket` |
 | Client verifies the IP literal it dialed against the certificate's IP SANs | CWE-295; CVE-2025-4947 class | `PortableQUICEndToEndTests.ipLiteralMustMatchCertificate` |
@@ -208,7 +209,6 @@ These are **not yet enforced** — do not rely on them until the referenced mile
 | Gap | Attack | Plan |
 |---|---|---|
 | **QUIC**: no Retry / address-validation token | spoofed-source Initial floods hold half-open state until the handshake deadline | Retry with stateless tokens (RFC 9000 §8.1.2) |
-| **QUIC**: HANDSHAKE_DONE not retransmitted if lost; client PATH_RESPONSE uses key phase 0 | handshake confirmation stalls under loss; responses after a key update undecryptable | loss-injecting handshake harness, then fix |
 | **QUIC client**: no QUIC-level idle timeout; one PATH_RESPONSE packet per PATH_CHALLENGE | stale connections outside the pool; response burst to the server | adopt `QUICIdleTimer`; coalesce responses (RFC 9000 §8.2.2) |
 | **QUIC**: peer MAX_DATA / MAX_STREAM_DATA not honoured on send; no congestion-window gating | over-sending into a slow path or a peer's buffer | send queue with flow-control and congestion gating |
 | **transport(portableTLS)**: the blocking accept loop still `usleep`s its `EMFILE`/`ENFILE` back-off inline | FD-pressure latency on that backbone only | give it the timer-based re-arm the kqueue/epoll loops already have (`PortableTLSTransport.swift`, the last remaining inline `usleep`) |

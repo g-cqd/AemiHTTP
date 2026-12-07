@@ -9,26 +9,15 @@ extension PortableQUICServerConnection {
         var tlsCopy = core.withLock(\.tls)
         let events = try await tlsCopy.receiveQUICCrypto(cryptoChunks)
         let flights = tlsCopy.drainQUICHandshakeFlights()
-        // swiftlint:disable:next closure_body_length
         let outboundPackets: [[UInt8]] = try core.withLock { st in
             // Checked before any key or flight leaves, so a bad peer gets only a close.
             try st.adoptClientTransportParameters(tlsCopy.peerQUICTransportParameters)
             st.tls = tlsCopy
-            if let hs = tlsCopy.quicHandshakeSecrets, st.handshakeSend == nil {
-                st.handshakeReceive = QUICPacketProtection(
-                    suite: hs.suite, trafficSecret: hs.client
-                )
-                st.handshakeSend = QUICPacketProtection(
-                    suite: hs.suite, trafficSecret: hs.server
-                )
-            }
-            if let app = tlsCopy.quicApplicationSecrets, st.applicationSend == nil {
-                let cApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.client)
-                let sApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.server)
-                st.applicationReceive = cApp
-                st.applicationReceiveNext = cApp.updatedKeyPhase()
-                st.applicationSend = sApp
-            }
+            st.installKeys(
+                handshake: tlsCopy.quicHandshakeSecrets,
+                application: tlsCopy.quicApplicationSecrets,
+                role: .server
+            )
             var justCompleted = false
             for ev in events {
                 if case .handshakeCompleted(let params) = ev {
@@ -37,77 +26,19 @@ extension PortableQUICServerConnection {
                     justCompleted = true
                 }
             }
-            var out: [[UInt8]] = []
-            for flight in flights {
-                if flight.level == 0 {
-                    let pn = st.nextPN[.initial] ?? 0
-                    st.nextPN[.initial] = pn + 1
-                    let off = st.cryptoSendOffset[.initial] ?? 0
-                    st.cryptoSendOffset[.initial] = off + UInt64(flight.bytes.count)
-                    var f: [QUICFrame] = []
-                    if let ack = st.ack(for: .initial) { f.append(ack) }
-                    f.append(.crypto(offset: off, data: flight.bytes))
-                    out.append(
-                        try QUICPacketCodec.encodeInitial(
-                            dcid: st.peerConnectionID,
-                            scid: st.localConnectionID,
-                            packetNumber: pn,
-                            frames: f,
-                            protector: st.initialSend,
-                            minimumDatagramSize: 0
-                        )
-                    )
-                }
-                else if flight.level == 2, let hsSrv = st.handshakeSend {
-                    // Chunk Handshake CRYPTO flight into <= 1150-byte UDP packets so certs fit under MTU!
-                    var idx = 0
-                    while idx < flight.bytes.count {
-                        let end = min(idx + 1_150, flight.bytes.count)
-                        let slice = Array(flight.bytes[idx ..< end])
-                        let pn = st.nextPN[.handshake] ?? 0
-                        st.nextPN[.handshake] = pn + 1
-                        let off = st.cryptoSendOffset[.handshake] ?? 0
-                        st.cryptoSendOffset[.handshake] = off + UInt64(slice.count)
-                        out.append(
-                            try QUICPacketCodec.encodeHandshake(
-                                dcid: st.peerConnectionID,
-                                scid: st.localConnectionID,
-                                packetNumber: pn,
-                                frames: [.crypto(offset: off, data: slice)],
-                                protector: hsSrv
-                            )
-                        )
-                        idx = end
-                    }
-                }
-            }
+            var out = st.sealCryptoFlights(flights, clientInitialPadding: 0)
             if justCompleted, let app = st.applicationSend {
-                // RFC 9001 §4.1.2: Server sends HANDSHAKE_DONE in 1-RTT packet once client Finished verifies
-                let pn = st.nextPN[.application] ?? 0
-                st.nextPN[.application] = pn + 1
-                let f: [QUICFrame] = [.handshakeDone]
-                if let hsSrv = st.handshakeSend, let ack = st.ack(for: .handshake) {
-                    let hsPN = st.nextPN[.handshake] ?? 0
-                    st.nextPN[.handshake] = hsPN + 1
-                    out.append(
-                        try QUICPacketCodec.encodeHandshake(
-                            dcid: st.peerConnectionID,
-                            scid: st.localConnectionID,
-                            packetNumber: hsPN,
-                            frames: [ack],
-                            protector: hsSrv
-                        )
-                    )
+                // RFC 9001 §4.1.2: the server sends HANDSHAKE_DONE once the client's Finished
+                // verifies; it is resent if lost (RFC 9000 §13.3).
+                if let ack = st.ack(for: .handshake) {
+                    out += st.sealLongHeader([ack], in: .handshake)
                 }
-                out.append(
-                    try QUICPacketCodec.encodeShortHeader(
-                        dcid: st.peerConnectionID,
-                        packetNumber: pn,
-                        keyPhase: st.sendKeyPhase,
-                        frames: f,
-                        protector: app
-                    )
-                )
+                let done: [QUICFrame] = [.handshakeDone]
+                out.append(try st.sealApplication(done, tracking: done, protector: app))
+                // RFC 9001 §4.9: the server's handshake is confirmed; Initial and Handshake
+                // packets are no longer sent, so nothing of those spaces is resent.
+                st.recovery.discardSpace(.initial)
+                st.recovery.discardSpace(.handshake)
             }
             return out
         }
