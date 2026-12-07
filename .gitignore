@@ -34,3 +34,6 @@ timeout-*
 oom-*
 
 .build
+
+# Erlang VM crash dumps (benchmark subjects).
+erl_crash.dump

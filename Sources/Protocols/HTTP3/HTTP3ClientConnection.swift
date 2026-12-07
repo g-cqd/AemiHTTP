@@ -32,11 +32,14 @@ public struct HTTP3ClientConnection {
         case goAway(streamID: QUICStreamID)
     }
 
-    private struct InboundStream {
+    struct InboundStream {
         var role: HTTP3StreamRole?
         var buffer: [UInt8] = []
         var offset: Int = 0
         var receivedFinalHeaders = false
+        /// Payload bytes still owed by the DATA frame being read: they are delivered as they arrive,
+        /// straight from each chunk, rather than buffered until the frame is whole.
+        var dataRemaining: UInt64 = 0
     }
 
     private var outboundActions: [HTTP3Connection.Action] = []
@@ -49,8 +52,8 @@ public struct HTTP3ClientConnection {
     private var peerSettings = HTTP3Settings()
     private var localSettings = HTTP3Settings()
     private var qpackEncoder = QPACKEncoder()
-    private var qpackDecoder: QPACKDecoder
-    private var frameDecoder: HTTP3FrameDecoder
+    var qpackDecoder: QPACKDecoder
+    var frameDecoder: HTTP3FrameDecoder
     private var receivedGoAway = false
     private var closed = false
 
@@ -235,9 +238,7 @@ public struct HTTP3ClientConnection {
                 inboundStreams[streamID] = stream
 
             case .request:
-                try drainRequestStreamFrames(
-                    streamID: streamID, stream: &stream, fin: fin, into: &events
-                )
+                try drainRequestStream(streamID: streamID, stream: &stream, fin: fin, into: &events)
                 if fin {
                     activeRequests.remove(streamID)
                     inboundStreams.removeValue(forKey: streamID)
@@ -273,14 +274,7 @@ public struct HTTP3ClientConnection {
             }
             .get()
         stream.offset = stream.buffer.count - remainingAfter
-        if stream.offset == stream.buffer.count {
-            stream.buffer.removeAll(keepingCapacity: true)
-            stream.offset = 0
-        }
-        else if stream.offset > 65_536 {
-            stream.buffer.removeFirst(stream.offset)
-            stream.offset = 0
-        }
+        compact(&stream)
         return frames
     }
 
@@ -322,89 +316,6 @@ public struct HTTP3ClientConnection {
                     // Ignore unknown/grease frames (RFC 9114 §7.2.8).
                     break
             }
-        }
-    }
-
-    // swiftlint:disable:next cyclomatic_complexity
-    private mutating func drainRequestStreamFrames(
-        streamID: QUICStreamID,
-        stream: inout InboundStream,
-        fin: Bool,
-        into events: inout [Event]
-    ) throws(HTTP3Error) {
-        for frame in try nextFrames(from: &stream) {
-            switch frame.type {
-                case .headers:
-                    let fields: [HeaderField]
-                    do {
-                        fields = try frame.payload
-                            .withUnsafeBytes { raw -> Result<[HeaderField], QPACKError> in
-                                Result { () throws(QPACKError) in
-                                    try qpackDecoder.decode(unsafe raw.bytes)
-                                }
-                            }
-                            .get()
-                    }
-                    catch {
-                        throw .connection(.h3MessageError, "QPACK decode failed: \(error)")
-                    }
-                    if stream.receivedFinalHeaders {
-                        var trailers = HTTPFields()
-                        for field in fields {
-                            if let f = HTTPField(name: field.name, value: field.value) {
-                                trailers.append(f)
-                            }
-                        }
-                        events.append(.responseTrailers(streamID: streamID, headers: trailers))
-                    }
-                    else {
-                        var statusCode: Int?
-                        var headers = HTTPFields()
-                        for field in fields {
-                            if field.name == ":status" {
-                                statusCode = Int(field.value)
-                            }
-                            else if !field.name.hasPrefix(":"),
-                                let f = HTTPField(name: field.name, value: field.value)
-                            {
-                                headers.append(f)
-                            }
-                        }
-                        guard let code = statusCode, let status = HTTPStatus(code: code) else {
-                            throw .connection(
-                                .h3MessageError, "missing or invalid :status in HTTP/3 response"
-                            )
-                        }
-                        if code < 200 {
-                            events.append(
-                                .informational(streamID: streamID, status: status, headers: headers)
-                            )
-                        }
-                        else {
-                            stream.receivedFinalHeaders = true
-                            events.append(
-                                .responseHead(streamID: streamID, status: status, headers: headers)
-                            )
-                        }
-                    }
-
-                case .data:
-                    if !frame.payload.isEmpty {
-                        events.append(.responseData(streamID: streamID, bytes: frame.payload))
-                    }
-
-                case .settings, .goAway, .cancelPush, .maxPushID:
-                    throw .connection(.h3FrameUnexpected, "control frame on request stream")
-
-                default:
-                    break
-            }
-        }
-        if fin {
-            guard stream.offset == stream.buffer.count else {
-                throw .connection(.h3FrameError, "truncated HTTP/3 frame at FIN")
-            }
-            events.append(.responseEnd(streamID: streamID))
         }
     }
 

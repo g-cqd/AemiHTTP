@@ -40,6 +40,9 @@ public struct HTTP3FrameDecoder {
     /// bookkeeping, not content, so a large one is abuse rather than traffic.
     private let maxFrameSize: Int
 
+    /// The largest DATA payload accepted, for a reader that streams DATA without this decoder.
+    public var dataFrameLimit: Int { maxDataFrameSize }
+
     /// The largest DATA payload accepted, in octets.
     ///
     /// Separate because RFC 9114 gives the two different meanings. `SETTINGS_MAX_FIELD_SECTION_SIZE`
