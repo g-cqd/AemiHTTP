@@ -28,12 +28,13 @@ extension PortableQUICServerConnection {
         var cryptoChunks: [UInt8] = []
         var newStreams: [PortableQUICStream] = []
         var deliveries: [(PortableQUICStream, [UInt8], Bool)] = []
+        var resets: [(PortableQUICStream, UInt64)] = []
         var lostToResend: [QUICFrame] = []
         var closeErr: QUICProtocolError?
 
         // swiftlint:disable:next closure_body_length
         core.withLock { st in
-            for frame in frames {
+            frameLoop: for frame in frames {
                 switch frame {
                     case .ack(let largest, let delay, let firstRange, let extra):
                         let outcome = st.recovery.onAckReceived(
@@ -52,46 +53,40 @@ extension PortableQUICServerConnection {
                         if !ready.isEmpty { cryptoChunks.append(contentsOf: ready) }
 
                     case .stream(let rawID, let offset, let fin, let data):
-                        let sid = QUICStreamID(rawID)
-                        let box: PortableQUICStream
-                        if let existing = st.streamBoxes[sid] {
-                            box = existing
-                        }
-                        else {
-                            let dir: QUICStreamDirection =
-                                sid.isBidirectional ? .bidirectional : .unidirectional
-                            box = PortableQUICStream(
-                                id: sid,
-                                direction: dir,
-                                send: { [weak self] id, b, f in
-                                    guard let self else { throw TransportError.closed }
-                                    try sendStreamData(streamID: id, bytes: b, fin: f)
-                                },
-                                reset: { [weak self] id, code in
-                                    self?.sendResetStream(streamID: id, errorCode: code)
-                                }
+                        do throws(QUICProtocolError) {
+                            let reception = try receiveStream(
+                                id: QUICStreamID(rawID),
+                                offset: offset,
+                                fin: fin,
+                                data: data,
+                                state: &st
                             )
-                            st.streamBoxes[sid] = box
-                            newStreams.append(box)
+                            guard let reception else { continue frameLoop }
+                            if reception.isNew { newStreams.append(reception.box) }
+                            if !reception.ready.isEmpty || reception.reachedFin {
+                                deliveries.append(
+                                    (reception.box, reception.ready, reception.reachedFin)
+                                )
+                            }
                         }
-                        var reasm = st.streamReassemblers[sid] ?? QUICByteReassembler()
-                        let (ready, reachedFin) = reasm.insert(offset: offset, data: data, fin: fin)
-                        st.streamReassemblers[sid] = reasm
-                        if !ready.isEmpty || reachedFin {
-                            deliveries.append((box, ready, reachedFin))
+                        catch {
+                            closeErr = error
+                            break frameLoop
                         }
 
                     case .connectionClose(_, let code, _, let reason):
                         closeErr = .connectionClosed(errorCode: code, reason: reason)
 
-                    case .resetStream(let rawID, let code, _):
-                        let sid = QUICStreamID(rawID)
-                        if let box = st.streamBoxes.removeValue(forKey: sid) {
-                            box.fail(
-                                QUICProtocolError.connectionClosed(
-                                    errorCode: code, reason: "stream reset"
-                                )
+                    case .resetStream(let rawID, let code, let finalSize):
+                        do throws(QUICProtocolError) {
+                            let reset = try receiveReset(
+                                id: QUICStreamID(rawID), finalSize: finalSize, state: &st
                             )
+                            if let reset { resets.append((reset, code)) }
+                        }
+                        catch {
+                            closeErr = error
+                            break frameLoop
                         }
 
                     default:
@@ -101,10 +96,13 @@ extension PortableQUICServerConnection {
         }
 
         if let closeErr {
-            await close(errorCode: 0)
+            await close(after: closeErr)
             throw closeErr
         }
 
+        for (box, code) in resets {
+            box.fail(QUICProtocolError.connectionClosed(errorCode: code, reason: "stream reset"))
+        }
         for box in newStreams { inboundCont.yield(box) }
         for (box, bytes, fin) in deliveries { box.deliver(bytes, fin: fin) }
 
@@ -246,31 +244,20 @@ extension PortableQUICServerConnection {
                 guard !st.closed, let app = st.appServer else { throw TransportError.closed }
                 let off = st.streamSendOffset[streamID] ?? 0
                 st.streamSendOffset[streamID] = off + UInt64(chunk.count)
-                let pn = st.nextPN[.application] ?? 0
-                st.nextPN[.application] = pn + 1
                 var frames: [QUICFrame] = [
                     .stream(id: streamID.rawValue, offset: off, fin: fin && isLast, data: chunk)
                 ]
+                if fin, isLast {
+                    st.streamSendDone.insert(streamID)
+                    st.releaseStreamIfFinished(streamID)
+                }
+                if isLast { frames += st.takeControlFrames() }
                 if st.ackNeeded[.application] == true, let largest = st.largestRecvPN[.application]
                 {
                     frames.append(.ack(largest: largest, delay: 0, firstRange: 0, extraRanges: []))
                     st.ackNeeded[.application] = false
                 }
-                let encoded = try QUICPacketCodec.encodeShortHeader(
-                    dcid: st.clientSCID,
-                    packetNumber: pn,
-                    keyPhase: st.appServerKeyPhase,
-                    frames: frames,
-                    protector: app
-                )
-                st.recovery.onPacketSent(
-                    space: .application,
-                    packetNumber: pn,
-                    bytes: encoded.count,
-                    ackEliciting: true,
-                    frames: frames
-                )
-                return encoded
+                return try st.sealApplication(frames, tracking: frames, protector: app)
             }
             try sendDatagram(pkt)
             idx = end
@@ -283,23 +270,7 @@ extension PortableQUICServerConnection {
                 guard !st.closed, let app = st.appServer else {
                     return nil
                 }
-                let pn = st.nextPN[.application] ?? 0
-                st.nextPN[.application] = pn + 1
-                let encoded = try QUICPacketCodec.encodeShortHeader(
-                    dcid: st.clientSCID,
-                    packetNumber: pn,
-                    keyPhase: st.appServerKeyPhase,
-                    frames: [frame],
-                    protector: app
-                )
-                st.recovery.onPacketSent(
-                    space: .application,
-                    packetNumber: pn,
-                    bytes: encoded.count,
-                    ackEliciting: true,
-                    frames: [frame]
-                )
-                return encoded
+                return try st.sealApplication([frame], tracking: [frame], protector: app)
             }
             if let pkt { try sendDatagram(pkt) }
         }
@@ -311,40 +282,79 @@ extension PortableQUICServerConnection {
                 return nil
             }
             let finalSize = st.streamSendOffset[streamID] ?? 0
-            let pn = st.nextPN[.application] ?? 0
-            st.nextPN[.application] = pn + 1
-            return try? QUICPacketCodec.encodeShortHeader(
-                dcid: st.clientSCID,
-                packetNumber: pn,
-                keyPhase: st.appServerKeyPhase,
-                frames: [
-                    .resetStream(
-                        streamID: streamID.rawValue, errorCode: errorCode, finalSize: finalSize
-                    )
-                ],
-                protector: app
+            st.streamSendDone.insert(streamID)
+            st.releaseStreamIfFinished(streamID)
+            let reset = QUICFrame.resetStream(
+                streamID: streamID.rawValue,
+                errorCode: errorCode,
+                finalSize: finalSize
             )
+            // RESET_STREAM must be delivered reliably (RFC 9000 §13.3), so loss recovery tracks it.
+            return try? st.sealApplication([reset], tracking: [reset], protector: app)
         }
         if let pkt { try? sendDatagram(pkt) }
     }
 
+    /// Sends a pending ACK and any pending MAX_* credit frames in one 1-RTT packet per batch.
     func flushAcks() throws {
-        let pkt: [UInt8]? = try core.withLock { st in
-            guard st.ackNeeded[.application] == true,
-                let app = st.appServer,
-                let largest = st.largestRecvPN[.application]
-            else { return nil }
-            st.ackNeeded[.application] = false
-            let pn = st.nextPN[.application] ?? 0
-            st.nextPN[.application] = pn + 1
-            return try QUICPacketCodec.encodeShortHeader(
-                dcid: st.clientSCID,
+        while true {
+            let pkt: [UInt8]? = try core.withLock { st in
+                guard !st.closed, let app = st.appServer else {
+                    return nil
+                }
+                let control = st.takeControlFrames()
+                var frames = control
+                if st.ackNeeded[.application] == true, let largest = st.largestRecvPN[.application]
+                {
+                    st.ackNeeded[.application] = false
+                    frames.append(.ack(largest: largest, delay: 0, firstRange: 0, extraRanges: []))
+                }
+                guard !frames.isEmpty else {
+                    return nil
+                }
+                // Credit frames are ack-eliciting and retransmitted if lost (RFC 9000 §13.3).
+                return try st.sealApplication(frames, tracking: control, protector: app)
+            }
+            guard let pkt else {
+                return
+            }
+            try sendDatagram(pkt)
+        }
+    }
+}
+
+extension PortableQUICServerConnection.CoreState {
+    /// Seals `frames` into the next 1-RTT packet; loss recovery tracks it when `tracking` is not empty.
+    mutating func sealApplication(
+        _ frames: [QUICFrame],
+        tracking retransmittable: [QUICFrame],
+        protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> [UInt8] {
+        let pn = nextPN[.application] ?? 0
+        nextPN[.application] = pn + 1
+        let encoded = try QUICPacketCodec.encodeShortHeader(
+            dcid: clientSCID,
+            packetNumber: pn,
+            keyPhase: appServerKeyPhase,
+            frames: frames,
+            protector: protector
+        )
+        if !retransmittable.isEmpty {
+            recovery.onPacketSent(
+                space: .application,
                 packetNumber: pn,
-                keyPhase: st.appServerKeyPhase,
-                frames: [.ack(largest: largest, delay: 0, firstRange: 0, extraRanges: [])],
-                protector: app
+                bytes: encoded.count,
+                ackEliciting: true,
+                frames: retransmittable
             )
         }
-        if let pkt { try sendDatagram(pkt) }
+        return encoded
+    }
+
+    /// Takes up to 64 pending credit frames, few enough to share a packet with data or an ACK.
+    mutating func takeControlFrames() -> [QUICFrame] {
+        let batch = Array(pendingControlFrames.prefix(64))
+        pendingControlFrames.removeFirst(batch.count)
+        return batch
     }
 }

@@ -10,6 +10,7 @@ public final class PortableQUICStream: QUICStream, Sendable {
     public let direction: QUICStreamDirection
     private let sendHandler: @Sendable (QUICStreamID, [UInt8], Bool) throws -> Void
     private let resetHandler: @Sendable (QUICStreamID, UInt64) -> Void
+    private let consumedHandler: (@Sendable (QUICStreamID, Int) -> Void)?
 
     private struct RecvState {
         var queue: [(bytes: [UInt8], fin: Bool)] = []
@@ -21,16 +22,22 @@ public final class PortableQUICStream: QUICStream, Sendable {
     private let recv = Mutex(RecvState())
 
     /// Creates a stream channel backed by `send` and `reset` callbacks.
+    ///
+    /// `consumed`, when given, learns how many bytes each ``receive()`` handed to the consumer, so
+    /// the connection can return flow-control credit for data the application actually took. It is
+    /// called outside the stream's lock, on the receiving task.
     public init(
         id: QUICStreamID,
         direction: QUICStreamDirection,
         send: @escaping @Sendable (QUICStreamID, [UInt8], Bool) throws -> Void,
-        reset: @escaping @Sendable (QUICStreamID, UInt64) -> Void
+        reset: @escaping @Sendable (QUICStreamID, UInt64) -> Void,
+        consumed: (@Sendable (QUICStreamID, Int) -> Void)? = nil
     ) {
         self.id = id
         self.direction = direction
         self.sendHandler = send
         self.resetHandler = reset
+        self.consumedHandler = consumed
     }
 
     /// Enqueues received bytes and optional `FIN` for consumers calling ``receive()``.
@@ -72,6 +79,12 @@ public final class PortableQUICStream: QUICStream, Sendable {
 
     /// Awaits the next ordered chunk from the peer, or `nil` after EOF.
     public func receive() async throws -> (bytes: [UInt8], fin: Bool)? {
+        let chunk = try await nextChunk()
+        if let chunk, !chunk.bytes.isEmpty { consumedHandler?(id, chunk.bytes.count) }
+        return chunk
+    }
+
+    private func nextChunk() async throws -> (bytes: [UInt8], fin: Bool)? {
         try await withCheckedThrowingContinuation { cont in
             enum Immediate {
                 case item((bytes: [UInt8], fin: Bool))

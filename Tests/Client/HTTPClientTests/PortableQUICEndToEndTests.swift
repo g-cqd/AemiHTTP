@@ -4,6 +4,9 @@ import HTTPCore
 import HTTPQUIC
 import HTTPServer
 import HTTPTLS
+// swift-format sorts case-sensitively, SwiftLint does not; they disagree on this pair.
+// swiftlint:disable:next sorted_imports
+import HTTPTestSupport
 import HTTPTransport
 import SwiftASN1
 import Synchronization
@@ -20,7 +23,7 @@ struct PortableQUICEndToEndTests {
     private static let serialSequence = Atomic<UInt64>(0)
 
     /// Generates an ephemeral self-signed ECDSA P-256 leaf cert for `localhost` in memory.
-    private static func makeSelfSignedIdentity() throws -> (
+    static func makeSelfSignedIdentity() throws -> (
         identity: TLSCertificateIdentity, certDER: [UInt8]
     ) {
         let p256Key = P256.Signing.PrivateKey()
@@ -57,66 +60,94 @@ struct PortableQUICEndToEndTests {
         return (identity, der)
     }
 
+    private struct H3TestResponder: HTTPResponder {
+        func respond(
+            to request: HTTPRequest, body: RequestBody, context _: RequestContext
+        ) async -> ServerResponse {
+            let bytes = await body.collect()
+            if request.path == "/ping" {
+                return ServerResponse(
+                    HTTPResponse(status: .ok), body: Array("pong-from-portable-h3".utf8)
+                )
+            }
+            if request.path == "/echo" {
+                return ServerResponse(HTTPResponse(status: .created), body: bytes)
+            }
+            return ServerResponse(HTTPResponse(status: .notFound), body: [])
+        }
+    }
+
+    /// A portable HTTP/3 server on an ephemeral localhost port and a client that trusts it.
+    private struct Fixture {
+        let server: HTTPServer<ContinuousClock>
+        let serverTask: Task<Void, Never>
+        let client: HTTPClient
+        let port: UInt16
+
+        static func start(requestTimeout: Duration? = nil) async throws -> Self {
+            let (identity, certDER) = try PortableQUICEndToEndTests.makeSelfSignedIdentity()
+            let tcpTransport = try TransportFactory.make(
+                {
+                    #if os(Linux)
+                        return TransportConfiguration(
+                            host: "127.0.0.1", port: 0, backbone: .posixEpoll
+                        )
+                    #else
+                        return TransportConfiguration(
+                            host: "127.0.0.1", port: 0, backbone: .networkFramework
+                        )
+                    #endif
+                }()
+            )
+            let quicServer = PortableQUICServerTransport(
+                host: "127.0.0.1",
+                port: 0,
+                identity: identity,
+                alpnProtocols: ["h3"]
+            )
+            let server = HTTPServer(
+                transport: tcpTransport,
+                responder: H3TestResponder(),
+                quicTransport: quicServer
+            )
+            let serverTask = Task { _ = try? await server.run() }
+
+            var port: UInt16 = 0
+            for _ in 0 ..< TestLivenessBudget.pollCount {
+                port = quicServer.boundPort
+                if port != 0 { break }
+                try await Task.sleep(for: TestLivenessBudget.pollInterval)
+            }
+            guard port != 0 else {
+                await server.shutdown(within: .milliseconds(200))
+                serverTask.cancel()
+                throw TransportError.closed
+            }
+
+            let anchors = try TLSTrustAnchors(rootsDER: [certDER])
+            var clientConfig = HTTPClientConfiguration()
+            clientConfig.preferredProtocols = [.http3]
+            clientConfig.trustAnchors = anchors
+            clientConfig.quicDialer = PortableQUICClientDialer(trustAnchors: anchors)
+            if let requestTimeout { clientConfig.requestTimeout = requestTimeout }
+            let client = HTTPClient(configuration: clientConfig)
+            return Self(server: server, serverTask: serverTask, client: client, port: port)
+        }
+
+        func stop() async {
+            await client.shutdown()
+            await server.shutdown(within: .milliseconds(200))
+            serverTask.cancel()
+        }
+    }
+
     @Test(
         "HTTPClient (PortableQUICClientDialer) speaks real HTTP/3 over UDP to HTTPServer (PortableQUICServerTransport)"
     )
     func fullPortableHTTP3ClientToServerOverUDP() async throws {
-        let (identity, certDER) = try Self.makeSelfSignedIdentity()
-        let tcpTransport = try TransportFactory.make(
-            {
-                #if os(Linux)
-                    return TransportConfiguration(host: "127.0.0.1", port: 0, backbone: .posixEpoll)
-                #else
-                    return TransportConfiguration(
-                        host: "127.0.0.1", port: 0, backbone: .networkFramework
-                    )
-                #endif
-            }()
-        )
-        let quicServer = PortableQUICServerTransport(
-            host: "127.0.0.1",
-            port: 0,
-            identity: identity,
-            alpnProtocols: ["h3"]
-        )
-        struct H3TestResponder: HTTPResponder {
-            func respond(
-                to request: HTTPRequest, body: RequestBody, context _: RequestContext
-            ) async -> ServerResponse {
-                let bytes = await body.collect()
-                if request.path == "/ping" {
-                    return ServerResponse(
-                        HTTPResponse(status: .ok), body: Array("pong-from-portable-h3".utf8)
-                    )
-                }
-                if request.path == "/echo" {
-                    return ServerResponse(HTTPResponse(status: .created), body: bytes)
-                }
-                return ServerResponse(HTTPResponse(status: .notFound), body: [])
-            }
-        }
-        let server = HTTPServer(
-            transport: tcpTransport,
-            responder: H3TestResponder(),
-            quicTransport: quicServer
-        )
-        let serverTask = Task { try? await server.run() }
-
-        var port: UInt16 = 0
-        for _ in 0 ..< 200 {
-            port = quicServer.boundPort
-            if port != 0 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(port != 0)
-
-        let anchors = try TLSTrustAnchors(rootsDER: [certDER])
-        var clientConfig = HTTPClientConfiguration()
-        clientConfig.preferredProtocols = [.http3]
-        clientConfig.trustAnchors = anchors
-        clientConfig.quicDialer = PortableQUICClientDialer(trustAnchors: anchors)
-        let client = HTTPClient(configuration: clientConfig)
-
+        let fixture = try await Fixture.start()
+        let client = fixture.client
+        let port = fixture.port
         do {
             // 1. GET over real localhost UDP QUIC v1 + HTTP/3
             let getRes = try await client.get("https://localhost:\(port)/ping")
@@ -140,13 +171,31 @@ struct PortableQUICEndToEndTests {
             #expect(String(decoding: res2.body, as: Unicode.UTF8.self) == "pong-from-portable-h3")
         }
         catch {
-            await client.shutdown()
-            await server.shutdown(within: .milliseconds(200))
-            serverTask.cancel()
+            await fixture.stop()
             throw error
         }
-        await client.shutdown()
-        await server.shutdown(within: .milliseconds(200))
-        serverTask.cancel()
+        await fixture.stop()
+    }
+
+    /// RFC 9000 §4.6: the server grants 100 concurrent request streams and must raise the count with
+    /// MAX_STREAMS as requests finish; a client that honours the count stalls at request 101 otherwise.
+    @Test("One connection serves far more sequential requests than the initial stream count")
+    func sequentialRequestsOutliveTheInitialStreamCount() async throws {
+        let fixture = try await Fixture.start(
+            requestTimeout: TestLivenessBudget.scaled(.seconds(5))
+        )
+        do {
+            for index in 0 ..< 250 {
+                let response = try await fixture.client.get(
+                    "https://localhost:\(fixture.port)/ping"
+                )
+                #expect(response.status == .ok, "request \(index)")
+            }
+        }
+        catch {
+            await fixture.stop()
+            throw error
+        }
+        await fixture.stop()
     }
 }

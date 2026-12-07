@@ -349,7 +349,8 @@ let package = Package(
         .testTarget(
             name: "HTTPQUICTests",
             dependencies: [
-                "HTTPQUIC", "HTTPCore", "HTTPTLS", .product(name: "Crypto", package: "swift-crypto")
+                "HTTPQUIC", "HTTPCore", "HTTPTLS", "HTTPTransport",
+                .product(name: "Crypto", package: "swift-crypto")
             ],
             path: "Tests/Protocols/HTTPQUICTests"
         ),

@@ -37,6 +37,8 @@ extension PortableQUICClientConnection {
 
     // swiftlint:disable:next cyclomatic_complexity
     func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws {
+        var openers: [CheckedContinuation<Void, Never>] = []
+        defer { for opener in openers { opener.resume() } }
         var cryptoChunks: [UInt8] = []
         var newUniBoxes: [PortableQUICStream] = []
         var streamDeliveries: [(PortableQUICStream, [UInt8], Bool)] = []
@@ -93,21 +95,7 @@ extension PortableQUICClientConnection {
                             box = existing
                         }
                         else {
-                            let dir: QUICStreamDirection =
-                                sid.isBidirectional ? .bidirectional : .unidirectional
-                            box = PortableQUICStream(
-                                id: sid,
-                                direction: dir,
-                                send: { [weak self] id, b, f in
-                                    guard let self else { throw TransportError.closed }
-                                    try sendStreamData(streamID: id, bytes: b, fin: f)
-                                },
-                                reset: { [weak self] id, code in
-                                    self?.sendResetStream(streamID: id, errorCode: code)
-                                }
-                            )
-                            st.streamBoxes[sid] = box
-                            st.streamLocalMaxData[sid] = 1 * 1_024 * 1_024
+                            box = trackStream(sid, state: &st)
                             newUniBoxes.append(box)
                         }
                         var reasm = st.streamReassemblers[sid] ?? QUICByteReassembler()
@@ -124,6 +112,14 @@ extension PortableQUICClientConnection {
 
                     case .connectionClose(_, let code, _, let reason):
                         closeError = .connectionClosed(errorCode: code, reason: reason)
+
+                    case .maxStreams(let bidirectional, let maximum):
+                        do throws(QUICProtocolError) {
+                            openers += try st.applyMaxStreams(
+                                bidirectional: bidirectional, maximum: maximum
+                            )
+                        }
+                        catch { closeError = error }
 
                     case .resetStream(let rawID, let code, _):
                         let sid = QUICStreamID(rawID)
@@ -192,6 +188,9 @@ extension PortableQUICClientConnection {
                 }
                 for ev in events {
                     if case .handshakeCompleted(let params) = ev {
+                        openers += try st.applyPeerTransportParameters(
+                            tlsCopy.peerQUICTransportParameters
+                        )
                         st.negotiatedALPN = params.alpnProtocol
                         st.handshakeComplete = true
                     }

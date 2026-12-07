@@ -37,6 +37,16 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var streamSendOffset: [QUICStreamID: UInt64] = [:]
         var streamReassemblers: [QUICStreamID: QUICByteReassembler] = [:]
         var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
+        /// RFC 9000 §4: what the peer may send and open, as advertised in ``localLimits``.
+        var connectionReceive = QUICReceiveCredit(window: localLimits.initialMaxData)
+        var streamReceive: [QUICStreamID: QUICReceiveCredit] = [:]
+        var peerBidiStreams = QUICPeerStreamCredit(window: localLimits.initialMaxStreamsBidi)
+        var peerUniStreams = QUICPeerStreamCredit(window: localLimits.initialMaxStreamsUni)
+        var implicitlyOpened: Set<QUICStreamID> = []
+        var streamRecvDone: Set<QUICStreamID> = []
+        var streamSendDone: Set<QUICStreamID> = []
+        /// MAX_DATA, MAX_STREAM_DATA and MAX_STREAMS frames waiting for the next 1-RTT packet.
+        var pendingControlFrames: [QUICFrame] = []
         var recovery = QUICLossRecovery()
         var negotiatedALPN: String?
         var handshakeComplete = false
@@ -81,11 +91,10 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var tlsConfig = TLSServerConfiguration()
         tlsConfig.alpnProtocols = alpnProtocols
         tlsConfig.certificateVerifier = TLSRSACertificateVerifier()
-        tlsConfig.quicTransportParameters = QUICTransportParameters(
-            originalDestinationConnectionID: clientOriginalDCID,
-            initialSourceConnectionID: scid
-        )
-        .encode()
+        var transportParameters = Self.localLimits
+        transportParameters.originalDestinationConnectionID = clientOriginalDCID
+        transportParameters.initialSourceConnectionID = scid
+        tlsConfig.quicTransportParameters = transportParameters.encode()
 
         let tls = TLSServerConnection(configuration: tlsConfig, identitySelector: identitySelector)
         let (initClient, initServer) = QUICPacketProtection.initialProtectors(
@@ -116,23 +125,35 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 st.nextServerUni += 4
             }
             let sid = QUICStreamID(rawID)
-            let box = PortableQUICStream(
-                id: sid,
-                direction: direction,
-                send: { [weak self] id, bytes, fin in
-                    guard let self else { throw TransportError.closed }
-                    try sendStreamData(streamID: id, bytes: bytes, fin: fin)
-                },
-                reset: { [weak self] id, code in
-                    self?.sendResetStream(streamID: id, errorCode: code)
-                }
-            )
+            let box = makeStreamBox(sid)
             st.streamBoxes[sid] = box
+            st.streamReceive[sid] = QUICReceiveCredit(window: Self.receiveWindow(for: sid))
             return box
         }
     }
 
     func close(errorCode: UInt64) async {
+        await close(
+            with: .connectionClose(
+                isApplication: true, errorCode: errorCode, frameType: nil, reason: ""
+            )
+        )
+    }
+
+    /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
+    func close(after error: QUICProtocolError) async {
+        guard case .transport(let code, let reason) = error else {
+            await close(errorCode: 0)
+            return
+        }
+        await close(
+            with: .connectionClose(
+                isApplication: false, errorCode: code.rawValue, frameType: 0, reason: reason
+            )
+        )
+    }
+
+    private func close(with closeFrame: QUICFrame) async {
         let bye: [UInt8]? = core.withLock { st in
             guard !st.closed else {
                 return nil
@@ -144,19 +165,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             guard let app = st.appServer else {
                 return nil
             }
-            let pn = st.nextPN[.application] ?? 0
-            st.nextPN[.application] = pn + 1
-            return try? QUICPacketCodec.encodeShortHeader(
-                dcid: st.clientSCID,
-                packetNumber: pn,
-                keyPhase: st.appServerKeyPhase,
-                frames: [
-                    .connectionClose(
-                        isApplication: true, errorCode: errorCode, frameType: nil, reason: ""
-                    )
-                ],
-                protector: app
-            )
+            return try? st.sealApplication([closeFrame], tracking: [], protector: app)
         }
         if let bye { try? sendDatagram(bye) }
         inboundCont.finish()

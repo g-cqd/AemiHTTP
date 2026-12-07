@@ -68,6 +68,11 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var localMaxData: UInt64 = 4 * 1_024 * 1_024
         var streamRecvCount: [QUICStreamID: UInt64] = [:]
         var streamLocalMaxData: [QUICStreamID: UInt64] = [:]
+        /// Streams the server lets this client open (RFC 9000 §4.6); zero until its parameters arrive.
+        var peerBidiStreams = QUICSendCredit(limit: 0)
+        var peerUniStreams = QUICSendCredit(limit: 0)
+        var streamOpenWaiters: [UInt64: CheckedContinuation<Void, Never>] = [:]
+        var nextStreamOpenWaiterID: UInt64 = 0
         var negotiatedALPN: String?
         var handshakeComplete = false
         var closed = false
@@ -241,41 +246,15 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         }
     }
 
-    func openStream(direction: QUICStreamDirection) async -> any QUICStream {
-        core.withLock { st in
-            let rawID: UInt64
-            if direction == .bidirectional {
-                rawID = st.nextClientBidi
-                st.nextClientBidi += 4
-            }
-            else {
-                rawID = st.nextClientUni
-                st.nextClientUni += 4
-            }
-            let sid = QUICStreamID(rawID)
-            let box = PortableQUICStream(
-                id: sid,
-                direction: direction,
-                send: { [weak self] id, b, f in
-                    guard let self else { throw TransportError.closed }
-                    try sendStreamData(streamID: id, bytes: b, fin: f)
-                },
-                reset: { [weak self] id, code in
-                    self?.sendResetStream(streamID: id, errorCode: code)
-                }
-            )
-            st.streamBoxes[sid] = box
-            st.streamLocalMaxData[sid] = 1 * 1_024 * 1_024
-            return box
-        }
-    }
-
     func close(errorCode: UInt64) async {
+        var openers: [CheckedContinuation<Void, Never>] = []
+        defer { for opener in openers { opener.resume() } }
         let bye: [UInt8]? = core.withLock { st in
             guard !st.closed else {
                 return nil
             }
             st.closed = true
+            openers = st.takeStreamOpenWaiters()
             let boxes = st.streamBoxes.values
             st.streamBoxes.removeAll()
             for box in boxes { box.fail(TransportError.closed) }
