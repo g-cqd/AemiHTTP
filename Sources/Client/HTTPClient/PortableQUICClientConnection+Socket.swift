@@ -40,13 +40,13 @@ extension PortableQUICClientConnection {
                         }
                         if !lostFrames.isEmpty, space == .application {
                             for lost in lostFrames {
-                                if let app = st.appClient {
+                                if let app = st.applicationSend {
                                     let pn = st.nextPN[.application] ?? 0
                                     st.nextPN[.application] = pn + 1
                                     if let p = try? QUICPacketCodec.encodeShortHeader(
-                                        dcid: st.dcid,
+                                        dcid: st.peerConnectionID,
                                         packetNumber: pn,
-                                        keyPhase: st.appClientKeyPhase,
+                                        keyPhase: st.sendKeyPhase,
                                         frames: [lost],
                                         protector: app
                                     ) {
@@ -104,14 +104,14 @@ extension PortableQUICClientConnection {
 
         if !pathResponses.isEmpty {
             let pkts: [[UInt8]] = core.withLock { st in
-                guard let app = st.appClient else {
+                guard let app = st.applicationSend else {
                     return []
                 }
                 return pathResponses.compactMap { data in
                     let pn = st.nextPN[.application] ?? 0
                     st.nextPN[.application] = pn + 1
                     return try? QUICPacketCodec.encodeShortHeader(
-                        dcid: st.dcid,
+                        dcid: st.peerConnectionID,
                         packetNumber: pn,
                         frames: [.pathResponse(data)],
                         protector: app
@@ -129,19 +129,24 @@ extension PortableQUICClientConnection {
             // swiftlint:disable:next closure_body_length
             let outboundPackets: [[UInt8]] = try core.withLock { st in
                 st.tls = tlsCopy
-                if let hs = tlsCopy.quicHandshakeSecrets, st.handshakeClient == nil {
-                    st.handshakeClient = QUICPacketProtection(
-                        suite: hs.suite, trafficSecret: hs.client
+                if let hs = tlsCopy.quicHandshakeSecrets, st.handshakeSend == nil {
+                    st.handshakeSend = QUICPacketProtection(
+                        suite: hs.suite,
+                        trafficSecret: hs.client
                     )
-                    st.handshakeServer = QUICPacketProtection(
-                        suite: hs.suite, trafficSecret: hs.server
+                    st.handshakeReceive = QUICPacketProtection(
+                        suite: hs.suite,
+                        trafficSecret: hs.server
                     )
                 }
-                if let app = tlsCopy.quicApplicationSecrets, st.appClient == nil {
-                    st.appClient = QUICPacketProtection(suite: app.suite, trafficSecret: app.client)
+                if let app = tlsCopy.quicApplicationSecrets, st.applicationSend == nil {
+                    st.applicationSend = QUICPacketProtection(
+                        suite: app.suite,
+                        trafficSecret: app.client
+                    )
                     let sApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.server)
-                    st.appServer = sApp
-                    st.appServerNext = sApp.updatedKeyPhase()
+                    st.applicationReceive = sApp
+                    st.applicationReceiveNext = sApp.updatedKeyPhase()
                 }
                 for ev in events {
                     if case .handshakeCompleted(let params) = ev {
@@ -161,17 +166,17 @@ extension PortableQUICClientConnection {
                         st.cryptoSendOffset[.initial] = off + UInt64(flight.bytes.count)
                         out.append(
                             try QUICPacketCodec.encodeInitial(
-                                dcid: st.dcid,
-                                scid: st.scid,
+                                dcid: st.peerConnectionID,
+                                scid: st.localConnectionID,
                                 token: st.retryToken,
                                 packetNumber: pn,
                                 frames: [.crypto(offset: off, data: flight.bytes)],
-                                protector: st.initialClient,
+                                protector: st.initialSend,
                                 minimumDatagramSize: 1_200
                             )
                         )
                     }
-                    else if flight.level == 2, let hsClient = st.handshakeClient {
+                    else if flight.level == 2, let hsClient = st.handshakeSend {
                         let pn = st.nextPN[.handshake] ?? 0
                         st.nextPN[.handshake] = pn + 1
                         let off = st.cryptoSendOffset[.handshake] ?? 0
@@ -181,8 +186,8 @@ extension PortableQUICClientConnection {
                         hFrames.append(.crypto(offset: off, data: flight.bytes))
                         out.append(
                             try QUICPacketCodec.encodeHandshake(
-                                dcid: st.dcid,
-                                scid: st.scid,
+                                dcid: st.peerConnectionID,
+                                scid: st.localConnectionID,
                                 packetNumber: pn,
                                 frames: hFrames,
                                 protector: hsClient
@@ -199,28 +204,28 @@ extension PortableQUICClientConnection {
     func flushControlFrames() throws {
         let packets: [[UInt8]] = try core.withLock { st in
             var out: [[UInt8]] = []
-            if st.handshakeClient == nil, let ack = st.takeAck(for: .initial) {
+            if st.handshakeSend == nil, let ack = st.takeAck(for: .initial) {
                 let pn = st.nextPN[.initial] ?? 0
                 st.nextPN[.initial] = pn + 1
                 out.append(
                     try QUICPacketCodec.encodeInitial(
-                        dcid: st.dcid,
-                        scid: st.scid,
+                        dcid: st.peerConnectionID,
+                        scid: st.localConnectionID,
                         token: st.retryToken,
                         packetNumber: pn,
                         frames: [ack],
-                        protector: st.initialClient,
+                        protector: st.initialSend,
                         minimumDatagramSize: 1_200
                     )
                 )
             }
-            if let hs = st.handshakeClient, let ack = st.takeAck(for: .handshake) {
+            if let hs = st.handshakeSend, let ack = st.takeAck(for: .handshake) {
                 let pn = st.nextPN[.handshake] ?? 0
                 st.nextPN[.handshake] = pn + 1
                 out.append(
                     try QUICPacketCodec.encodeHandshake(
-                        dcid: st.dcid,
-                        scid: st.scid,
+                        dcid: st.peerConnectionID,
+                        scid: st.localConnectionID,
                         packetNumber: pn,
                         frames: [ack],
                         protector: hs

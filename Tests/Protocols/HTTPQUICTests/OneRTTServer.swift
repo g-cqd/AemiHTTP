@@ -38,17 +38,17 @@ struct OneRTTServer {
         let connection = PortableQUICServerConnection(
             peer: TransportAddress(host: "127.0.0.1", port: 4_433),
             clientOriginalDCID: Array(repeating: 0x11, count: 8),
-            clientSCID: clientCID,
+            peerConnectionID: clientCID,
             identitySelector: NoHandshake(),
             alpnProtocols: ["h3"]
         ) { datagram in
             sent.record(datagram)
         }
         let serverCID = connection.core.withLock { st in
-            st.appClient = clientKeys
-            st.appServer = serverKeys
+            st.applicationReceive = clientKeys
+            st.applicationSend = serverKeys
             st.handshakeComplete = true
-            return st.serverSCID
+            return st.localConnectionID
         }
         return Self(
             connection: connection,

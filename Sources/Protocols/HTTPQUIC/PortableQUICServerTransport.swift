@@ -185,7 +185,8 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                     isNew = false
                 }
                 else {
-                    guard let (clientDCID, clientSCID) = Self.acceptableNewInitial(dgram) else {
+                    guard let (clientDCID, peerConnectionID) = Self.acceptableNewInitial(dgram)
+                    else {
                         continue
                     }
 
@@ -206,7 +207,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                     let conn = PortableQUICServerConnection(
                         peer: peerAddr,
                         clientOriginalDCID: clientDCID,
-                        clientSCID: clientSCID,
+                        peerConnectionID: peerConnectionID,
                         identitySelector: identitySelector,
                         alpnProtocols: alpnProtocols,
                         admissionTicket: ticket,
@@ -239,7 +240,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                     }
                 }
                 catch {
-                    await session.close(errorCode: 0x0101)
+                    await session.close(after: error)
                     state.withLock { _ = $0.sessions.removeValue(forKey: key) }
                 }
             }

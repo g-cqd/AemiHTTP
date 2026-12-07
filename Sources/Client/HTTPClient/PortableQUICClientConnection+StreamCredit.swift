@@ -138,8 +138,4 @@ extension PortableQUICClientConnection.CoreState {
 extension PortableQUICClientConnection: PortableQUICConnectionCore {
 }
 
-extension PortableQUICClientConnection.CoreState: PortableQUICSendState {
-    var peerConnectionID: [UInt8] { dcid }
-    var applicationSendProtection: QUICPacketProtection? { appClient }
-    var sendKeyPhase: Bool { appClientKeyPhase }
-}
+extension PortableQUICClientConnection.CoreState: PortableQUICSendState {}

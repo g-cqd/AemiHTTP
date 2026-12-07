@@ -38,18 +38,18 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
 
     struct CoreState {
         var tls: TLSClientConnection
-        var dcid: [UInt8]
-        var scid: [UInt8]
+        var peerConnectionID: [UInt8]
+        var localConnectionID: [UInt8]
         var retryToken: [UInt8] = []
-        var initialClient: QUICPacketProtection
-        var initialServer: QUICPacketProtection
-        var handshakeClient: QUICPacketProtection?
-        var handshakeServer: QUICPacketProtection?
-        var appClient: QUICPacketProtection?
-        var appServer: QUICPacketProtection?
-        var appServerNext: QUICPacketProtection?
-        var appClientKeyPhase = false
-        var appServerKeyPhase = false
+        var initialSend: QUICPacketProtection
+        var initialReceive: QUICPacketProtection
+        var handshakeSend: QUICPacketProtection?
+        var handshakeReceive: QUICPacketProtection?
+        var applicationSend: QUICPacketProtection?
+        var applicationReceive: QUICPacketProtection?
+        var applicationReceiveNext: QUICPacketProtection?
+        var sendKeyPhase = false
+        var receiveKeyPhase = false
         var initialClientHelloBytes: [UInt8] = []
         var originalDCID: [UInt8] = []
         var handledRetry = false
@@ -145,10 +145,10 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         self.core = Mutex(
             CoreState(
                 tls: tls,
-                dcid: dcid,
-                scid: scid,
-                initialClient: initClient,
-                initialServer: initServer,
+                peerConnectionID: dcid,
+                localConnectionID: scid,
+                initialSend: initClient,
+                initialReceive: initServer,
                 originalDCID: dcid
             )
         )
@@ -170,12 +170,12 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             let off = st.cryptoSendOffset[.initial] ?? 0
             st.cryptoSendOffset[.initial] = off + UInt64(ch.bytes.count)
             let pkt = try QUICPacketCodec.encodeInitial(
-                dcid: st.dcid,
-                scid: st.scid,
+                dcid: st.peerConnectionID,
+                scid: st.localConnectionID,
                 token: st.retryToken,
                 packetNumber: pn,
                 frames: [.crypto(offset: off, data: ch.bytes)],
-                protector: st.initialClient,
+                protector: st.initialSend,
                 minimumDatagramSize: 1_200
             )
             st.initialClientHelloBytes = ch.bytes
@@ -222,7 +222,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
                     return
                 }
                 let retry = core.withLock { st -> [UInt8]? in
-                    st.handshakeClient == nil ? st.lastInitialDatagram : nil
+                    st.handshakeSend == nil ? st.lastInitialDatagram : nil
                 }
                 if let retry, !retry.isEmpty {
                     try? transmit(retry)
@@ -266,33 +266,30 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
     }
 
     /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
-    func close(after error: QUICProtocolError) async {
+    func close(after error: any Error) async {
         await close(sending: .closing(after: error))
     }
 
-    private func close(sending closeFrame: QUICFrame) async {
+    private func close(sending closeFrame: QUICFrame?) async {
         var openers: [CheckedContinuation<Void, Never>] = []
         defer { for opener in openers { opener.resume() } }
         // Only the first close tears down: the descriptor number may since belong to another socket.
-        let (first, bye) = core.withLock { st -> (Bool, [UInt8]?) in
+        let (first, goodbye) = core.withLock { st -> (Bool, [[UInt8]]) in
             guard !st.closed else {
-                return (false, nil)
+                return (false, [])
             }
             st.closed = true
             openers = st.takeStreamOpenWaiters()
             let boxes = st.streamBoxes.values
             st.streamBoxes.removeAll()
             for box in boxes { box.fail(TransportError.closed) }
-            guard let app = st.appClient else {
-                return (true, nil)
-            }
-            return (true, try? st.sealApplication([closeFrame], tracking: [], protector: app))
+            return (true, closeFrame.map { st.sealClose($0) } ?? [])
         }
         guard first else {
             return
         }
         ackTimer.cancel()
-        if let bye { try? transmit(bye) }
+        for packet in goodbye { try? transmit(packet) }
         let cancelSource = cancelReadSource.withLock { s -> (@Sendable () -> Void)? in
             let existing = s
             s = nil

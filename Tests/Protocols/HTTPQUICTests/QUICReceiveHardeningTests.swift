@@ -103,7 +103,7 @@ struct QUICReceiveHardeningTests {
         let connection = PortableQUICServerConnection(
             peer: TransportAddress(host: "127.0.0.1", port: 4_433),
             clientOriginalDCID: dcid,
-            clientSCID: [0x22],
+            peerConnectionID: [0x22],
             identitySelector: NoHandshake(),
             alpnProtocols: ["h3"]
         ) { _ in
@@ -144,7 +144,7 @@ struct QUICReceiveHardeningTests {
         let connection = PortableQUICServerConnection(
             peer: TransportAddress(host: "127.0.0.1", port: 4_433),
             clientOriginalDCID: Array(repeating: 0x11, count: 8),
-            clientSCID: [0x22],
+            peerConnectionID: [0x22],
             identitySelector: NoHandshake(),
             alpnProtocols: ["h3"]
         ) { _ in

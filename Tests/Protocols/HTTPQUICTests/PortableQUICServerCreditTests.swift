@@ -17,7 +17,7 @@ struct PortableQUICServerCreditTests {
         let connection = PortableQUICServerConnection(
             peer: TransportAddress(host: "127.0.0.1", port: 4_433),
             clientOriginalDCID: Array(repeating: 0x11, count: 8),
-            clientSCID: Array(repeating: 0x22, count: 8),
+            peerConnectionID: Array(repeating: 0x22, count: 8),
             identitySelector: NoHandshake(),
             alpnProtocols: ["h3"]
         ) { _ in
@@ -25,7 +25,10 @@ struct PortableQUICServerCreditTests {
         }
         let secret = SymmetricKey(size: .bits256)
         connection.core.withLock { st in
-            st.appServer = QUICPacketProtection(suite: .aes128GcmSha256, trafficSecret: secret)
+            st.applicationSend = QUICPacketProtection(
+                suite: .aes128GcmSha256,
+                trafficSecret: secret
+            )
             st.handshakeComplete = true
         }
         return connection

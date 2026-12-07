@@ -88,10 +88,10 @@ extension PortableQUICClientConnection {
         // Handshake packet in the same datagram can be decrypted on a second pass!
         let snapshot = core.withLock { st in
             (
-                st.scid.count,
-                st.initialServer,
-                st.handshakeServer,
-                st.appServer,
+                st.localConnectionID.count,
+                st.initialReceive,
+                st.handshakeReceive,
+                st.applicationReceive,
                 st.largestRecvPN
             )
         }
@@ -116,22 +116,22 @@ extension PortableQUICClientConnection {
                             )
                         else { return nil }
                         st.handledRetry = true
-                        st.dcid = scid
+                        st.peerConnectionID = scid
                         st.retryToken = token
                         let (ic, isrv) = QUICPacketProtection.initialProtectors(
                             destinationConnectionID: scid
                         )
-                        st.initialClient = ic
-                        st.initialServer = isrv
+                        st.initialSend = ic
+                        st.initialReceive = isrv
                         let pn = st.nextPN[.initial] ?? 0
                         st.nextPN[.initial] = pn + 1
                         let pkt = try QUICPacketCodec.encodeInitial(
-                            dcid: st.dcid,
-                            scid: st.scid,
+                            dcid: st.peerConnectionID,
+                            scid: st.localConnectionID,
                             token: st.retryToken,
                             packetNumber: pn,
                             frames: [.crypto(offset: 0, data: st.initialClientHelloBytes)],
-                            protector: st.initialClient,
+                            protector: st.initialSend,
                             minimumDatagramSize: 1_200
                         )
                         st.lastInitialDatagram = pkt
@@ -140,30 +140,32 @@ extension PortableQUICClientConnection {
                     if let resend { try transmit(resend) }
 
                 case .initial(_, let scid, _, let pn, let frames):
-                    let hadHS = core.withLock { $0.handshakeServer != nil }
+                    let hadHS = core.withLock { $0.handshakeReceive != nil }
                     let fresh = core.withLock { st in
-                        if !scid.isEmpty { st.dcid = scid }
+                        if !scid.isEmpty { st.peerConnectionID = scid }
                         return st.recordReceived(pn, in: .initial, frames: frames)
                     }
                     if fresh { try await processFrames(frames, space: .initial) }
-                    if !hadHS, core.withLock({ $0.handshakeServer != nil }) {
+                    if !hadHS, core.withLock({ $0.handshakeReceive != nil }) {
                         installedNewKeys = true
                     }
 
                 case .handshake(_, _, let pn, let frames):
-                    let hadApp = core.withLock { $0.appServer != nil }
+                    let hadApp = core.withLock { $0.applicationReceive != nil }
                     try await processIfFresh(pn, in: .handshake, frames: frames)
-                    if !hadApp, core.withLock({ $0.appServer != nil }) { installedNewKeys = true }
+                    if !hadApp, core.withLock({ $0.applicationReceive != nil }) {
+                        installedNewKeys = true
+                    }
 
                 case .shortHeader(let pn, let keyPhase, let frames):
                     core.withLock { st in
-                        if keyPhase != st.appServerKeyPhase, let nextS = st.appServerNext {
-                            st.appServer = nextS
-                            st.appServerNext = nextS.updatedKeyPhase()
-                            st.appServerKeyPhase = keyPhase
-                            if let curC = st.appClient {
-                                st.appClient = curC.updatedKeyPhase()
-                                st.appClientKeyPhase.toggle()
+                        if keyPhase != st.receiveKeyPhase, let nextS = st.applicationReceiveNext {
+                            st.applicationReceive = nextS
+                            st.applicationReceiveNext = nextS.updatedKeyPhase()
+                            st.receiveKeyPhase = keyPhase
+                            if let curC = st.applicationSend {
+                                st.applicationSend = curC.updatedKeyPhase()
+                                st.sendKeyPhase.toggle()
                             }
                         }
                     }
@@ -175,7 +177,10 @@ extension PortableQUICClientConnection {
         // the same coalesced datagram once so coalesced Handshake/1-RTT packets aren't missed!
         if installedNewKeys {
             let snap2 = core.withLock { st in
-                (st.scid.count, st.handshakeServer, st.appServer, st.largestRecvPN)
+                (
+                    st.localConnectionID.count, st.handshakeReceive, st.applicationReceive,
+                    st.largestRecvPN
+                )
             }
             let pass2 = try QUICPacketCodec.decodeDatagram(
                 datagram,

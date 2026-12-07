@@ -63,20 +63,20 @@ extension PortableQUICServerConnection {
             // swiftlint:disable:next closure_body_length
             let outboundPackets: [[UInt8]] = try core.withLock { st in
                 st.tls = tlsCopy
-                if let hs = tlsCopy.quicHandshakeSecrets, st.handshakeServer == nil {
-                    st.handshakeClient = QUICPacketProtection(
+                if let hs = tlsCopy.quicHandshakeSecrets, st.handshakeSend == nil {
+                    st.handshakeReceive = QUICPacketProtection(
                         suite: hs.suite, trafficSecret: hs.client
                     )
-                    st.handshakeServer = QUICPacketProtection(
+                    st.handshakeSend = QUICPacketProtection(
                         suite: hs.suite, trafficSecret: hs.server
                     )
                 }
-                if let app = tlsCopy.quicApplicationSecrets, st.appServer == nil {
+                if let app = tlsCopy.quicApplicationSecrets, st.applicationSend == nil {
                     let cApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.client)
                     let sApp = QUICPacketProtection(suite: app.suite, trafficSecret: app.server)
-                    st.appClient = cApp
-                    st.appClientNext = cApp.updatedKeyPhase()
-                    st.appServer = sApp
+                    st.applicationReceive = cApp
+                    st.applicationReceiveNext = cApp.updatedKeyPhase()
+                    st.applicationSend = sApp
                 }
                 var justCompleted = false
                 for ev in events {
@@ -98,16 +98,16 @@ extension PortableQUICServerConnection {
                         f.append(.crypto(offset: off, data: flight.bytes))
                         out.append(
                             try QUICPacketCodec.encodeInitial(
-                                dcid: st.clientSCID,
-                                scid: st.serverSCID,
+                                dcid: st.peerConnectionID,
+                                scid: st.localConnectionID,
                                 packetNumber: pn,
                                 frames: f,
-                                protector: st.initialServer,
+                                protector: st.initialSend,
                                 minimumDatagramSize: 0
                             )
                         )
                     }
-                    else if flight.level == 2, let hsSrv = st.handshakeServer {
+                    else if flight.level == 2, let hsSrv = st.handshakeSend {
                         // Chunk Handshake CRYPTO flight into <= 1150-byte UDP packets so certs fit under MTU!
                         var idx = 0
                         while idx < flight.bytes.count {
@@ -119,8 +119,8 @@ extension PortableQUICServerConnection {
                             st.cryptoSendOffset[.handshake] = off + UInt64(slice.count)
                             out.append(
                                 try QUICPacketCodec.encodeHandshake(
-                                    dcid: st.clientSCID,
-                                    scid: st.serverSCID,
+                                    dcid: st.peerConnectionID,
+                                    scid: st.localConnectionID,
                                     packetNumber: pn,
                                     frames: [.crypto(offset: off, data: slice)],
                                     protector: hsSrv
@@ -130,18 +130,18 @@ extension PortableQUICServerConnection {
                         }
                     }
                 }
-                if justCompleted, let app = st.appServer {
+                if justCompleted, let app = st.applicationSend {
                     // RFC 9001 §4.1.2: Server sends HANDSHAKE_DONE in 1-RTT packet once client Finished verifies
                     let pn = st.nextPN[.application] ?? 0
                     st.nextPN[.application] = pn + 1
                     let f: [QUICFrame] = [.handshakeDone]
-                    if let hsSrv = st.handshakeServer, let ack = st.ack(for: .handshake) {
+                    if let hsSrv = st.handshakeSend, let ack = st.ack(for: .handshake) {
                         let hsPN = st.nextPN[.handshake] ?? 0
                         st.nextPN[.handshake] = hsPN + 1
                         out.append(
                             try QUICPacketCodec.encodeHandshake(
-                                dcid: st.clientSCID,
-                                scid: st.serverSCID,
+                                dcid: st.peerConnectionID,
+                                scid: st.localConnectionID,
                                 packetNumber: hsPN,
                                 frames: [ack],
                                 protector: hsSrv
@@ -150,9 +150,9 @@ extension PortableQUICServerConnection {
                     }
                     out.append(
                         try QUICPacketCodec.encodeShortHeader(
-                            dcid: st.clientSCID,
+                            dcid: st.peerConnectionID,
                             packetNumber: pn,
-                            keyPhase: st.appServerKeyPhase,
+                            keyPhase: st.sendKeyPhase,
                             frames: f,
                             protector: app
                         )
@@ -167,7 +167,7 @@ extension PortableQUICServerConnection {
     func retransmitApplicationFrames(_ frames: [QUICFrame]) throws {
         for frame in frames {
             let pkt: [UInt8]? = try core.withLock { st in
-                guard !st.closed, let app = st.appServer else {
+                guard !st.closed, let app = st.applicationSend else {
                     return nil
                 }
                 return try st.sealApplication([frame], tracking: [frame], protector: app)
@@ -200,8 +200,4 @@ extension PortableQUICServerConnection: PortableQUICConnectionCore {
     }
 }
 
-extension PortableQUICServerConnection.CoreState: PortableQUICSendState {
-    var peerConnectionID: [UInt8] { clientSCID }
-    var applicationSendProtection: QUICPacketProtection? { appServer }
-    var sendKeyPhase: Bool { appServerKeyPhase }
-}
+extension PortableQUICServerConnection.CoreState: PortableQUICSendState {}

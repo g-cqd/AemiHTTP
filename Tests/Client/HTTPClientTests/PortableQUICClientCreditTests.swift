@@ -30,7 +30,10 @@ struct PortableQUICClientCreditTests {
         )
         let secret = SymmetricKey(size: .bits256)
         connection.core.withLock { st in
-            st.appClient = QUICPacketProtection(suite: .aes128GcmSha256, trafficSecret: secret)
+            st.applicationSend = QUICPacketProtection(
+                suite: .aes128GcmSha256,
+                trafficSecret: secret
+            )
             st.handshakeComplete = true
         }
         return connection

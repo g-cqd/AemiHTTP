@@ -16,17 +16,17 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
 
     struct CoreState {
         var tls: TLSServerConnection
-        var serverSCID: [UInt8]
-        var clientSCID: [UInt8]
-        var initialClient: QUICPacketProtection
-        var initialServer: QUICPacketProtection
-        var handshakeClient: QUICPacketProtection?
-        var handshakeServer: QUICPacketProtection?
-        var appClient: QUICPacketProtection?
-        var appServer: QUICPacketProtection?
-        var appClientNext: QUICPacketProtection?
-        var appServerKeyPhase = false
-        var appClientKeyPhase = false
+        var localConnectionID: [UInt8]
+        var peerConnectionID: [UInt8]
+        var initialReceive: QUICPacketProtection
+        var initialSend: QUICPacketProtection
+        var handshakeReceive: QUICPacketProtection?
+        var handshakeSend: QUICPacketProtection?
+        var applicationReceive: QUICPacketProtection?
+        var applicationSend: QUICPacketProtection?
+        var applicationReceiveNext: QUICPacketProtection?
+        var sendKeyPhase = false
+        var receiveKeyPhase = false
         var nextPN: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0, .application: 0]
         var largestRecvPN: [QUICPacketSpace: UInt64] = [:]
         var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] = [:]
@@ -81,7 +81,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     init(
         peer: TransportAddress,
         clientOriginalDCID: [UInt8],
-        clientSCID: [UInt8],
+        peerConnectionID: [UInt8],
         identitySelector: any TLSIdentitySelector,
         alpnProtocols: [String],
         admissionTicket: AdmissionTicket? = nil,
@@ -115,10 +115,10 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         self.core = Mutex(
             CoreState(
                 tls: tls,
-                serverSCID: scid,
-                clientSCID: clientSCID,
-                initialClient: initClient,
-                initialServer: initServer,
+                localConnectionID: scid,
+                peerConnectionID: peerConnectionID,
+                initialReceive: initClient,
+                initialSend: initServer,
                 idle: QUICIdleTimer(
                     idleTimeout: idleTimeout,
                     handshakeTimeout: handshakeTimeout,
@@ -154,8 +154,9 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         await close(with: .applicationClose(errorCode))
     }
 
-    /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
-    func close(after error: QUICProtocolError) async {
+    /// Closes the connection after `error` with the code it mandates, or silently after the peer's
+    /// own close (``QUICFrame/closing(after:)``).
+    func close(after error: any Error) async {
         await close(with: .closing(after: error))
     }
 
@@ -168,20 +169,17 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     private func close(with closeFrame: QUICFrame?) async {
         idleTimer.withLock { $0?.cancel() }
         ackTimer.cancel()
-        let bye: [UInt8]? = core.withLock { st in
+        let goodbye: [[UInt8]] = core.withLock { st in
             guard !st.closed else {
-                return nil
+                return []
             }
             st.closed = true
             let boxes = st.streamBoxes.values
             st.streamBoxes.removeAll()
             for box in boxes { box.fail(TransportError.closed) }
-            guard let closeFrame, let app = st.appServer else {
-                return nil
-            }
-            return try? st.sealApplication([closeFrame], tracking: [], protector: app)
+            return closeFrame.map { st.sealClose($0) } ?? []
         }
-        if let bye { try? transmit(bye) }
+        for packet in goodbye { try? transmit(packet) }
         inboundCont.finish()
         onClose?()
     }
@@ -202,12 +200,12 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         let wasComplete = core.withLock(\.handshakeComplete)
         let snap = core.withLock { st in
             (
-                st.serverSCID.count,
-                st.initialClient,
-                st.handshakeClient,
-                st.appClient,
-                st.appClientNext,
-                st.appClientKeyPhase,
+                st.localConnectionID.count,
+                st.initialReceive,
+                st.handshakeReceive,
+                st.applicationReceive,
+                st.applicationReceiveNext,
+                st.receiveKeyPhase,
                 st.largestRecvPN
             )
         }
@@ -227,30 +225,32 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         for pkt in decoded {
             switch pkt {
                 case .initial(_, let scid, _, let pn, let frames):
-                    let hadHS = core.withLock { $0.handshakeClient != nil }
+                    let hadHS = core.withLock { $0.handshakeReceive != nil }
                     let fresh = core.withLock { st in
-                        if !scid.isEmpty { st.clientSCID = scid }
+                        if !scid.isEmpty { st.peerConnectionID = scid }
                         return st.recordReceived(pn, in: .initial, frames: frames)
                     }
                     if fresh { try await processFrames(frames, space: .initial) }
-                    if !hadHS, core.withLock({ $0.handshakeClient != nil }) {
+                    if !hadHS, core.withLock({ $0.handshakeReceive != nil }) {
                         installedNewKeys = true
                     }
 
                 case .handshake(_, _, let pn, let frames):
-                    let hadApp = core.withLock { $0.appClient != nil }
+                    let hadApp = core.withLock { $0.applicationReceive != nil }
                     try await processIfFresh(pn, in: .handshake, frames: frames)
-                    if !hadApp, core.withLock({ $0.appClient != nil }) { installedNewKeys = true }
+                    if !hadApp, core.withLock({ $0.applicationReceive != nil }) {
+                        installedNewKeys = true
+                    }
 
                 case .shortHeader(let pn, let keyPhase, let frames):
                     core.withLock { st in
-                        if keyPhase != st.appClientKeyPhase, let nextC = st.appClientNext {
-                            st.appClient = nextC
-                            st.appClientNext = nextC.updatedKeyPhase()
-                            st.appClientKeyPhase = keyPhase
-                            if let curS = st.appServer {
-                                st.appServer = curS.updatedKeyPhase()
-                                st.appServerKeyPhase.toggle()
+                        if keyPhase != st.receiveKeyPhase, let nextC = st.applicationReceiveNext {
+                            st.applicationReceive = nextC
+                            st.applicationReceiveNext = nextC.updatedKeyPhase()
+                            st.receiveKeyPhase = keyPhase
+                            if let curS = st.applicationSend {
+                                st.applicationSend = curS.updatedKeyPhase()
+                                st.sendKeyPhase.toggle()
                             }
                         }
                     }
@@ -264,8 +264,9 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         if installedNewKeys {
             let snap2 = core.withLock { st in
                 (
-                    st.serverSCID.count, st.handshakeClient, st.appClient, st.appClientNext,
-                    st.appClientKeyPhase, st.largestRecvPN
+                    st.localConnectionID.count, st.handshakeReceive, st.applicationReceive,
+                    st.applicationReceiveNext,
+                    st.receiveKeyPhase, st.largestRecvPN
                 )
             }
             pass2Packets = try QUICPacketCodec.decodeDatagram(

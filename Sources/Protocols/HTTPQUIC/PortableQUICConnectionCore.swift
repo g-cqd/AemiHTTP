@@ -29,7 +29,7 @@ public protocol PortableQUICConnectionCore: AnyObject, Sendable {
     var ackTimer: QUICAckTimer { get }
 
     /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
-    func close(after error: QUICProtocolError) async
+    func close(after error: any Error) async
 
     /// Applies the frames of one authenticated packet of `space`.
     func processFrames(_ frames: [QUICFrame], space: QUICPacketSpace) async throws

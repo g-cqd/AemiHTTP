@@ -17,7 +17,7 @@ struct PortableQUICServerAmplificationTests {
         PortableQUICServerConnection(
             peer: TransportAddress(host: "127.0.0.1", port: 4_433),
             clientOriginalDCID: Array(repeating: 0x11, count: 8),
-            clientSCID: clientCID,
+            peerConnectionID: clientCID,
             identitySelector: NoHandshake(),
             alpnProtocols: ["h3"]
         ) { datagram in
@@ -54,8 +54,8 @@ struct PortableQUICServerAmplificationTests {
             trafficSecret: SymmetricKey(size: .bits256)
         )
         let serverCID = server.core.withLock { st in
-            st.handshakeClient = clientHandshakeKeys
-            return st.serverSCID
+            st.handshakeReceive = clientHandshakeKeys
+            return st.localConnectionID
         }
         let handshake = try QUICPacketCodec.encodeHandshake(
             dcid: serverCID,

@@ -15,10 +15,18 @@ internal import HTTPTransport
 public protocol PortableQUICSendState {
     /// Whether the connection was closed.
     var closed: Bool { get }
-    /// The connection ID the peer chose, which 1-RTT packets carry.
+    /// The connection ID the peer chose, which every packet sent to it carries.
     var peerConnectionID: [UInt8] { get }
-    /// The packet protection for packets this endpoint sends, once 1-RTT keys exist.
-    var applicationSendProtection: QUICPacketProtection? { get }
+    /// This endpoint's connection ID, the source ID of its long-header packets.
+    var localConnectionID: [UInt8] { get }
+    /// The packet protection for Initial packets this endpoint sends.
+    var initialSend: QUICPacketProtection { get }
+    /// The packet protection for Handshake packets this endpoint sends, once derived.
+    var handshakeSend: QUICPacketProtection? { get }
+    /// Whether the TLS handshake completed.
+    var handshakeComplete: Bool { get }
+    /// The packet protection for 1-RTT packets this endpoint sends, once derived.
+    var applicationSend: QUICPacketProtection? { get }
     /// The key phase bit of the current sending keys (RFC 9001 §6).
     var sendKeyPhase: Bool { get }
     /// The next packet number of each packet number space.
@@ -135,7 +143,7 @@ extension PortableQUICSendState {
     /// Returns `nil` when nothing needs sending yet. Credit frames are tracked for retransmission
     /// (RFC 9000 §13.3); an ACK is not.
     public mutating func sealControlPacket() throws(QUICProtocolError) -> [UInt8]? {
-        guard !closed, let protector = applicationSendProtection else {
+        guard !closed, let protector = applicationSend else {
             return nil
         }
         let control = ledger.takeControlFrames()
@@ -170,7 +178,7 @@ extension PortableQUICSendState {
         fin: Bool,
         isLast: Bool
     ) throws -> [UInt8] {
-        guard !closed, let protector = applicationSendProtection else {
+        guard !closed, let protector = applicationSend else {
             throw TransportError.closed
         }
         let offset = streamSendOffset[sid] ?? 0
@@ -304,9 +312,62 @@ extension PortableQUICSendState {
         return streamBoxes[sid]
     }
 
+    /// Seals `close` into one packet per space the peer may be able to read (RFC 9000 §10.2.3).
+    ///
+    /// Before the handshake completes that is Initial and Handshake as well as 1-RTT, since the
+    /// peer may not yet hold later keys; afterwards only 1-RTT.
+    public mutating func sealClose(_ close: QUICFrame) -> [[UInt8]] {
+        var packets: [[UInt8]] = []
+        if !handshakeComplete {
+            packets += sealLongHeader(close.sendable(in: .initial), in: .initial)
+            packets += sealLongHeader(close.sendable(in: .handshake), in: .handshake)
+        }
+        if let protector = applicationSend,
+            let packet = try? sealApplication([close], tracking: [], protector: protector)
+        {
+            packets.append(packet)
+        }
+        return packets
+    }
+
+    /// Seals one unpadded Initial or Handshake packet carrying `frame`, if that space has keys.
+    private mutating func sealLongHeader(_ frame: QUICFrame, in space: QUICPacketSpace) -> [[UInt8]]
+    {
+        let pn = nextPN[space] ?? 0
+        let packet: [UInt8]?
+        switch space {
+            case .initial:
+                packet = try? QUICPacketCodec.encodeInitial(
+                    dcid: peerConnectionID,
+                    scid: localConnectionID,
+                    packetNumber: pn,
+                    frames: [frame],
+                    protector: initialSend,
+                    minimumDatagramSize: 0
+                )
+            case .handshake:
+                packet = handshakeSend.flatMap { keys in
+                    try? QUICPacketCodec.encodeHandshake(
+                        dcid: peerConnectionID,
+                        scid: localConnectionID,
+                        packetNumber: pn,
+                        frames: [frame],
+                        protector: keys
+                    )
+                }
+            case .application:
+                packet = nil
+        }
+        guard let packet else {
+            return []
+        }
+        nextPN[space] = pn + 1
+        return [packet]
+    }
+
     /// Seals a RESET_STREAM for `sid`, tracked by loss recovery so it is delivered reliably.
     mutating func sealReset(_ sid: QUICStreamID, errorCode: UInt64) -> [UInt8]? {
-        guard !closed, let protector = applicationSendProtection else {
+        guard !closed, let protector = applicationSend else {
             return nil
         }
         let reset = QUICFrame.resetStream(
