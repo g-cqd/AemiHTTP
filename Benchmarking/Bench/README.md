@@ -129,13 +129,18 @@ two runs can be diffed without re-reading prose.
 |---|---|---|---|---|
 | **ours** (`httpd-example`) | the subject, one row per transport backbone | this repo | 8080 | `floor` + `full` |
 | **rust** | `hyper` + `tokio` — the performance ceiling for the comparison | `brew install rust` | 8086 | `floor` |
+| **axum** | axum, the most used Rust framework, over the same `hyper` + `tokio`: prices the framework layer | `Bench/axum/` (auto-built, needs cargo) | 8091 | `floor` |
 | **go** | Go `net/http` stdlib | `brew install go` | 8084 | `floor` |
 | **bun** | `Bun.serve` native server | `brew install oven-sh/bun/bun` | 8085 | `floor` |
+| **node** | Node.js `node:http`, one process (no `node:cluster`), as Bun and Deno run | `brew install node` | 8089 | `floor` |
+| **deno** | `Deno.serve` (hyper underneath), one isolate | `brew install deno` | 8090 | `floor` |
 | **hummingbird** | SwiftNIO framework — "are we competitive without NIO?" | `Bench/hummingbird/` (auto-built) | 8083 | `floor` |
 | **vapor** | SwiftNIO framework | `Bench/vapor/` (auto-built) | 8088 | `floor` |
 | **nginx** | C throughput/latency reference | `brew install nginx` | 8081 | `floor` |
 | **caddy** | modern Go server | `brew install caddy` | 8082 | `floor` |
 | **django-wsgi / django-asgi** | gunicorn / uvicorn, workers = cores | `Bench/django/` | 8087 | `floor` |
+| **cowboy** | Cowboy, the production Erlang/OTP server, on every BEAM scheduler | `Bench/cowboy/` (auto-built, needs `rebar3`) | 8092 | `floor` |
+| **inets** | OTP's built-in `inets` httpd: Erlang with no dependencies | `Bench/inets/` (auto-built, needs Erlang/OTP) | 8093 | `floor` |
 
 Django is **not** in the default `SERVERS` list: it is ~10x slower than the rest, so it dominates the
 wall-clock cost of a run without changing any conclusion, and it has a dedicated harness in
@@ -145,6 +150,9 @@ The two SwiftNIO packages are nested in this repo, which SwiftPM mis-resolves ("
 so the harness copies each outside the repo tree to build it — carrying `.swift-version` with it,
 without which `swiftly` selects no toolchain in the copy and both peers silently vanish from the
 field.
+
+The Erlang subjects run under plain `erl`, never as a release: a release names its node, which starts the `epmd`
+daemon, and a benchmark must leave nothing running behind it.
 
 ## Scenarios
 
@@ -168,7 +176,7 @@ all and its catch-all returned 200 with nothing, which the ≥99 %-2xx check hap
 
 | var | default | meaning |
 |---|---|---|
-| `SERVERS` | the eight above | space-separated subset |
+| `SERVERS` | `ours rust axum go bun node deno hummingbird vapor nginx caddy cowboy inets` | space-separated subset |
 | `MODES` | `floor full` | which profiles to measure |
 | `BACKBONES` | `posixKqueue swiftSystem` | our transport backbones, one subject each |
 | `SCENARIOS` | the five above | `METHOD:PATH` tokens |

@@ -13,3 +13,9 @@ rust/target/
 django/.venv/
 __pycache__/
 *.pyc
+# Cargo build output for the axum subject.
+axum/target/
+# rebar3 build output for the Cowboy subject.
+cowboy/_build/
+# Erlang VM crash dumps.
+erl_crash.dump

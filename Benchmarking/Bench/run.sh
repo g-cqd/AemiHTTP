@@ -81,7 +81,7 @@ ROUNDS="${ROUNDS:-3}"
 # shipped middleware chain. Only `ours` implements `full` — see `subject_modes` for why.
 MODES="${MODES:-floor full}"
 BACKBONES="${BACKBONES:-posixKqueue swiftSystem}"
-SERVERS="${SERVERS:-ours rust go bun hummingbird vapor nginx caddy}"
+SERVERS="${SERVERS:-ours rust axum go bun node deno hummingbird vapor nginx caddy cowboy inets}"
 # `/plaintext`, not `/`: every server answers `/` with its own name, so `/` is not a comparable route
 # and the parity gate rejects it. See lib/parity.sh.
 SCENARIOS="${SCENARIOS:-GET:/plaintext GET:/json GET:/payload GET:/hello/world POST:/echo}"
@@ -117,6 +117,7 @@ mkdir -p "$RESULTS_DIR" "$PARITY_DIR"
 
 PORT_OURS=8080; PORT_NGINX=8081; PORT_CADDY=8082; PORT_HB=8083
 PORT_GO=8084; PORT_BUN=8085; PORT_RUST=8086; PORT_DJANGO=8087; PORT_VAPOR=8088
+PORT_NODE=8089; PORT_DENO=8090; PORT_AXUM=8091; PORT_COWBOY=8092; PORT_INETS=8093
 
 for tool in oha jq curl; do
     command -v "$tool" >/dev/null || { echo "error: '$tool' not found — brew install $tool" >&2; exit 1; }
@@ -173,6 +174,9 @@ subject_port() {
         caddy) printf '%s' "$PORT_CADDY" ;; hummingbird) printf '%s' "$PORT_HB" ;;
         go) printf '%s' "$PORT_GO" ;; bun) printf '%s' "$PORT_BUN" ;;
         rust) printf '%s' "$PORT_RUST" ;; vapor) printf '%s' "$PORT_VAPOR" ;;
+        node) printf '%s' "$PORT_NODE" ;; deno) printf '%s' "$PORT_DENO" ;;
+        axum) printf '%s' "$PORT_AXUM" ;; cowboy) printf '%s' "$PORT_COWBOY" ;;
+        inets) printf '%s' "$PORT_INETS" ;;
         *) printf '%s' "$PORT_DJANGO" ;;
     esac
 }
@@ -198,6 +202,16 @@ subject_start() {
         go) "$GO_BIN" "$port" >"$log" 2>&1 & SERVER_PID=$! ;;
         bun) bun run "$SCRIPT_DIR/bun/server.js" "$port" >"$log" 2>&1 & SERVER_PID=$! ;;
         rust) "$RUST_BIN" "$port" >"$log" 2>&1 & SERVER_PID=$! ;;
+        axum) "$AXUM_BIN" "$port" >"$log" 2>&1 & SERVER_PID=$! ;;
+        node) node "$SCRIPT_DIR/node/server.js" "$port" >"$log" 2>&1 & SERVER_PID=$! ;;
+        deno) deno run --allow-net "$SCRIPT_DIR/deno/server.ts" "$port" >"$log" 2>&1 & SERVER_PID=$! ;;
+        # Plain `erl`, no release: a release names its node, which starts the epmd daemon.
+        cowboy)
+            env BENCH_PORT="$port" erl -noshell -noinput -pa "$SCRIPT_DIR"/cowboy/_build/prod/lib/*/ebin \
+                -eval 'application:ensure_all_started(cowboy_bench)' >"$log" 2>&1 & SERVER_PID=$! ;;
+        inets)
+            erl -noshell -noinput -pa "$INETS_EBIN" -s inets_bench start "$port" \
+                >"$log" 2>&1 & SERVER_PID=$! ;;
         django-wsgi)
             env PYTHONPATH="$SCRIPT_DIR/django/djangoapp" DJANGO_SETTINGS_MODULE=benchsite.settings \
                 "$VENV/bin/gunicorn" benchsite.wsgi:application --bind "127.0.0.1:$port" \
@@ -250,14 +264,31 @@ PAYLOAD="$(printf 'from-scratch swift http server. %.0s' $(seq 1 32))"   # 32 ×
 NGINX_CONF="$RESULTS_DIR/nginx.run.conf"; CADDY_CONF="$RESULTS_DIR/Caddyfile.run"
 sed "s#__PAYLOAD__#$PAYLOAD#g" "$SCRIPT_DIR/servers/nginx.conf" >"$NGINX_CONF"
 sed "s#__PAYLOAD__#$PAYLOAD#g" "$SCRIPT_DIR/servers/Caddyfile" >"$CADDY_CONF"
-HB_BIN=""; VAPOR_BIN=""; GO_BIN=""; RUST_BIN=""; VENV="$SCRIPT_DIR/django/.venv"
+HB_BIN=""; VAPOR_BIN=""; GO_BIN=""; RUST_BIN=""; AXUM_BIN=""; INETS_EBIN=""
+VENV="$SCRIPT_DIR/django/.venv"
 
 # Assemble the subject list, skipping any server whose toolchain or build is absent.
 SUBJECTS=()
 for kind in $SERVERS; do
     case "$kind" in
-        nginx|caddy|bun)
+        nginx|caddy|bun|node|deno)
             command -v "$kind" >/dev/null || { echo "skip $kind (not installed)"; continue; } ;;
+        axum)
+            command -v cargo >/dev/null || { echo "skip axum (cargo absent)"; continue; }
+            echo "building axum (release)…"
+            ( cd "$SCRIPT_DIR/axum" && cargo build --release ) >"$RESULTS_DIR/axum.build.log" 2>&1
+            AXUM_BIN="$SCRIPT_DIR/axum/target/release/axum-bench"
+            [ -x "$AXUM_BIN" ] || { echo "skip axum (build failed)"; continue; } ;;
+        cowboy)
+            command -v rebar3 >/dev/null || { echo "skip cowboy (rebar3 absent)"; continue; }
+            echo "building cowboy…"
+            ( cd "$SCRIPT_DIR/cowboy" && rebar3 as prod compile ) >"$RESULTS_DIR/cowboy.build.log" 2>&1 \
+                || { echo "skip cowboy (build failed)"; continue; } ;;
+        inets)
+            command -v erlc >/dev/null || { echo "skip inets (Erlang/OTP absent)"; continue; }
+            INETS_EBIN="$RESULTS_DIR/inets-ebin"; mkdir -p "$INETS_EBIN"
+            erlc -o "$INETS_EBIN" "$SCRIPT_DIR/inets/inets_bench.erl" >"$RESULTS_DIR/inets.build.log" 2>&1 \
+                || { echo "skip inets (build failed)"; continue; } ;;
         go)
             command -v go >/dev/null || { echo "skip go (toolchain absent)"; continue; }
             GO_BIN="$RESULTS_DIR/go-bench"

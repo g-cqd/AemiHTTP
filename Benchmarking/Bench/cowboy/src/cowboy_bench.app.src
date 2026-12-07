@@ -1,0 +1,8 @@
+{application, cowboy_bench, [
+    {description, "Cowboy baseline for the consolidated battletest"},
+    {vsn, "0.1.0"},
+    {registered, []},
+    {mod, {cowboy_bench_app, []}},
+    {applications, [kernel, stdlib, cowboy]},
+    {env, []}
+]}.
