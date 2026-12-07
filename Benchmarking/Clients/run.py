@@ -413,6 +413,15 @@ HEADLINES = {
 }
 
 
+def spread(values: list[float]) -> str:
+    """` ±x%`: half the interquartile range across rounds, relative to the median (3+ rounds)."""
+    if len(values) < 3:
+        return ""
+    q1, _, q3 = statistics.quantiles(values, n=4, method="inclusive")
+    middle = statistics.median(values)
+    return f" ±{(q3 - q1) / 2 / middle * 100:.0f}%" if middle else ""
+
+
 def summarize(document: dict, clients: list[Client]) -> str:
     rounds = document["rounds"]
     clean = [r for r in rounds if r["grade"] == "clean"]
@@ -422,7 +431,8 @@ def summarize(document: dict, clients: list[Client]) -> str:
         "",
         f"{document['host']['cpu']}, {document['host']['cores']} cores, {document['host']['os']}. "
         f"{len(rounds)} rounds, {len(clean)} clean; medians below are across "
-        f"{'the clean rounds' if clean else 'all rounds (none was clean: treat as indicative)'}.",
+        f"{'the clean rounds' if clean else 'all rounds (none was clean: treat as indicative)'}, each "
+        "followed by ±half its interquartile range across rounds, relative to the median.",
         "",
     ]
     if document["skipped"]:
@@ -446,7 +456,7 @@ def summarize(document: dict, clients: list[Client]) -> str:
                     errors = sum(cell["metrics"]["errors"] for r in used for cell in r["cells"]
                                  if cell["client"] == client.name and cell["scenario"] == scenario
                                  and cell["protocol"] == protocol and "metrics" in cell)
-                    text = f"{statistics.median(values):,.{digits}f}" if values else "failed"
+                    text = f"{statistics.median(values):,.{digits}f}{spread(values)}" if values else "failed"
                     row.append(text + (f" ({errors} err)" if errors else ""))
                 lines.append(f"| {client.name} | " + " | ".join(row) + " |")
             lines.append("")

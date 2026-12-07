@@ -241,12 +241,20 @@ used = [r for r in rows if r["round"] in clean] or rows
 print(f"# HTTP/3 servers — {len(grades)} rounds, {len(clean)} clean, {duration} at {connections} connections\n")
 if not clean:
     print("No round was clean: the medians are indicative only.\n")
+print("Each median is followed by ±half its interquartile range across rounds, relative to the median.\n")
+def cell(values, digits):
+    middle = statistics.median(values)
+    text = f"{middle:,.{digits}f}"
+    if len(values) >= 3 and middle:
+        q1, _, q3 = statistics.quantiles(values, n=4, method="inclusive")
+        text += f" ±{(q3 - q1) / 2 / middle * 100:.0f}%"
+    return text
 print("| server | req/s | p50 ms | p99 ms | server CPU µs/req |\n|---|---:|---:|---:|---:|")
 for subject in sorted({r["subject"] for r in used}):
     mine = [r for r in used if r["subject"] == subject]
-    med = lambda k: statistics.median(float(r[k]) for r in mine)
-    cpu = statistics.median(float(r["cpu_s"]) * 1e6 / max(1, int(r["requests"])) for r in mine)
-    print(f"| {subject} | {med('rps'):,.0f} | {med('p50_ms'):.3f} | {med('p99_ms'):.3f} | {cpu:.1f} |")
+    col = lambda k: [float(r[k]) for r in mine]
+    cpu = [float(r["cpu_s"]) * 1e6 / max(1, int(r["requests"])) for r in mine]
+    print(f"| {subject} | {cell(col('rps'), 0)} | {cell(col('p50_ms'), 3)} | {cell(col('p99_ms'), 3)} | {cell(cpu, 1)} |")
 PY
 cat "$RESULTS_DIR/SUMMARY.md"
 echo "results: $RESULTS_DIR"
