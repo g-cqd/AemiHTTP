@@ -32,6 +32,12 @@ costs a client on Apple platforms:
    unannounced choice.
 5. **A refused certificate is `HTTPClientError.tlsFailed`** on both stacks (`TransportError.tlsHandshakeFailed`
    from the transport), never a timeout or a connect failure.
+6. **HTTP/3 follows the same rules.** `NetworkQUICClientDialer` completes the QUIC handshake before it returns,
+   pins `trustAnchors` through its certificate validator, and reports a refused certificate as `tlsFailed`. An
+   `Alt-Svc` alternative is used only on the origin's own host, so the server dialed and the name verified are
+   always the origin's (RFC 7838 §2.1). Network.framework's QUIC resolves for itself and cannot pin an address,
+   so with a `connectAddressFilter` the client does not use HTTP/3 through it, and an HTTP/3-only client fails
+   closed; only the portable QUIC dialer the client builds itself enforces the filter.
 
 ## Consequences
 
@@ -39,6 +45,8 @@ costs a client on Apple platforms:
 - Apple's server policy applies: a server certificate needs `serverAuth` extended key usage, among Apple's other
   requirements for TLS server certificates. `DevTLSIdentity`'s certificates carry it.
 - Session resumption, revocation and certificate transparency come from the OS on Apple platforms.
-- HTTP/3 is unchanged: it already dialed through Network.framework (`NetworkQUICClientDialer`).
+- HTTP/3 already dialed through Network.framework (`NetworkQUICClientDialer`); it now honours the same trust,
+  identity and address rules as HTTP/1.1 and HTTP/2, at the cost of HTTP/3 on Apple platforms whenever an
+  address filter is set.
 - The in-house TLS client stays the stack on Linux and an explicit choice on Apple platforms; its tests keep
   running there.

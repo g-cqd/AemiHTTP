@@ -192,20 +192,9 @@ enum NetworkFrameworkTLS {
         serverName: String,
         rootsDER: [[UInt8]]
     ) {
-        let anchors = rootsDER.compactMap { SecCertificateCreateWithData(nil, Data($0) as CFData) }
-        let decoded = anchors.count == rootsDER.count && !anchors.isEmpty
+        let evaluator = PinnedServerTrust(serverName: serverName, rootsDER: rootsDER)
         let verify: sec_protocol_verify_t = { _, trust, complete in
-            let evaluation = unsafe sec_trust_copy_ref(trust).takeRetainedValue()
-            let policy = SecPolicyCreateSSL(true, serverName as CFString)
-            guard decoded,
-                SecTrustSetPolicies(evaluation, policy) == errSecSuccess,
-                SecTrustSetAnchorCertificates(evaluation, anchors as CFArray) == errSecSuccess,
-                SecTrustSetAnchorCertificatesOnly(evaluation, true) == errSecSuccess
-            else {
-                complete(false)
-                return
-            }
-            complete(SecTrustEvaluateWithError(evaluation, nil))
+            complete(evaluator.accepts(trust))
         }
         sec_protocol_options_set_verify_block(security, verify, verifyQueue)
     }

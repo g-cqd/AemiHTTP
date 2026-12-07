@@ -13,6 +13,11 @@ struct AltSvcCache: Sendable {
     private var negativeUntil: [HTTPOrigin: ContinuousClock.Instant] = [:]
 
     /// Records any `h3` advertisement from an `Alt-Svc` header (RFC 7838 §3).
+    ///
+    /// Only alternatives on the origin's own host are kept: one naming another host would be
+    /// dialed and verified as that host, so whoever sets the header would choose the server
+    /// (RFC 7838 §2.1 requires the alternative to be authoritative for the origin). RFC 7838 lets
+    /// a client ignore any alternative.
     mutating func observe(
         headerValue: String,
         for origin: HTTPOrigin,
@@ -39,7 +44,9 @@ struct AltSvcCache: Sendable {
                 port > 0
             else { continue }
             let hostPart = String(authority[..<colon])
-            let resolvedHost = hostPart.isEmpty ? origin.host : hostPart
+            guard hostPart.isEmpty || hostPart.lowercased() == origin.host.lowercased() else {
+                continue
+            }
             var maxAgeSeconds = 86_400  // RFC 7838 §3.1 default 24h
             for param in segments.dropFirst() {
                 let lower = param.lowercased()
@@ -61,7 +68,7 @@ struct AltSvcCache: Sendable {
                     }
                 }
                 entries[origin] = AltSvcEntry(
-                    host: resolvedHost,
+                    host: origin.host,
                     port: port,
                     expiresAt: now.advanced(by: .seconds(maxAgeSeconds))
                 )

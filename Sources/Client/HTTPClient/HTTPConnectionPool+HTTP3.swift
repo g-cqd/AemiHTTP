@@ -8,6 +8,7 @@
 
 internal import HTTPConcurrency
 internal import HTTPCore
+internal import HTTPTLS
 internal import HTTPTransport
 internal import Synchronization
 
@@ -16,27 +17,43 @@ extension HTTPConnectionPool {
         configuration.preferredProtocols.contains(.http3)
     }
 
-    var resolvedQUICDialer: (any QUICClientDialer)? {
+    /// The QUIC dialer, and whether it enforces ``HTTPClientConfiguration/connectAddressFilter``:
+    /// only the portable dialer built here does, since Network.framework resolves for itself and
+    /// a dialer the caller supplies was not given the filter.
+    var resolvedQUICDialer: (dialer: any QUICClientDialer, enforcesAddressFilter: Bool) {
         if let explicit = configuration.quicDialer {
-            return explicit
+            return (explicit, false)
         }
         #if canImport(Network)
-            return NetworkQUICClientDialer()
+            let pinned = configuration.trustAnchors?.rootsDER
+            return (NetworkQUICClientDialer(pinnedRootsDER: pinned), false)
         #else
-            return PortableQUICClientDialer(
+            let dialer = PortableQUICClientDialer(
                 trustAnchors: trustAnchors(), addressFilter: configuration.connectAddressFilter
             )
+            return (dialer, true)
         #endif
     }
 
     func tryAcquireHTTP3(_ origin: HTTPOrigin) async throws -> PooledConnection? {
-        guard origin.isSecure, offersHTTP3, let dialer = resolvedQUICDialer else {
+        guard origin.isSecure, offersHTTP3 else {
             return nil
         }
         if let existingH3 = findReadyH3Driver(for: origin) {
             return .http3(existingH3, fresh: false)
         }
         let h3Only = configuration.preferredProtocols == [.http3]
+        let (dialer, enforcesAddressFilter) = resolvedQUICDialer
+        guard configuration.connectAddressFilter == nil || enforcesAddressFilter else {
+            // An address the filter refuses must not be reachable over UDP either: fail closed.
+            guard h3Only else {
+                return nil
+            }
+            throw HTTPClientError.connectFailed(
+                "\(origin): its QUIC dialer cannot enforce the address filter, "
+                    + "and HTTP/3 is the only protocol"
+            )
+        }
         let discovered = altSvc.withLock { $0.endpoint(for: origin) }
         guard h3Only || discovered != nil else {
             return nil
@@ -84,11 +101,26 @@ extension HTTPConnectionPool {
         dialer: any QUICClientDialer,
         target: (host: String, port: UInt16)
     ) async throws -> HTTP3ClientDriver {
-        let quic = try await dialer.connect(
-            host: target.host,
-            port: target.port,
-            alpnProtocols: ["h3"]
-        )
+        let quic: any QUICConnection
+        do {
+            quic = try await dialer.connect(
+                host: target.host,
+                port: target.port,
+                alpnProtocols: ["h3"]
+            )
+        }
+        catch let error as CancellationError {
+            throw error
+        }
+        catch TransportError.tlsHandshakeFailed(let reason) {
+            throw HTTPClientError.tlsFailed("\(origin.host) over QUIC: \(reason)")
+        }
+        catch let error as HTTPClientError {
+            throw error
+        }
+        catch {
+            throw HTTPClientError.connectFailed("\(origin) over QUIC: \(error)")
+        }
         let driver = HTTP3ClientDriver(origin: origin, quic: quic, limits: limits)
         try await driver.start()
         return driver
