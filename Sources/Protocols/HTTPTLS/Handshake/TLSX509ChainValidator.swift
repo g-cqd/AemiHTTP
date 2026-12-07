@@ -32,27 +32,39 @@ public struct TLSX509ChainValidator: TLSClientChainValidator {
     /// The pinned anchors (RFC 5280 §6.1's trust anchor information).
     private let roots: CertificateStore
     /// When set, the leaf must also present this host in its SANs (RFC 6125 identity
-    /// checking via swift-certificates' `ServerIdentityPolicy`).
+    /// checking via swift-certificates' `ServerIdentityPolicy`): a DNS name against DNS SANs, an
+    /// IP literal against IP SANs.
     private let expectedHostname: String?
+    /// When set, the chain must be allowed this use (RFC 5280 §4.2.1.12).
+    private let requiredPurpose: TLSCertificatePurpose?
 
     /// Creates a validator pinned to `rootsDER` (each element one DER CA certificate).
     ///
     /// `expectedHostname` is nil by default: a client certificate names no host, so the
     /// base policy checks the path only — the `TransportTLS.chainValidator(roots:)`
     /// semantics. Set it when the deployment's clients carry host-bound certificates.
+    /// `requiredPurpose` is nil by default too, which checks no extended key usage.
     public init(
-        rootsDER: [[UInt8]], expectedHostname: String? = nil
+        rootsDER: [[UInt8]],
+        expectedHostname: String? = nil,
+        requiredPurpose: TLSCertificatePurpose? = nil
     ) throws(ConfigurationError) {
         self.init(
             anchors: try TLSTrustAnchors(rootsDER: rootsDER),
-            expectedHostname: expectedHostname
+            expectedHostname: expectedHostname,
+            requiredPurpose: requiredPurpose
         )
     }
 
     /// Creates a validator over an already-decoded, shared anchor set.
-    public init(anchors: TLSTrustAnchors, expectedHostname: String? = nil) {
+    public init(
+        anchors: TLSTrustAnchors,
+        expectedHostname: String? = nil,
+        requiredPurpose: TLSCertificatePurpose? = nil
+    ) {
         roots = anchors.store
         self.expectedHostname = expectedHostname
+        self.requiredPurpose = requiredPurpose
     }
 
     /// RFC 5280 §6 path validation of the presented chain (leaf first).
@@ -77,7 +89,10 @@ public struct TLSX509ChainValidator: TLSClientChainValidator {
         var verifier = Verifier(rootCertificates: roots) {
             RFC5280Policy()
             if let expectedHostname {
-                ServerIdentityPolicy(serverHostname: expectedHostname, serverIP: nil)
+                Self.identityPolicy(for: expectedHostname)
+            }
+            if let requiredPurpose {
+                CertificatePurposePolicy(requiredPurpose)
             }
         }
         let result = await verifier.validate(
@@ -95,5 +110,14 @@ public struct TLSX509ChainValidator: TLSClientChainValidator {
                 }
                 return .rejected(.badCertificate("\(failure.policyFailureReason)"))
         }
+    }
+
+    /// RFC 6125 identity for `host`: an IP literal is matched against `iPAddress` SANs, which a
+    /// DNS-name comparison never matches, so `https://127.0.0.1` could not validate.
+    private static func identityPolicy(for host: String) -> ServerIdentityPolicy {
+        guard TLSHostName.isIPAddressLiteral(host) else {
+            return ServerIdentityPolicy(serverHostname: host, serverIP: nil)
+        }
+        return ServerIdentityPolicy(serverHostname: nil, serverIP: TLSHostName.unbracketed(host))
     }
 }

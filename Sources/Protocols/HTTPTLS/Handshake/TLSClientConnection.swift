@@ -71,7 +71,8 @@ public struct TLSClientConnection: Sendable {
         self.configuration = configuration
         self.chainValidator = TLSX509ChainValidator(
             anchors: anchors,
-            expectedHostname: configuration.serverName
+            expectedHostname: configuration.serverName,
+            requiredPurpose: .serverAuthentication
         )
         self.coalescer = TLSHandshakeCoalescer(
             maximumMessageLength: configuration.maxHandshakeMessageLength
@@ -203,13 +204,6 @@ public struct TLSClientConnection: Sendable {
             return nil
         }
         // RFC 6066 §3: literal IPv4/IPv6 addresses are forbidden in SNI.
-        if candidate.contains(":") {
-            return nil
-        }
-        let parts = candidate.split(separator: ".", omittingEmptySubsequences: false)
-        if parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) {
-            return nil
-        }
-        return candidate
+        return TLSHostName.isIPAddressLiteral(candidate) ? nil : candidate
     }
 }

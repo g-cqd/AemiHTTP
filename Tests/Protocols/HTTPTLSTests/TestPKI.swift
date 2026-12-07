@@ -4,9 +4,9 @@
 //
 //  A miniature PKI minted with swift-certificates' own builders (no `openssl` shelling —
 //  the 3c gate): a P-256 root CA, an optional intermediate, and leaves with configurable
-//  validity windows and SANs. P-256 keys throughout — the fastest of the supported
-//  families, and one suite exercises every 3c path (RSA parity has its own openssl-minted
-//  fixture, which is the point of that test).
+//  validity windows, DNS and IP SANs, and extended key usages. P-256 keys throughout — the
+//  fastest of the supported families, and one suite exercises every 3c path (RSA parity has its
+//  own openssl-minted fixture, which is the point of that test).
 //
 
 import Crypto
@@ -83,6 +83,9 @@ enum TestPKI {
         by issuer: Entity,
         isAuthority: Bool = false,
         sans: [String] = [],
+        ipSANs: [[UInt8]] = [],
+        usages: [ExtendedKeyUsage.Usage]? = nil,
+        usagesCritical: Bool = false,
         notValidBeforeOffset: TimeInterval = -3_600,
         notValidAfterOffset: TimeInterval = 86_400
     ) throws -> Entity {
@@ -100,8 +103,19 @@ enum TestPKI {
                 if isAuthority {
                     Critical(BasicConstraints.isCertificateAuthority(maxPathLength: nil))
                 }
-                if !sans.isEmpty {
-                    SubjectAlternativeNames(sans.map { GeneralName.dnsName($0) })
+                if !sans.isEmpty || !ipSANs.isEmpty {
+                    SubjectAlternativeNames(
+                        sans.map { GeneralName.dnsName($0) }
+                            + ipSANs.map { .ipAddress(ASN1OctetString(contentBytes: $0[...])) }
+                    )
+                }
+                if let usages {
+                    if usagesCritical {
+                        Critical(try ExtendedKeyUsage(usages))
+                    }
+                    else {
+                        try ExtendedKeyUsage(usages)
+                    }
                 }
             },
             issuerPrivateKey: Certificate.PrivateKey(issuer.key)
