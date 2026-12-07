@@ -161,7 +161,7 @@ into `.tools/` on first use), every subject serving `/plaintext` over TLS 1.3 + 
 HTTP/2, then 20 requests that must all be 2xx over HTTP/3), a fresh shuffled order per round, server CPU per
 request and the same contention gate. The subjects are ours (Network.framework's QUIC, so macOS), Caddy
 (`protocols h1 h2 h3`), Go with quic-go (`Benchmarking/Clients/server`) and nginx when it is built with
-`http_v3_module` (Homebrew's is not). Knobs: `SERVERS`, `ROUNDS`, `DURATION` (10s), `WARMUP`, `CONNECTIONS`.
+`http_v3_module` (Homebrew's is). Knobs: `SERVERS`, `ROUNDS`, `DURATION` (10s), `WARMUP`, `CONNECTIONS`.
 
 ## Scenarios
 

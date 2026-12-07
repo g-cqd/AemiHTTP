@@ -11,7 +11,7 @@
 #   ours   httpd-example with `tls`, Network.framework backbone (its QUIC is Network.framework's, macOS)
 #   caddy  Caddy with `protocols h1 h2 h3`
 #   go     quic-go's http3 server (Benchmarking/Clients/server)
-#   nginx  only when built with http_v3_module (Homebrew's is not)
+#   nginx  when built with http_v3_module (Homebrew's is; a distribution's may not be)
 #
 # Usage: ./h3.sh   Env: SERVERS ("ours caddy go nginx"), ROUNDS (3), DURATION (10s), WARMUP (2s),
 #        CONNECTIONS (64), RESULTS_DIR, LOAD_DRIFT_MAX, LOAD_CEILING_PER_CPU (as run.sh).
