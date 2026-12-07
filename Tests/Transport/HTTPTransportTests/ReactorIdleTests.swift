@@ -37,15 +37,15 @@ struct ReactorIdleTests {
         }
 
         try await Self.deliverOneByte(through: loop, ends: ends)
-        let settled = loop.turns
+        let settled = loop.turns.value
         // A 50 ms poll turns about six times in this window; a blocked loop does not turn. One
         // turn is allowed for a wakeup the readiness round above may have left pending.
         try await Task.sleep(for: .milliseconds(300))
-        let idleTurns = loop.turns - settled
+        let idleTurns = loop.turns.value - settled
         #expect(idleTurns <= 1, "an idle loop turned \(idleTurns) times in 300 ms")
 
         try await Self.deliverOneByte(through: loop, ends: ends)
-        #expect(loop.turns > settled)
+        #expect(loop.turns.value > settled)
     }
 
     /// Arms readability on the pipe's read end, writes one byte, and waits for the loop to see it.

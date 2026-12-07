@@ -47,8 +47,8 @@
         private let inbox = Mutex<Inbox>(Inbox())
         /// Control closures queued but not yet run — the lock-free mirror behind ``queuedControlWork``.
         private let controlBacklog = Atomic<Int>(0)
-        /// How many times `epoll_wait` has returned: the observable cost of the loop when nothing happens.
-        private let turnCount = Atomic<UInt64>(0)
+        /// How many times `epoll_wait` has returned; an idle loop adds none.
+        let turns = ReactorTurns()
 
         private struct Registry {
             /// Every waiter parked on a descriptor, per direction — a *list*, not one slot.
@@ -262,11 +262,6 @@
             controlBacklog.load(ordering: .acquiring)
         }
 
-        /// How many times the loop has returned from `epoll_wait`; an idle loop adds none.
-        var turns: UInt64 {
-            turnCount.load(ordering: .relaxed)
-        }
-
         private func enqueueClose(_ fd: Int32, then completion: (@Sendable () -> Void)?) {
             let work: @Sendable () -> Void = { [self] in
                 let parked = registry.withLock { registry -> [Waiter] in
@@ -325,7 +320,7 @@
                     }
                     return unsafe epoll_wait(epfd, base, Int32(buffer.count), idle ? -1 : 0)
                 }
-                turnCount.add(1, ordering: .relaxed)
+                turns.record()
                 // Back in the processing region: on-loop callers (the pinned serve task) now skip the
                 // wakeup, because this turn re-drains the inbox before parking again.
                 inbox.withLock { $0.onLoop = true }
