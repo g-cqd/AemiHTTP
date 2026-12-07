@@ -30,6 +30,8 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
     private let requestedPort: UInt16
     private let identitySelector: any TLSIdentitySelector
     private let alpnProtocols: [String]
+    private let idleTimeout: Duration
+    private let handshakeTimeout: Duration
 
     private struct PeerKey: Hashable, Sendable {
         let addrBytes: [UInt8]
@@ -50,34 +52,50 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
 
     /// Actual UDP port bound once started (resolves ephemeral port `0`).
     public var boundPort: UInt16 { state.withLock(\.boundPort) }
+    /// How many sessions the listener holds, handshakes in progress included.
+    public var activeSessionCount: Int { state.withLock(\.sessions.count) }
     /// Bound UDP endpoint metadata once started.
     public var boundEndpoint: BindEndpoint? { state.withLock(\.boundEndpoint) }
 
-    /// Creates a portable QUIC v1 server listener bound to `host:port` using `identity` and `alpnProtocols` (default
-    /// `["h3"]`).
-    public init(
+    /// Creates a portable QUIC v1 server listener on `host:port` serving `identity`.
+    ///
+    /// It negotiates `alpnProtocols` (default `["h3"]`). A session idle for `idleTimeout` (RFC 9000
+    /// §10.1), or whose handshake is not done within `handshakeTimeout`, is discarded.
+    public convenience init(
         host: String = "127.0.0.1",
         port: UInt16 = 0,
         identity: any TLSIdentityProvider,
-        alpnProtocols: [String] = ["h3"]
+        alpnProtocols: [String] = ["h3"],
+        idleTimeout: Duration = .seconds(30),
+        handshakeTimeout: Duration = .seconds(10)
     ) {
-        self.host = host
-        self.requestedPort = port
-        self.identitySelector = TLSIdentityCatalog(defaultIdentity: identity)
-        self.alpnProtocols = alpnProtocols
+        self.init(
+            host: host,
+            port: port,
+            identitySelector: TLSIdentityCatalog(defaultIdentity: identity),
+            alpnProtocols: alpnProtocols,
+            idleTimeout: idleTimeout,
+            handshakeTimeout: handshakeTimeout
+        )
     }
 
     /// Creates a portable QUIC v1 server listener with SNI-selecting `identitySelector`.
+    ///
+    /// Timeouts are as for ``init(host:port:identity:alpnProtocols:idleTimeout:handshakeTimeout:)``.
     public init(
         host: String = "127.0.0.1",
         port: UInt16 = 0,
         identitySelector: any TLSIdentitySelector,
-        alpnProtocols: [String] = ["h3"]
+        alpnProtocols: [String] = ["h3"],
+        idleTimeout: Duration = .seconds(30),
+        handshakeTimeout: Duration = .seconds(10)
     ) {
         self.host = host
         self.requestedPort = port
         self.identitySelector = identitySelector
         self.alpnProtocols = alpnProtocols
+        self.idleTimeout = idleTimeout
+        self.handshakeTimeout = handshakeTimeout
     }
 
     /// Binds the UDP socket and begins accepting QUIC v1 connections.
@@ -192,6 +210,8 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                         identitySelector: identitySelector,
                         alpnProtocols: alpnProtocols,
                         admissionTicket: ticket,
+                        idleTimeout: idleTimeout,
+                        handshakeTimeout: handshakeTimeout,
                         sendDatagram: sendToPeer
                     ) { [weak self] in
                         self?.state.withLock { _ = $0.sessions.removeValue(forKey: key) }
@@ -199,6 +219,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                     state.withLock { st in
                         st.sessions[key] = conn
                     }
+                    conn.startIdleTimer()
                     session = conn
                     isNew = true
                 }

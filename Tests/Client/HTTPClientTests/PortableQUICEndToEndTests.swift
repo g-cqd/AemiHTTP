@@ -198,4 +198,33 @@ struct PortableQUICEndToEndTests {
         }
         await fixture.stop()
     }
+
+    /// RFC 9000 §10.1: a connection with no activity for the idle timeout is discarded, so abandoned
+    /// sessions do not accumulate on the server.
+    @Test("The server discards a session that stays idle past its idle timeout")
+    func idleSessionsExpire() async throws {
+        let (identity, certDER) = try Self.makeSelfSignedIdentity()
+        let server = PortableQUICServerTransport(
+            host: "127.0.0.1",
+            port: 0,
+            identity: identity,
+            alpnProtocols: ["h3"],
+            idleTimeout: .milliseconds(300)
+        )
+        _ = try await server.start(admission: nil)
+        let anchors = try TLSTrustAnchors(rootsDER: [certDER])
+        let connection = try await PortableQUICClientDialer(trustAnchors: anchors)
+            .connect(
+                host: "127.0.0.1",
+                port: server.boundPort,
+                alpnProtocols: ["h3"]
+            )
+        #expect(server.activeSessionCount == 1)
+        for _ in 0 ..< TestLivenessBudget.pollCount where server.activeSessionCount > 0 {
+            try await Task.sleep(for: TestLivenessBudget.pollInterval)
+        }
+        #expect(server.activeSessionCount == 0)
+        await connection.close(errorCode: 0)
+        await server.shutdown()
+    }
 }

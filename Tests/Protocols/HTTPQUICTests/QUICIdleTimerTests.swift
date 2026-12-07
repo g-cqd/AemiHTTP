@@ -1,0 +1,47 @@
+import HTTPQUIC
+import Testing
+
+@Suite("QUIC idle timeout and handshake deadline (RFC 9000 §10.1)")
+struct QUICIdleTimerTests {
+    private static let start = ContinuousClock.now
+
+    private static func timer() -> QUICIdleTimer {
+        QUICIdleTimer(idleTimeout: .seconds(30), handshakeTimeout: .seconds(10), now: start)
+    }
+
+    @Test("A handshake that does not finish expires at the handshake deadline")
+    func unfinishedHandshakeExpires() {
+        var timer = Self.timer()
+        timer.recordActivity(at: Self.start + .seconds(9))
+        #expect(!timer.isExpired(at: Self.start + .seconds(9)))
+        #expect(timer.isExpired(at: Self.start + .seconds(10)))
+    }
+
+    @Test("A finished connection expires after the idle timeout without activity")
+    func idleConnectionExpires() {
+        var timer = Self.timer()
+        timer.handshakeCompleted(peerIdleTimeout: nil, at: Self.start + .seconds(1))
+        #expect(!timer.isExpired(at: Self.start + .seconds(30)))
+        #expect(timer.isExpired(at: Self.start + .seconds(31)))
+    }
+
+    @Test("Activity pushes the deadline back")
+    func activityRestartsTheTimer() {
+        var timer = Self.timer()
+        timer.handshakeCompleted(peerIdleTimeout: nil, at: Self.start)
+        timer.recordActivity(at: Self.start + .seconds(25))
+        #expect(!timer.isExpired(at: Self.start + .seconds(54)))
+        #expect(timer.isExpired(at: Self.start + .seconds(55)))
+    }
+
+    @Test("The effective timeout is the smaller advertised one; zero means none (§10.1)")
+    func effectiveTimeout() {
+        #expect(QUICIdleTimer.effective(local: .seconds(30), peer: .seconds(5)) == .seconds(5))
+        #expect(QUICIdleTimer.effective(local: .seconds(30), peer: .seconds(60)) == .seconds(30))
+        #expect(QUICIdleTimer.effective(local: .seconds(30), peer: .zero) == .seconds(30))
+        #expect(QUICIdleTimer.effective(local: .seconds(30), peer: nil) == .seconds(30))
+        var timer = Self.timer()
+        timer.handshakeCompleted(peerIdleTimeout: .seconds(5), at: Self.start)
+        #expect(timer.isExpired(at: Self.start + .seconds(5)))
+    }
+}

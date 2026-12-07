@@ -41,6 +41,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var ledger = QUICStreamLedger(isServer: true, limits: localLimits)
         /// RFC 9000 §8.1: what may be sent before the client's address is validated.
         var amplification = QUICAmplificationLimit()
+        /// RFC 9000 §10.1: when the connection may be discarded for inactivity.
+        var idle: QUICIdleTimer
         var recovery = QUICLossRecovery()
         var negotiatedALPN: String?
         var handshakeComplete = false
@@ -49,6 +51,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     }
 
     let core: Mutex<CoreState>
+    /// The task that discards the connection at its idle deadline.
+    let idleTimer = Mutex<Task<Void, Never>?>(nil)
 
     /// The limits the server advertises in its transport parameters and then enforces.
     static let localLimits = QUICTransportParameters()
@@ -73,6 +77,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         identitySelector: any TLSIdentitySelector,
         alpnProtocols: [String],
         admissionTicket: AdmissionTicket? = nil,
+        idleTimeout: Duration = .seconds(30),
+        handshakeTimeout: Duration = .seconds(10),
         sendDatagram: @escaping @Sendable ([UInt8]) throws -> Void,
         onClose: (@Sendable () -> Void)? = nil
     ) {
@@ -91,6 +97,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var transportParameters = Self.localLimits
         transportParameters.originalDestinationConnectionID = clientOriginalDCID
         transportParameters.initialSourceConnectionID = scid
+        transportParameters.maxIdleTimeoutMs = UInt64(idleTimeout / .milliseconds(1))
         tlsConfig.quicTransportParameters = transportParameters.encode()
 
         let tls = TLSServerConnection(configuration: tlsConfig, identitySelector: identitySelector)
@@ -103,7 +110,12 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 serverSCID: scid,
                 clientSCID: clientSCID,
                 initialClient: initClient,
-                initialServer: initServer
+                initialServer: initServer,
+                idle: QUICIdleTimer(
+                    idleTimeout: idleTimeout,
+                    handshakeTimeout: handshakeTimeout,
+                    now: .now
+                )
             )
         )
     }
@@ -138,7 +150,14 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         await close(with: .closing(after: error))
     }
 
-    private func close(with closeFrame: QUICFrame) async {
+    /// Discards the connection without a word, as an idle timeout does (RFC 9000 §10.1).
+    func discard() async {
+        await close(with: nil)
+    }
+
+    /// Closes the connection, sending `closeFrame` when one is given and 1-RTT keys exist.
+    private func close(with closeFrame: QUICFrame?) async {
+        idleTimer.withLock { $0?.cancel() }
         let bye: [UInt8]? = core.withLock { st in
             guard !st.closed else {
                 return nil
@@ -147,7 +166,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             let boxes = st.streamBoxes.values
             st.streamBoxes.removeAll()
             for box in boxes { box.fail(TransportError.closed) }
-            guard let app = st.appServer else {
+            guard let closeFrame, let app = st.appServer else {
                 return nil
             }
             return try? st.sealApplication([closeFrame], tracking: [], protector: app)
@@ -270,6 +289,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 }
             }
         try releaseHeldDatagrams(validatingAddress: validates)
+        core.withLock { st in st.noteActivity(authenticated: !decoded.isEmpty) }
         try flushControlFrames()
         return DatagramOutcome(
             authenticated: !decoded.isEmpty,
