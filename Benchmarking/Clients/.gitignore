@@ -1,0 +1,9 @@
+# Build products and runs of the client benchmark.
+results/
+clients/rust/target/
+clients/node/node_modules/
+clients/python/.venv/
+clients/erlang/_build/
+clients/swift/.build/
+server/server
+erl_crash.dump

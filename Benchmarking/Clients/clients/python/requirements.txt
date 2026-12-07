@@ -1,0 +1,2 @@
+# httpx with HTTP/2 (h2), for Benchmarking/Clients — installed by run.py into .venv.
+httpx[http2]==0.28.1

@@ -1,0 +1,17 @@
+[package]
+name = "reqwest-bench"
+version = "0.1.0"
+edition = "2021"
+
+# reqwest — Rust's standard HTTP client (hyper + tokio, rustls), under the client benchmark's
+# contract. HTTP/3 is behind reqwest's unstable cfg, so it is not measured.
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
