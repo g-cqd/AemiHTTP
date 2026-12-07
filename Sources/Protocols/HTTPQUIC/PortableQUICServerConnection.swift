@@ -8,7 +8,8 @@ internal import Synchronization
 final class PortableQUICServerConnection: QUICConnection, Sendable {
     let peer: TransportAddress
     let admissionTicket: AdmissionTicket?
-    let sendDatagram: @Sendable ([UInt8]) throws -> Void
+    /// Puts a datagram on the socket; everything goes through ``transmit(_:)`` first (§8.1).
+    let sendToSocket: @Sendable ([UInt8]) throws -> Void
     let onClose: (@Sendable () -> Void)?
     let inboundStream: AsyncStream<any QUICStream>
     let inboundCont: AsyncStream<any QUICStream>.Continuation
@@ -38,6 +39,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
         /// RFC 9000 §2–§4: what the peer may open and send, as advertised in ``localLimits``.
         var ledger = QUICStreamLedger(isServer: true, limits: localLimits)
+        /// RFC 9000 §8.1: what may be sent before the client's address is validated.
+        var amplification = QUICAmplificationLimit()
         var recovery = QUICLossRecovery()
         var negotiatedALPN: String?
         var handshakeComplete = false
@@ -75,7 +78,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     ) {
         self.peer = peer
         self.admissionTicket = admissionTicket
-        self.sendDatagram = sendDatagram
+        self.sendToSocket = sendDatagram
         self.onClose = onClose
         let (s, c) = AsyncStream<any QUICStream>.makeStream()
         self.inboundStream = s
@@ -149,7 +152,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             }
             return try? st.sealApplication([closeFrame], tracking: [], protector: app)
         }
-        if let bye { try? sendDatagram(bye) }
+        if let bye { try? transmit(bye) }
         inboundCont.finish()
         onClose?()
     }
@@ -165,6 +168,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     /// Processes an inbound UDP datagram from this peer.
     // swiftlint:disable:next cyclomatic_complexity
     func handleDatagram(_ datagram: [UInt8]) async throws -> DatagramOutcome {
+        // §8.1: every byte from the address counts, discarded datagrams included.
+        core.withLock { $0.amplification.received(datagram.count) }
         let wasComplete = core.withLock(\.handshakeComplete)
         let snap = core.withLock { st in
             (
@@ -189,6 +194,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         )
 
         var installedNewKeys = false
+        var pass2Packets: [QUICDecodedPacket] = []
         for pkt in decoded {
             switch pkt {
                 case .initial(_, let scid, _, let pn, let frames):
@@ -233,7 +239,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                     st.appClientKeyPhase, st.largestRecvPN
                 )
             }
-            let pass2 = try QUICPacketCodec.decodeDatagram(
+            pass2Packets = try QUICPacketCodec.decodeDatagram(
                 datagram,
                 localCIDLength: snap2.0,
                 initialProtector: nil,
@@ -243,7 +249,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 currentKeyPhase: snap2.4,
                 largestReceived: snap2.5
             )
-            for pkt in pass2 {
+            for pkt in pass2Packets {
                 if case .handshake(_, _, let pn, let frames) = pkt {
                     try await processIfFresh(pn, in: .handshake, frames: frames)
                 }
@@ -253,6 +259,17 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             }
         }
 
+        // §8.1: a Handshake packet from the client proves it owns the address.
+        let validates = (decoded + pass2Packets)
+            .contains { packet in
+                if case .handshake = packet {
+                    true
+                }
+                else {
+                    false
+                }
+            }
+        try releaseHeldDatagrams(validatingAddress: validates)
         try flushControlFrames()
         return DatagramOutcome(
             authenticated: !decoded.isEmpty,

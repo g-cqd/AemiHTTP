@@ -8,12 +8,6 @@ import Testing
 
 @testable import HTTPClient
 
-#if canImport(Darwin)
-    import Darwin
-#elseif canImport(Glibc)
-    import Glibc
-#endif
-
 /// Drives the portable client connection's frame handling directly, as a hostile server would,
 /// without a handshake: the limits under test sit after packet protection.
 @Suite("Portable QUIC client enforces and returns stream and flow-control credit (RFC 9000 §4)")
@@ -144,22 +138,29 @@ struct PortableQUICClientCreditTests {
         await connection.close(errorCode: 0)
     }
 
-    /// Closing twice must not close the descriptor number again: by then it may belong to another
+    /// Closing twice must not close the descriptor again: by then its number may belong to another
     /// socket, and closing that one breaks an unrelated connection (or traps libdispatch).
-    @Test("A second close leaves a descriptor that reused the number untouched")
+    @Test("A second close does not close the descriptor again")
     func closeIsIdempotent() async throws {
-        let connection = try Self.makeConnection()
-        let number = connection.fd
-        await connection.close(errorCode: 0)
-        let other = try PortableQUICClientConnection.openConnectedUDPSocket(
+        let fd = try PortableQUICClientConnection.openConnectedUDPSocket(
             host: "127.0.0.1",
             port: 9
         )
-        defer { _ = PortableQUICClientConnection.closeDescriptor(other) }
-        // Occupy the old number with a live descriptor, as another connection reusing it would.
-        try #require(dup2(other, number) == number)
-        defer { _ = PortableQUICClientConnection.closeDescriptor(number) }
+        let closes = Mutex<[Int32]>([])
+        let connection = PortableQUICClientConnection(
+            host: "127.0.0.1",
+            port: 9,
+            fd: fd,
+            alpnProtocols: ["h3"],
+            anchors: try TLSTrustAnchors(
+                rootsDER: [try PortableQUICEndToEndTests.makeSelfSignedIdentity().certDER]
+            )
+        ) { descriptor in
+            closes.withLock { $0.append(descriptor) }
+            _ = PortableQUICClientConnection.closeDescriptor(descriptor)
+        }
         await connection.close(errorCode: 0)
-        #expect(fcntl(number, F_GETFD) != -1)
+        await connection.close(errorCode: 0)
+        #expect(closes.withLock(\.self) == [fd])
     }
 }

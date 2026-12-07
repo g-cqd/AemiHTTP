@@ -38,9 +38,9 @@ extension PortableQUICClientConnection {
                 cont.yield(Array(buf.prefix(n)))
             }
         }
-        source.setCancelHandler {
+        source.setCancelHandler { [releaseDescriptor] in
             cont.finish()
-            _ = Self.closeDescriptor(sockFD)
+            releaseDescriptor(sockFD)
         }
         source.resume()
         let box = PortableQUICClientReadSource(source)

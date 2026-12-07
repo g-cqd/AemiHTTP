@@ -30,6 +30,8 @@ internal import Synchronization
 final class PortableQUICClientConnection: QUICConnection, Sendable {
     let peer: TransportAddress
     let fd: Int32
+    /// Closes ``fd`` exactly once, when the connection closes; injectable so tests can observe it.
+    let releaseDescriptor: @Sendable (Int32) -> Void
     let alpnProtocols: [String]
     let inboundUniStream: AsyncStream<any QUICStream>
     let inboundUniCont: AsyncStream<any QUICStream>.Continuation
@@ -96,9 +98,11 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         port: UInt16,
         fd: Int32,
         alpnProtocols: [String],
-        anchors: TLSTrustAnchors
+        anchors: TLSTrustAnchors,
+        releaseDescriptor: @escaping @Sendable (Int32) -> Void = { _ = closeDescriptor($0) }
     ) {
         self.peer = TransportAddress(host: host, port: port)
+        self.releaseDescriptor = releaseDescriptor
         self.alpnProtocols = alpnProtocols
         let (uniS, uniC) = AsyncStream<any QUICStream>.makeStream()
         self.inboundUniStream = uniS
@@ -289,7 +293,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         }
         else {
             inboundDatagramCont.finish()
-            _ = Self.closeDescriptor(fd)
+            releaseDescriptor(fd)
         }
         recvLoopTask.withLock { t in
             t?.cancel()

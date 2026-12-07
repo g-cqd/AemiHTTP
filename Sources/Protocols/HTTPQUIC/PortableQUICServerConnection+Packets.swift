@@ -154,7 +154,7 @@ extension PortableQUICServerConnection {
                 }
                 return out
             }
-            for pkt in outboundPackets { try sendDatagram(pkt) }
+            for pkt in outboundPackets { try transmit(pkt) }
         }
     }
 
@@ -166,7 +166,7 @@ extension PortableQUICServerConnection {
                 }
                 return try st.sealApplication([frame], tracking: [frame], protector: app)
             }
-            if let pkt { try sendDatagram(pkt) }
+            if let pkt { try transmit(pkt) }
         }
     }
 
@@ -189,14 +189,23 @@ extension PortableQUICServerConnection {
             guard let pkt else {
                 return
             }
-            try sendDatagram(pkt)
+            try transmit(pkt)
         }
     }
 }
 
 extension PortableQUICServerConnection: PortableQUICConnectionCore {
     func transmit(_ datagram: [UInt8]) throws {
-        try sendDatagram(datagram)
+        let ready = core.withLock { $0.amplification.send(datagram) }
+        for allowed in ready { try sendToSocket(allowed) }
+    }
+
+    /// Sends what the amplification limit held back and now allows; validation lifts the limit.
+    func releaseHeldDatagrams(validatingAddress validates: Bool) throws {
+        let ready = core.withLock { st in
+            validates ? st.amplification.validate() : st.amplification.release()
+        }
+        for allowed in ready { try sendToSocket(allowed) }
     }
 }
 

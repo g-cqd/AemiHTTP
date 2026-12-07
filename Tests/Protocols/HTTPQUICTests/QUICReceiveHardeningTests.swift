@@ -97,13 +97,6 @@ struct QUICReceiveHardeningTests {
         }
     }
 
-    private struct NoHandshake: TLSIdentitySelector {
-        // swiftlint:disable:next unavailable_function
-        func identity(forServerName _: String?) -> any TLSIdentityProvider {
-            preconditionFailure("a datagram that does not authenticate never reaches TLS")
-        }
-    }
-
     @Test("An Initial that does not authenticate is reported as such, so no session is kept")
     func junkInitialAuthenticatesNothing() async throws {
         let dcid = Array(repeating: UInt8(0x11), count: 8)
@@ -169,15 +162,6 @@ struct QUICReceiveHardeningTests {
 
     // MARK: - Acknowledgements and duplicates (RFC 9000 §12.3, §13.2)
 
-    /// Every datagram a connection sent, in order.
-    private final class SentDatagrams: Sendable {
-        let list = Mutex<[[UInt8]]>([])
-
-        deinit {
-            // Holds only the recorded datagrams.
-        }
-    }
-
     /// A server connection with 1-RTT keys in place, recording every datagram it sends.
     private struct OneRTTServer {
         let connection: PortableQUICServerConnection
@@ -206,7 +190,7 @@ struct QUICReceiveHardeningTests {
                 identitySelector: NoHandshake(),
                 alpnProtocols: ["h3"]
             ) { datagram in
-                sent.list.withLock { $0.append(datagram) }
+                sent.record(datagram)
             }
             let serverCID = connection.core.withLock { st in
                 st.appClient = clientKeys

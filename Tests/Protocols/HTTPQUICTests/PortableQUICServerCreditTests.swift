@@ -11,13 +11,6 @@ import Testing
 /// would, without a handshake: the limits under test sit after packet protection.
 @Suite("Portable QUIC server enforces and re-grants stream and flow-control credit (RFC 9000 §4)")
 struct PortableQUICServerCreditTests {
-    private struct NoHandshake: TLSIdentitySelector {
-        // swiftlint:disable:next unavailable_function
-        func identity(forServerName _: String?) -> any TLSIdentityProvider {
-            preconditionFailure("these tests never run a TLS handshake")
-        }
-    }
-
     private static let limits = PortableQUICServerConnection.localLimits
 
     private static func makeConnection() -> PortableQUICServerConnection {
