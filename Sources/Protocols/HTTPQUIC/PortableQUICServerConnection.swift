@@ -69,6 +69,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         peerConnectionID: [UInt8],
         identitySelector: any TLSIdentitySelector,
         alpnProtocols: [String],
+        retry: QUICRetryTokenSealer.Contents? = nil,
         admissionTicket: AdmissionTicket? = nil,
         idleTimeout: Duration = .seconds(30),
         handshakeTimeout: Duration = .seconds(10),
@@ -88,7 +89,11 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         tlsConfig.alpnProtocols = alpnProtocols
         tlsConfig.certificateVerifier = TLSRSACertificateVerifier()
         var transportParameters = Self.localLimits
-        transportParameters.originalDestinationConnectionID = clientOriginalDCID
+        // RFC 9000 §7.3: after a Retry, the client's first Initial went to another ID, and the Retry
+        // came from the one this Initial is addressed to; the client checks both.
+        transportParameters.originalDestinationConnectionID =
+            retry?.originalDestinationConnectionID ?? clientOriginalDCID
+        transportParameters.retrySourceConnectionID = retry?.retrySourceConnectionID
         transportParameters.initialSourceConnectionID = scid
         transportParameters.maxIdleTimeoutMs = UInt64(idleTimeout / .milliseconds(1))
         tlsConfig.quicTransportParameters = transportParameters.encode()
@@ -111,6 +116,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 )
             )
         )
+        // RFC 9000 §8.1: a client that echoed a Retry token proved its address; no limit applies.
+        if retry != nil { core.withLock { _ = $0.amplification.validate() } }
         startTimers()
     }
 

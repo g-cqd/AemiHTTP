@@ -18,6 +18,8 @@ public enum QUICTransportErrorCode: UInt64, Sendable, Equatable {
     case transportParameter = 0x08
     /// The peer violated the protocol in a way no more specific code covers.
     case protocolViolation = 0x0A
+    /// The client's Initial carried a Retry token the server cannot accept (RFC 9000 §8.1.3).
+    case invalidToken = 0x0B
     /// The peer sent more CRYPTO data than the receiver buffers (RFC 9000 §7.5).
     case cryptoBufferExceeded = 0x0D
 }

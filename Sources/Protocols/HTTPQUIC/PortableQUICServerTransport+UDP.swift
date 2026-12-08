@@ -76,13 +76,17 @@ extension PortableQUICServerTransport {
         return (sock, realizedPort)
     }
 
-    /// An Initial packet refusing the connection with CONNECTION_REFUSED (RFC 9000 §5.2.2), sealed
+    /// An Initial packet refusing the connection with `code` (RFC 9000 §5.2.2, §8.1.3), sealed
     /// with the Initial keys the client's Destination Connection ID derives (RFC 9001 §5.2).
-    static func refusal(clientDCID: [UInt8], peerConnectionID: [UInt8]) -> [UInt8]? {
+    static func refusal(
+        clientDCID: [UInt8],
+        peerConnectionID: [UInt8],
+        code: QUICTransportErrorCode = .connectionRefused
+    ) -> [UInt8]? {
         let keys = QUICPacketProtection.initialProtectors(destinationConnectionID: clientDCID)
         let close = QUICFrame.connectionClose(
             isApplication: false,
-            errorCode: QUICTransportErrorCode.connectionRefused.rawValue,
+            errorCode: code.rawValue,
             frameType: 0,
             reason: ""
         )

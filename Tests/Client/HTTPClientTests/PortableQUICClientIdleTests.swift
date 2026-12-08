@@ -1,8 +1,4 @@
-import HTTPTLS
-// swift-format sorts case-sensitively, SwiftLint does not; they disagree on this pair.
-// swiftlint:disable:next sorted_imports
 import HTTPTestSupport
-import HTTPTransport
 import Synchronization
 import Testing
 
@@ -40,30 +36,11 @@ struct PortableQUICClientIdleTests {
         clientIdle: Duration,
         serverIdle: Duration
     ) async throws -> Discarded {
-        let (identity, certDER) = try PortableQUICEndToEndTests.makeSelfSignedIdentity()
-        let server = PortableQUICServerTransport(
-            host: "127.0.0.1",
-            port: 0,
-            identity: identity,
-            alpnProtocols: ["h3"],
-            idleTimeout: serverIdle
-        )
-        let accepted = try await server.start(admission: nil)
+        let server = try await PortableQUICLoopback.start(idleTimeout: serverIdle)
         defer { Task { await server.shutdown() } }
-        let connection = PortableQUICClientConnection(
-            host: "127.0.0.1",
-            port: server.boundPort,
-            fd: try PortableQUICClientConnection.openConnectedUDPSocket(
-                host: "127.0.0.1",
-                port: server.boundPort
-            ),
-            alpnProtocols: ["h3"],
-            anchors: try TLSTrustAnchors(rootsDER: [certDER]),
-            idleTimeout: clientIdle
-        )
-        try await connection.performHandshake(timeout: .seconds(10))
+        let connection = try await server.connect(idleTimeout: clientIdle)
         let start = ContinuousClock.now
-        var serverSide = accepted.makeAsyncIterator()
+        var serverSide = server.accepted.makeAsyncIterator()
         let serverConnection = try #require(
             await serverSide.next() as? PortableQUICServerConnection)
         async let clientEnd = time(since: start) { connection.core.withLock(\.closed) }

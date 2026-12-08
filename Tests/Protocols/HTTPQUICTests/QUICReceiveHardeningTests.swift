@@ -61,9 +61,10 @@ struct QUICReceiveHardeningTests {
 
     // MARK: - New sessions (RFC 9000 §7.2, §14.1, §17.2)
 
-    /// A client Initial: long header, type 0, QUIC v1, then the connection IDs and padding.
+    /// A client Initial: long header, type 0, QUIC v1, the connection IDs, a token of fewer than
+    /// 64 bytes (a one-byte length), then padding.
     private static func initial(
-        dcid: [UInt8], scid: [UInt8], size: Int, version: UInt32 = 1
+        dcid: [UInt8], scid: [UInt8], size: Int, version: UInt32 = 1, token: [UInt8] = []
     ) -> [UInt8] {
         var bytes: [UInt8] = [0xC3]
         bytes += withUnsafeBytes(of: version.bigEndian, Array.init)
@@ -71,6 +72,8 @@ struct QUICReceiveHardeningTests {
         bytes += dcid
         bytes.append(UInt8(scid.count))
         bytes += scid
+        bytes.append(UInt8(token.count))
+        bytes += token
         while bytes.count < size { bytes.append(UInt8(truncatingIfNeeded: bytes.count &* 31)) }
         return bytes
     }
@@ -79,21 +82,31 @@ struct QUICReceiveHardeningTests {
     func newSessionAdmission() {
         let dcid = Array(repeating: UInt8(0x11), count: 8)
         let scid = Array(repeating: UInt8(0x22), count: 4)
-        let accepted = PortableQUICServerTransport.acceptableNewInitial(
-            Self.initial(dcid: dcid, scid: scid, size: 1_200)
+        let accepted = QUICPacketCodec.newInitial(
+            in: Self.initial(dcid: dcid, scid: scid, size: 1_200)
         )
-        #expect(accepted?.dcid == dcid)
-        #expect(accepted?.scid == scid)
+        #expect(accepted?.destinationConnectionID == dcid)
+        #expect(accepted?.sourceConnectionID == scid)
+        #expect(accepted?.token.isEmpty == true)
+        let token = Array(repeating: UInt8(0x33), count: 40)
+        let echoed = QUICPacketCodec.newInitial(
+            in: Self.initial(dcid: dcid, scid: scid, size: 1_200, token: token)
+        )
+        #expect(echoed?.token == token)
+        // A token length running past the datagram (two-byte varint 0x7FFF).
+        var overlong = Self.initial(dcid: dcid, scid: scid, size: 1_200)
+        overlong.replaceSubrange(19 ..< 20, with: [0x7F, 0xFF])
         let rejected: [[UInt8]] = [
             Self.initial(dcid: dcid, scid: scid, size: 1_199),
             Self.initial(dcid: Array(repeating: 1, count: 7), scid: scid, size: 1_200),
             Self.initial(dcid: Array(repeating: 1, count: 21), scid: scid, size: 1_200),
             Self.initial(dcid: dcid, scid: Array(repeating: 2, count: 21), size: 1_200),
             Self.initial(dcid: dcid, scid: scid, size: 1_200, version: 2),
-            [0x40] + Array(repeating: 0, count: 1_300)
+            [0x40] + Array(repeating: 0, count: 1_300),
+            overlong
         ]
         for datagram in rejected {
-            #expect(PortableQUICServerTransport.acceptableNewInitial(datagram) == nil)
+            #expect(QUICPacketCodec.newInitial(in: datagram) == nil)
         }
     }
 

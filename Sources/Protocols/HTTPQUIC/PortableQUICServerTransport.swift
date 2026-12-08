@@ -32,6 +32,9 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
     private let alpnProtocols: [String]
     private let idleTimeout: Duration
     private let handshakeTimeout: Duration
+    private let addressValidation: QUICAddressValidation
+    /// Seals this listener's Retry tokens under a key that never leaves it.
+    private let retryTokens = QUICRetryTokenSealer()
 
     private struct PeerKey: Hashable, Sendable {
         let addrBytes: [UInt8]
@@ -64,13 +67,15 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
     ///
     /// It negotiates `alpnProtocols` (default `["h3"]`). A session idle for `idleTimeout` (RFC 9000
     /// §10.1), or whose handshake is not done within `handshakeTimeout`, is discarded.
+    /// `addressValidation` says when a new client must first answer a Retry (§8.1.2).
     public convenience init(
         host: String = "127.0.0.1",
         port: UInt16 = 0,
         identity: any TLSIdentityProvider,
         alpnProtocols: [String] = ["h3"],
         idleTimeout: Duration = .seconds(30),
-        handshakeTimeout: Duration = .seconds(10)
+        handshakeTimeout: Duration = .seconds(10),
+        addressValidation: QUICAddressValidation = .never
     ) {
         self.init(
             host: host,
@@ -78,20 +83,23 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
             identitySelector: TLSIdentityCatalog(defaultIdentity: identity),
             alpnProtocols: alpnProtocols,
             idleTimeout: idleTimeout,
-            handshakeTimeout: handshakeTimeout
+            handshakeTimeout: handshakeTimeout,
+            addressValidation: addressValidation
         )
     }
 
     /// Creates a portable QUIC v1 server listener with SNI-selecting `identitySelector`.
     ///
-    /// Timeouts are as for ``init(host:port:identity:alpnProtocols:idleTimeout:handshakeTimeout:)``.
+    /// Timeouts and address validation are as for
+    /// ``init(host:port:identity:alpnProtocols:idleTimeout:handshakeTimeout:addressValidation:)``.
     public init(
         host: String = "127.0.0.1",
         port: UInt16 = 0,
         identitySelector: any TLSIdentitySelector,
         alpnProtocols: [String] = ["h3"],
         idleTimeout: Duration = .seconds(30),
-        handshakeTimeout: Duration = .seconds(10)
+        handshakeTimeout: Duration = .seconds(10),
+        addressValidation: QUICAddressValidation = .never
     ) {
         self.host = host
         self.requestedPort = port
@@ -99,6 +107,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
         self.alpnProtocols = alpnProtocols
         self.idleTimeout = idleTimeout
         self.handshakeTimeout = handshakeTimeout
+        self.addressValidation = addressValidation
     }
 
     /// Binds the UDP socket and begins accepting QUIC v1 connections.
@@ -179,9 +188,24 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                     isNew = false
                 }
                 else {
-                    guard let (clientDCID, peerConnectionID) = Self.acceptableNewInitial(dgram)
-                    else {
+                    guard let initial = QUICPacketCodec.newInitial(in: dgram) else {
                         continue
+                    }
+                    let clientDCID = initial.destinationConnectionID
+                    let peerConnectionID = initial.sourceConnectionID
+                    // Address validation comes first: admission counts by source address, which
+                    // only a validated client is known to own.
+                    let retry: QUICRetryTokenSealer.Contents?
+                    switch validateAddress(of: initial, from: peerBytes) {
+                        case .open(let contents):
+                            retry = contents
+                        case .reply(let answer):
+                            _ = try? gate.withOpen { fd in
+                                try Self.sendUDP(fd: fd, bytes: answer, to: peerBytes)
+                            }
+                            continue
+                        case .drop:
+                            continue
                     }
 
                     // Enforce admission BEFORE allocating TLS/QUIC state (CWE-400 / audit F8).
@@ -221,6 +245,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                         peerConnectionID: peerConnectionID,
                         identitySelector: identitySelector,
                         alpnProtocols: alpnProtocols,
+                        retry: retry,
                         admissionTicket: ticket,
                         idleTimeout: idleTimeout,
                         handshakeTimeout: handshakeTimeout,
@@ -260,27 +285,60 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
         return stream
     }
 
-    /// The connection IDs of a datagram that may open a session, or `nil` to ignore it.
+    /// What a new Initial gets before any state is kept for it.
+    enum AddressCheck {
+        /// Opens a session; `contents` are those of the Retry token it echoed, if any.
+        case open(QUICRetryTokenSealer.Contents?)
+        /// Answers with this datagram (a Retry, or an INVALID_TOKEN close) and keeps nothing.
+        case reply([UInt8])
+        /// Ignores the Initial: no answer could be built.
+        case drop
+    }
+
+    /// Validates the address of a new client per the listener's policy (RFC 9000 §8.1.2, §8.1.3).
     ///
-    /// Only a QUIC v1 Initial in a datagram of at least 1,200 bytes (RFC 9000 §14.1), with a
-    /// destination ID of 8 to 20 bytes (§7.2) and a source ID of at most 20 (§17.2), opens one.
-    static func acceptableNewInitial(_ datagram: [UInt8]) -> (dcid: [UInt8], scid: [UInt8])? {
-        guard datagram.count >= 1_200, datagram[0] & 0xF0 == 0xC0,
-            datagram[1 ..< 5].elementsEqual([0, 0, 0, 1])
+    /// A token this listener issued opens a session when it is current and the Initial goes to the
+    /// Retry's connection ID; otherwise the client is told INVALID_TOKEN. A token it did not issue
+    /// counts as none.
+    func validateAddress(
+        of initial: QUICPacketCodec.NewInitial,
+        from peer: [UInt8]
+    ) -> AddressCheck {
+        if !initial.token.isEmpty {
+            switch retryTokens.open(initial.token, from: peer) {
+                case .valid(let contents)
+                where contents.retrySourceConnectionID == initial.destinationConnectionID:
+                    return .open(contents)
+                case .valid, .expired:
+                    let refusal = Self.refusal(
+                        clientDCID: initial.destinationConnectionID,
+                        peerConnectionID: initial.sourceConnectionID,
+                        code: .invalidToken
+                    )
+                    return refusal.map(AddressCheck.reply) ?? .drop
+                case .unrecognized:
+                    break
+            }
+        }
+        guard addressValidation.requiresRetry(sessions: activeSessionCount) else {
+            return .open(nil)
+        }
+        let retrySCID = Array(TLSSystemEntropy().serverRandom().prefix(8))
+        let contents = QUICRetryTokenSealer.Contents(
+            originalDestinationConnectionID: initial.destinationConnectionID,
+            retrySourceConnectionID: retrySCID
+        )
+        guard let token = retryTokens.seal(contents, for: peer),
+            let retry = try? QUICPacketCodec.encodeRetry(
+                dcid: initial.sourceConnectionID,
+                scid: retrySCID,
+                token: token,
+                originalDestinationConnectionID: initial.destinationConnectionID
+            )
         else {
-            return nil
+            return .drop
         }
-        let dcidLength = Int(datagram[5])
-        guard (8 ... 20).contains(dcidLength) else {
-            return nil
-        }
-        let scidLength = Int(datagram[6 + dcidLength])
-        guard scidLength <= 20 else {
-            return nil
-        }
-        let dcid = Array(datagram[6 ..< 6 + dcidLength])
-        let scidStart = 7 + dcidLength
-        return (dcid, Array(datagram[scidStart ..< scidStart + scidLength]))
+        return .reply(retry)
     }
 
     /// Stops accepting datagrams and closes the bound UDP socket and active sessions.

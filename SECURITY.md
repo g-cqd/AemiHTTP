@@ -101,6 +101,7 @@ CVE references name the published vulnerability class each row defends against (
 | Every handshake flight and HANDSHAKE_DONE is tracked by loss recovery and resent on the probe timeout, in each space with data in flight | RFC 9002 §6.2; RFC 9001 §4.9 | `PortableQUICSendState.sealCryptoFlights`, `QUICLossRecovery.onLossDetectionTimeout`; `PortableQUICHandshakeLossTests` |
 | Idle timeout (at least three probe timeouts) and handshake deadline discard abandoned sessions, on the server and the client alike; each end adopts the shorter advertised timeout | RFC 9000 §10.1 | `QUICIdleTimer`, `PortableQUICConnectionCore.startIdleTimer`; `QUICIdleTimerTests`, `PortableQUICEndToEndTests.idleSessionsExpire`, `PortableQUICClientIdleTests` |
 | A client's handshake is confirmed only by HANDSHAKE_DONE; until then it arms no 1-RTT probe timeout | RFC 9001 §4.1.2; RFC 9002 §6.2.1 | `PortableQUICTransportState.handshakeConfirmed`; `PortableQUICHandshakeLossTests.lostHandshakeDone` |
+| With `addressValidation` on, a new client gets a Retry and no state until it echoes the token: AES-256-GCM, per-listener key, bound to its address, expiring after 10 s; a stale or misdirected token gets INVALID_TOKEN; validation precedes admission | RFC 9000 §8.1.2, §8.1.3, §7.3 | `QUICRetryTokenSealer`, `PortableQUICServerTransport.validateAddress`; `QUICRetryTokenTests`, `QUICServerAddressValidationTests`, `PortableQUICRetryTests` |
 | The PATH_CHALLENGE frames of one packet are answered in one packet | RFC 9000 §8.2.2 | `PortableQUICConnectionCore.answer`; `PortableQUICPathChallengeTests` |
 | HTTP/3 request streams have read deadlines, so a slow or silent peer cannot hold a request open | CVE-2026-88878 class (read timeouts not applied to the HTTP/3 request path) | `HTTP3StreamDeadlines`; `HTTPServerHTTP3DeadlineTests` |
 | ACK-only packets are not retained by loss recovery | CVE-2026-63075 class | `PortableQUICSendState.sealControlPacket` |
@@ -215,7 +216,7 @@ These are **not yet enforced** — do not rely on them until the referenced mile
 
 | Gap | Attack | Plan |
 |---|---|---|
-| **QUIC**: no Retry / address-validation token | spoofed-source Initial floods hold half-open state until the handshake deadline | Retry with stateless tokens (RFC 9000 §8.1.2) |
+| **QUIC**: Retry is opt-in (`addressValidation`), and no NEW_TOKEN is issued | with Retry off, spoofed-source Initial floods hold half-open state until the handshake deadline | enable `.aboveSessions(n)` where floods are expected; NEW_TOKEN (RFC 9000 §8.1.3) |
 | **transport(portableTLS)**: the blocking accept loop still `usleep`s its `EMFILE`/`ENFILE` back-off inline | FD-pressure latency on that backbone only | give it the timer-based re-arm the kqueue/epoll loops already have (`PortableTLSTransport.swift`, the last remaining inline `usleep`) |
 
 > Resolved since the first review (now implemented): the kqueue parked-continuation leak — T-F7,
