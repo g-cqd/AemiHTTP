@@ -67,4 +67,15 @@ struct QUICReceivedPacketsTests {
         let inserted7 = received.insert(999)
         #expect(inserted7)
     }
+
+    @Test("containsAll is true only when no number of the range is missing")
+    func containsAllRanges() {
+        var received = QUICReceivedPackets()
+        for number: UInt64 in [1, 2, 3, 6] { _ = received.insert(number) }
+        #expect(received.containsAll(1 ... 3))
+        #expect(received.containsAll(6 ... 6))
+        #expect(!received.containsAll(3 ... 4))
+        #expect(!received.containsAll(0 ... 1))
+        #expect(!received.containsAll(4 ... 5))
+    }
 }

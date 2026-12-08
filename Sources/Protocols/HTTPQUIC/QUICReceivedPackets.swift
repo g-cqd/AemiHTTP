@@ -59,6 +59,16 @@ public struct QUICReceivedPackets: Sendable, Equatable {
         return true
     }
 
+    /// Whether every packet number in `range` was received (numbers below what is still tracked
+    /// count as received).
+    public func containsAll(_ range: ClosedRange<UInt64>) -> Bool {
+        guard range.upperBound >= floor else {
+            return true
+        }
+        let lower = max(range.lowerBound, floor)
+        return ranges.contains { $0.lowerBound <= lower && range.upperBound <= $0.upperBound }
+    }
+
     /// The ACK frame reporting every tracked range, or `nil` before anything was received.
     public func ackFrame(delay: UInt64 = 0) -> QUICFrame? {
         guard let first = ranges.first else {

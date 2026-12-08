@@ -132,9 +132,10 @@ extension PortableQUICSendState {
         if eliciting { ackNeeded[space] = true }
         if space == .application {
             ackSchedule.received(
+                number,
                 isAckEliciting: eliciting,
-                inOrder: previousLargest.map { number == $0 + 1 } ?? true,
                 isLargest: previousLargest.map { number > $0 } ?? true,
+                received: record,
                 at: .now
             )
         }

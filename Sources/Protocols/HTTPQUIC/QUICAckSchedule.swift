@@ -3,8 +3,9 @@
 //  HTTPQUIC
 //
 //  RFC 9000 §13.2: when a receiver owes the peer an ACK for 1-RTT packets. An ACK is sent at once
-//  after every second ack-eliciting packet and for one that arrives out of order; otherwise it may
-//  wait up to max_ack_delay, which lets it ride on the response instead of costing a datagram.
+//  after every second ack-eliciting packet, and for an ack-eliciting packet below the largest one
+//  received or after a gap since it (§13.2.1); otherwise it may wait up to max_ack_delay, which
+//  lets it ride on the response instead of costing a datagram.
 //
 
 /// When the ACK for the application packet number space is due.
@@ -19,20 +20,22 @@ public struct QUICAckSchedule: Sendable, Equatable {
     private var pending = 0
     private var immediate = false
     private var largestReceivedAt: ContinuousClock.Instant?
+    private var largestAckEliciting: UInt64?
 
     /// Creates a schedule that lets an ACK wait at most `maxAckDelay`.
     public init(maxAckDelay: Duration) {
         self.maxAckDelay = maxAckDelay
     }
 
-    /// Records a packet received at `now`.
+    /// Records packet `number`, already inserted in `received`, arriving at `now`.
     ///
-    /// `inOrder` means it was the next number after the largest received; `isLargest` that it is the
-    /// largest received so far, which the ACK Delay field is measured from.
+    /// `isLargest` means it is the largest packet received so far, which the ACK Delay field is
+    /// measured from.
     public mutating func received(
+        _ number: UInt64,
         isAckEliciting: Bool,
-        inOrder: Bool,
         isLargest: Bool,
+        received: QUICReceivedPackets,
         at now: ContinuousClock.Instant
     ) {
         if isLargest { largestReceivedAt = now }
@@ -40,12 +43,24 @@ public struct QUICAckSchedule: Sendable, Equatable {
             return
         }
         pending += 1
-        if !inOrder || pending >= Self.packetThreshold {
+        if isOutOfOrder(number, received: received) || pending >= Self.packetThreshold {
             immediate = true
         }
         else if deadline == nil {
             deadline = now + maxAckDelay
         }
+        largestAckEliciting = max(largestAckEliciting ?? number, number)
+    }
+
+    /// §13.2.1: below the largest ack-eliciting packet, or past it with a packet missing between.
+    private func isOutOfOrder(_ number: UInt64, received: QUICReceivedPackets) -> Bool {
+        guard let largest = largestAckEliciting else {
+            return false
+        }
+        guard number > largest else {
+            return true
+        }
+        return number > largest + 1 && !received.containsAll(largest + 1 ... number - 1)
     }
 
     /// Whether the owed ACK must be sent at `now`.
