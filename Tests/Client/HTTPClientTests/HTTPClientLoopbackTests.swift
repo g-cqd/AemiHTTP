@@ -29,15 +29,38 @@ struct HTTPClientLoopbackTests {
         }
     }
 
+    /// Holds `/held` responses until released, so a test can line requests up first.
+    private final class ResponseHold: Sendable {
+        private let released = Mutex(false)
+
+        func release() {
+            released.withLock { $0 = true }
+        }
+
+        func wait() async {
+            while !released.withLock(\.self) {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
+        deinit {
+            // Nothing to release beyond ARC.
+        }
+    }
+
     private static let payload = Array(String(repeating: "documentation ", count: 4_000).utf8)
 
-    private static func responder(peers: PeerPorts) -> ClosureResponder {
+    private static func responder(peers: PeerPorts, hold: ResponseHold?) -> ClosureResponder {
         ClosureResponder { request, _, context in
             if let port = context.connection.peer?.port {
                 peers.ports.withLock { _ = $0.insert(port) }
             }
             if request.path == "/slow" {
                 try? await Task.sleep(for: .seconds(5))
+            }
+            if request.path == "/held" {
+                await hold?.wait()
+                return route("/hello")
             }
             return route(request.path)
         }
@@ -83,6 +106,7 @@ struct HTTPClientLoopbackTests {
     }
 
     private static func withServer(
+        hold: ResponseHold? = nil,
         _ body: @Sendable (UInt16, PeerPorts) async throws -> Void
     ) async throws {
         #if canImport(Darwin)
@@ -99,7 +123,10 @@ struct HTTPClientLoopbackTests {
                 eventLoopCount: 1
             )
         )
-        let server = HTTPServer(transport: transport, responder: responder(peers: peers))
+        let server = HTTPServer(
+            transport: transport,
+            responder: responder(peers: peers, hold: hold)
+        )
         let runTask = Task { try? await server.run() }
         var port: UInt16 = 0
         for _ in 0 ..< TestLivenessBudget.pollCount where port == 0 {
@@ -142,14 +169,17 @@ struct HTTPClientLoopbackTests {
             var configuration = HTTPClientConfiguration()
             configuration.maxConnectionsPerHost = 3
             let client = HTTPClient(configuration: configuration)
-            try await withThrowingTaskGroup(of: Int.self) { group in
+            try await withThrowingTaskGroup(of: HTTPClientResponse.self) { group in
                 for _ in 0 ..< 30 {
                     group.addTask {
-                        try await client.get("http://127.0.0.1:\(port)/hello").body.count
+                        try await client.get("http://127.0.0.1:\(port)/hello")
                     }
                 }
-                for try await count in group {
-                    #expect(count == 5)
+                for try await response in group {
+                    #expect(
+                        response.status == .ok && response.body == Array("hello".utf8),
+                        "status \(response.status), headers \(response.headerFields), body \(response.body)"
+                    )
                 }
             }
             #expect(peers.ports.withLock(\.count) <= 3)
@@ -163,17 +193,29 @@ struct HTTPClientLoopbackTests {
         // the connection and woke a waiter that then opened, and handshook, a new one. With 8
         // connections allowed and 1 idle slot, 80 concurrent requests opened ~70 connections; the
         // idle limit should only bound connections nobody is waiting for.
-        try await Self.withServer { port, peers in
+        //
+        // The server holds every response until all 72 requests beyond the 8 connections wait in the
+        // pool, so each release meets a waiter. Without the hold, a loaded machine starts the tasks
+        // late enough that a release can find nobody waiting, and closing it is then correct.
+        let hold = ResponseHold()
+        try await Self.withServer(hold: hold) { port, peers in
             var configuration = HTTPClientConfiguration()
             configuration.maxConnectionsPerHost = 8
             configuration.maxIdleConnectionsPerHost = 1
             let client = HTTPClient(configuration: configuration)
+            let origin = try HTTPOrigin(scheme: "http", authority: "127.0.0.1:\(port)")
             try await withThrowingTaskGroup(of: Int.self) { group in
                 for _ in 0 ..< 80 {
                     group.addTask {
-                        try await client.get("http://127.0.0.1:\(port)/hello").body.count
+                        try await client.get("http://127.0.0.1:\(port)/held").body.count
                     }
                 }
+                for _ in 0 ..< TestLivenessBudget.pollCount
+                where client.pool.waitingRequests(for: origin) < 72 {
+                    try await Task.sleep(for: TestLivenessBudget.pollInterval)
+                }
+                #expect(client.pool.waitingRequests(for: origin) == 72)
+                hold.release()
                 for try await count in group {
                     #expect(count == 5)
                 }

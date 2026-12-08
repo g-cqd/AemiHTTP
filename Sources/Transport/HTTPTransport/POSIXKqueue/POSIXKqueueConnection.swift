@@ -38,6 +38,9 @@ public final class POSIXKqueueConnection: TransportConnection {
     public var preferredTaskExecutor: (any TaskExecutor)? { eventLoop }
 
     let descriptor: Int32
+    /// Every syscall and readiness registration on ``descriptor`` goes through the gate, so none can
+    /// reach the number once ``closeDescriptor()`` released it (CWE-672; `DescriptorReuseTests`).
+    let gate: DescriptorGate
     let eventLoop: KqueueEventLoop
     private let isClosed = Atomic<Bool>(false)
     /// A reusable receive buffer, overwritten each read, so the hot read path allocates no fresh chunk
@@ -59,12 +62,6 @@ public final class POSIXKqueueConnection: TransportConnection {
     /// delays a send.
     let sendOwner = DirectionOwner<Void>()
 
-    enum WriteOutcome {
-        case done
-        case wouldBlock(offset: Int)
-        case failed(errno: Int32)
-    }
-
     /// Wraps an accepted, non-blocking socket descriptor watched by `eventLoop`.
     init(
         id: TransportConnectionID,
@@ -76,6 +73,7 @@ public final class POSIXKqueueConnection: TransportConnection {
         self.id = id
         self.peer = peer
         self.descriptor = descriptor
+        self.gate = DescriptorGate(descriptor)
         self.eventLoop = eventLoop
         self.admissionTicket = admissionTicket
     }
@@ -231,17 +229,23 @@ public final class POSIXKqueueConnection: TransportConnection {
             // buffer is sized by ``ReceiveScratch`` immediately before the call and is valid for
             // exactly `raw.count` octets; it does not escape this closure.
             try unsafe buffer.read(ceiling: maxLength) { raw -> Int in
-                while true {
-                    let count = unsafe read(descriptor, raw.baseAddress, raw.count)
-                    if count >= 0 {
-                        return count
+                let count = try gate.withOpen { descriptor throws(TransportError) -> Int in
+                    while true {
+                        let count = unsafe read(descriptor, raw.baseAddress, raw.count)
+                        if count >= 0 {
+                            return count
+                        }
+                        if errno == EINTR { continue }
+                        if errno == EAGAIN || errno == EWOULDBLOCK {
+                            return Self.wouldBlock
+                        }
+                        throw TransportError.ioFailed("read errno \(errno)")
                     }
-                    if errno == EINTR { continue }
-                    if errno == EAGAIN || errno == EWOULDBLOCK {
-                        return Self.wouldBlock
-                    }
-                    throw TransportError.ioFailed("read errno \(errno)")
                 }
+                guard let count else {
+                    throw TransportError.closed
+                }
+                return count
             }
         }
         return count == Self.wouldBlock ? nil : count
@@ -268,18 +272,22 @@ public final class POSIXKqueueConnection: TransportConnection {
     /// spurious `EAGAIN` wakeup — and fails `once` without touching the descriptor when the
     /// registration itself is refused (the descriptor was closed by a concurrent cancel).
     private func armScratchRead(maxLength: Int, into once: OnceResumer<Int>) {
-        let registered = eventLoop.waitReadable(descriptor) { [self] in
-            do {
-                guard let bytesRead = try readScratchNow(maxLength: maxLength) else {
-                    armScratchRead(maxLength: maxLength, into: once)  // spurious wakeup — re-arm
-                    return
+        let registered =
+            gate.withOpen { descriptor in
+                eventLoop.waitReadable(descriptor) { [self] in
+                    do {
+                        guard let bytesRead = try readScratchNow(maxLength: maxLength) else {
+                            // Spurious wakeup — re-arm.
+                            armScratchRead(maxLength: maxLength, into: once)
+                            return
+                        }
+                        once.resume(returning: bytesRead)  // 0 == EOF (a zero-length read)
+                    }
+                    catch {
+                        once.resume(throwing: error)
+                    }
                 }
-                once.resume(returning: bytesRead)  // 0 == EOF (a zero-length read)
-            }
-            catch {
-                once.resume(throwing: error)
-            }
-        }
+            } ?? false
         if !registered {
             once.resume(throwing: TransportError.closed)
         }
@@ -291,7 +299,7 @@ public final class POSIXKqueueConnection: TransportConnection {
     /// partial-write retry (audit F-03) — so a second sender queues behind it rather than displacing
     /// its continuation and stranding a half-written response.
     public func send(_ bytes: [UInt8]) async throws {
-        let descriptor = self.descriptor
+        let gate = self.gate
         let eventLoop = self.eventLoop
         try await sendOwner.withOwnership { once in
             try await unsafe withUnsafeThrowingContinuation {
@@ -302,7 +310,7 @@ public final class POSIXKqueueConnection: TransportConnection {
                 Self.writeRemaining(
                     bytes: bytes,
                     offset: 0,
-                    descriptor: descriptor,
+                    gate: gate,
                     eventLoop: eventLoop,
                     once: once
                 )
@@ -321,7 +329,7 @@ public final class POSIXKqueueConnection: TransportConnection {
             try await send(head)
             return
         }
-        let descriptor = self.descriptor
+        let gate = self.gate
         let eventLoop = self.eventLoop
         try await sendOwner.withOwnership { once in
             try await unsafe withUnsafeThrowingContinuation {
@@ -333,7 +341,7 @@ public final class POSIXKqueueConnection: TransportConnection {
                     head: head,
                     body: body,
                     offset: 0,
-                    descriptor: descriptor,
+                    gate: gate,
                     eventLoop: eventLoop,
                     once: once
                 )
@@ -386,7 +394,7 @@ public final class POSIXKqueueConnection: TransportConnection {
         guard length > 0 else {
             return
         }
-        let socket = self.descriptor
+        let gate = self.gate
         let eventLoop = self.eventLoop
         try await sendOwner.withOwnership { once in
             try await unsafe withUnsafeThrowingContinuation {
@@ -398,7 +406,7 @@ public final class POSIXKqueueConnection: TransportConnection {
                     file: file,
                     offset: offset,
                     remaining: length,
-                    socket: socket,
+                    gate: gate,
                     eventLoop: eventLoop,
                     once: once
                 )
@@ -421,6 +429,8 @@ public final class POSIXKqueueConnection: TransportConnection {
         guard !isClosed.exchange(true, ordering: .acquiringAndReleasing) else {
             return
         }
+        // Waits out a syscall in flight, then refuses every later one: only then may the number go.
+        _ = gate.seal()
         eventLoop.closeDescriptor(descriptor)
     }
 
@@ -429,182 +439,4 @@ public final class POSIXKqueueConnection: TransportConnection {
     /// Never a byte count — `read(2)` keeps those `>= 0` — so it means: re-arm readability rather
     /// than fail (audit T-F3).
     private static let wouldBlock = -1
-
-    /// One event-driven `sendfile(2)` pump step: send as much of the remaining span as the socket
-    /// buffer takes, re-arming on writability for the rest (Darwin semantics: `-1`/`EAGAIN` with the
-    /// partial count in `len`; `EINTR` likewise reports the progress made).
-    private static func sendFileRemaining(
-        file: Int32,
-        offset: Int,
-        remaining: Int,
-        socket: Int32,
-        eventLoop: KqueueEventLoop,
-        once: OnceResumer<Void>
-    ) {
-        var offset = offset
-        var remaining = remaining
-        while remaining > 0 {
-            var span = off_t(remaining)
-            let result = unsafe sendfile(file, socket, off_t(offset), &span, nil, 0)
-            offset += Int(span)
-            remaining -= Int(span)
-            if result == 0 {
-                continue  // the whole requested span was sent; the loop condition exits
-            }
-            if errno == EINTR {
-                continue  // interrupted after `span` octets — retry the rest (audit T-F3)
-            }
-            if errno == EAGAIN || errno == EWOULDBLOCK {
-                // Immutable copies for the @Sendable re-arm closure.
-                let nextOffset = offset
-                let nextRemaining = remaining
-                let registered = eventLoop.waitWritable(socket) {
-                    sendFileRemaining(
-                        file: file,
-                        offset: nextOffset,
-                        remaining: nextRemaining,
-                        socket: socket,
-                        eventLoop: eventLoop,
-                        once: once
-                    )
-                }
-                if !registered {
-                    // See ``writeRemaining``: never park behind a refused registration.
-                    once.resume(throwing: TransportError.closed)
-                }
-                return
-            }
-            once.resume(throwing: TransportError.ioFailed("sendfile errno \(errno)"))
-            return
-        }
-        once.resume(returning: ())
-    }
-
-    private static func writeRemaining(
-        bytes: [UInt8],
-        offset: Int,
-        descriptor: Int32,
-        eventLoop: KqueueEventLoop,
-        once: OnceResumer<Void>
-    ) {
-        var offset = offset
-        let outcome: WriteOutcome = bytes.withUnsafeBytes { raw in
-            while offset < raw.count {
-                let written = unsafe write(
-                    descriptor,
-                    raw.baseAddress?.advanced(by: offset),
-                    raw.count - offset
-                )
-                if written > 0 {
-                    offset += written
-                }
-                else if written < 0, errno == EINTR {
-                    continue  // interrupted by a signal before any byte — retry (audit T-F3)
-                }
-                else if written < 0, errno == EWOULDBLOCK || errno == EAGAIN {
-                    return .wouldBlock(offset: offset)
-                }
-                else {
-                    return .failed(errno: errno)
-                }
-            }
-            return .done
-        }
-        switch outcome {
-            case .done:
-                once.resume(returning: ())
-            case .failed(let code):
-                once.resume(throwing: TransportError.ioFailed("write errno \(code)"))
-            case .wouldBlock(let remaining):
-                let registered = eventLoop.waitWritable(descriptor) {
-                    writeRemaining(
-                        bytes: bytes,
-                        offset: remaining,
-                        descriptor: descriptor,
-                        eventLoop: eventLoop,
-                        once: once
-                    )
-                }
-                if !registered {
-                    // The descriptor died under us (a concurrent close/cancel raced this re-arm):
-                    // fail the waiter rather than park behind a registration that can never fire.
-                    once.resume(throwing: TransportError.closed)
-                }
-        }
-    }
-
-    /// Writes `head` then `body` via `writev`, advancing one combined offset across the two buffers and
-    /// re-arming on writability when the socket buffer fills — iterative (event-driven), not recursive.
-    private static func writevRemaining(
-        head: [UInt8],
-        body: [UInt8],
-        offset: Int,
-        descriptor: Int32,
-        eventLoop: KqueueEventLoop,
-        once: OnceResumer<Void>
-    ) {
-        var offset = offset
-        let total = head.count + body.count
-        let outcome: WriteOutcome = head.withUnsafeBytes { headRaw in
-            body.withUnsafeBytes { bodyRaw in
-                guard let headBase = headRaw.baseAddress, let bodyBase = bodyRaw.baseAddress else {
-                    // Both buffers are non-empty by construction (body guarded, head is the status line).
-                    return WriteOutcome.done
-                }
-                while offset < total {
-                    // Gather vector for the unwritten tail: still within the head (head slice + whole
-                    // body), or already past it (a body slice only).
-                    var iovecs: [iovec]
-                    if offset < head.count {
-                        let headPtr = unsafe UnsafeMutableRawPointer(mutating: headBase + offset)
-                        let bodyPtr = unsafe UnsafeMutableRawPointer(mutating: bodyBase)
-                        unsafe iovecs = [
-                            iovec(iov_base: headPtr, iov_len: head.count - offset),
-                            iovec(iov_base: bodyPtr, iov_len: body.count)
-                        ]
-                    }
-                    else {
-                        let delta = offset - head.count
-                        let bodyPtr = unsafe UnsafeMutableRawPointer(mutating: bodyBase + delta)
-                        unsafe iovecs = [iovec(iov_base: bodyPtr, iov_len: body.count - delta)]
-                    }
-                    let written = unsafe writev(descriptor, &iovecs, Int32(iovecs.count))
-                    if written > 0 {
-                        offset += written
-                    }
-                    else if written < 0, errno == EINTR {
-                        continue  // interrupted before any byte — retry (audit T-F3)
-                    }
-                    else if written < 0, errno == EWOULDBLOCK || errno == EAGAIN {
-                        return .wouldBlock(offset: offset)
-                    }
-                    else {
-                        return .failed(errno: errno)
-                    }
-                }
-                return .done
-            }
-        }
-        switch outcome {
-            case .done:
-                once.resume(returning: ())
-            case .failed(let code):
-                once.resume(throwing: TransportError.ioFailed("writev errno \(code)"))
-            case .wouldBlock(let remaining):
-                let registered = eventLoop.waitWritable(descriptor) {
-                    writevRemaining(
-                        head: head,
-                        body: body,
-                        offset: remaining,
-                        descriptor: descriptor,
-                        eventLoop: eventLoop,
-                        once: once
-                    )
-                }
-                if !registered {
-                    // See ``writeRemaining``: never park behind a refused registration.
-                    once.resume(throwing: TransportError.closed)
-                }
-        }
-    }
 }

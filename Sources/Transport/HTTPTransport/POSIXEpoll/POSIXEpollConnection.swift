@@ -45,6 +45,10 @@
         public var preferredTaskExecutor: (any TaskExecutor)? { eventLoop }
 
         private let descriptor: Int32
+        /// Every syscall and readiness registration on ``descriptor`` goes through the gate, so none
+        /// can reach the number once ``closeDescriptor()`` released it (CWE-672; mirrors
+        /// ``POSIXKqueueConnection``, pinned by `DescriptorReuseTests`).
+        private let gate: DescriptorGate
         private let eventLoop: EpollEventLoop
         private let isClosed = Atomic<Bool>(false)
         /// Reused receive buffer for the read path — the Linux mirror of the ``POSIXKqueueConnection``
@@ -73,6 +77,7 @@
             self.id = id
             self.peer = peer
             self.descriptor = descriptor
+            self.gate = DescriptorGate(descriptor)
             self.eventLoop = eventLoop
             self.admissionTicket = admissionTicket
         }
@@ -164,6 +169,8 @@
             guard !isClosed.exchange(true, ordering: .acquiringAndReleasing) else {
                 return
             }
+            // Waits out a syscall in flight, then refuses every later one: only then may the number go.
+            _ = gate.seal()
             eventLoop.closeDescriptor(descriptor)
         }
 
@@ -257,17 +264,23 @@
                 // buffer is sized by ``ReceiveScratch`` immediately before the call and is valid
                 // for exactly `raw.count` octets; it does not escape this closure.
                 try unsafe buffer.read(ceiling: maxLength) { raw -> Int in
-                    while true {
-                        let count = unsafe read(descriptor, raw.baseAddress, raw.count)
-                        if count >= 0 {
-                            return count
+                    let count = try gate.withOpen { descriptor throws(TransportError) -> Int in
+                        while true {
+                            let count = unsafe read(descriptor, raw.baseAddress, raw.count)
+                            if count >= 0 {
+                                return count
+                            }
+                            if errno == EINTR { continue }
+                            if errno == EAGAIN || errno == EWOULDBLOCK {
+                                return Self.wouldBlock
+                            }
+                            throw TransportError.ioFailed("read errno \(errno)")
                         }
-                        if errno == EINTR { continue }
-                        if errno == EAGAIN || errno == EWOULDBLOCK {
-                            return Self.wouldBlock
-                        }
-                        throw TransportError.ioFailed("read errno \(errno)")
                     }
+                    guard let count else {
+                        throw TransportError.closed
+                    }
+                    return count
                 }
             }
             return count == Self.wouldBlock ? nil : count
@@ -295,19 +308,22 @@
         /// spurious `EAGAIN` wakeup — and fails `once` without touching the descriptor when the
         /// registration itself is refused (the descriptor was closed by a concurrent cancel).
         private func armScratchRead(maxLength: Int, into once: OnceResumer<Int>) {
-            let registered = eventLoop.waitReadable(descriptor) { [self] in
-                do {
-                    guard let bytesRead = try readScratchNow(maxLength: maxLength) else {
-                        // Spurious wakeup — re-arm.
-                        armScratchRead(maxLength: maxLength, into: once)
-                        return
+            let registered =
+                gate.withOpen { descriptor in
+                    eventLoop.waitReadable(descriptor) { [self] in
+                        do {
+                            guard let bytesRead = try readScratchNow(maxLength: maxLength) else {
+                                // Spurious wakeup — re-arm.
+                                armScratchRead(maxLength: maxLength, into: once)
+                                return
+                            }
+                            once.resume(returning: bytesRead)  // 0 == EOF (a zero-length read)
+                        }
+                        catch {
+                            once.resume(throwing: error)
+                        }
                     }
-                    once.resume(returning: bytesRead)  // 0 == EOF (a zero-length read)
-                }
-                catch {
-                    once.resume(throwing: error)
-                }
-            }
+                } ?? false
             if !registered {
                 once.resume(throwing: TransportError.closed)
             }
@@ -319,7 +335,7 @@
         /// partial-write retry (audit F-03) — so a second sender queues behind it rather than
         /// displacing its continuation and stranding a half-written response.
         public func send(_ bytes: [UInt8]) async throws {
-            let descriptor = self.descriptor
+            let gate = self.gate
             let eventLoop = self.eventLoop
             try await sendOwner.withOwnership { once in
                 try await unsafe withUnsafeThrowingContinuation {
@@ -330,7 +346,7 @@
                     Self.writeRemaining(
                         bytes: bytes,
                         offset: 0,
-                        descriptor: descriptor,
+                        gate: gate,
                         eventLoop: eventLoop,
                         once: once
                     )
@@ -387,7 +403,7 @@
                 try await send(head)
                 return
             }
-            let descriptor = self.descriptor
+            let gate = self.gate
             let eventLoop = self.eventLoop
             try await sendOwner.withOwnership { once in
                 try await unsafe withUnsafeThrowingContinuation {
@@ -399,7 +415,7 @@
                         head: head,
                         body: body,
                         offset: 0,
-                        descriptor: descriptor,
+                        gate: gate,
                         eventLoop: eventLoop,
                         once: once
                     )
@@ -420,7 +436,7 @@
             guard length > 0 else {
                 return
             }
-            let socket = self.descriptor
+            let gate = self.gate
             let eventLoop = self.eventLoop
             try await sendOwner.withOwnership { once in
                 try await unsafe withUnsafeThrowingContinuation {
@@ -432,7 +448,7 @@
                         file: file,
                         offset: offset,
                         remaining: length,
-                        socket: socket,
+                        gate: gate,
                         eventLoop: eventLoop,
                         once: once
                     )

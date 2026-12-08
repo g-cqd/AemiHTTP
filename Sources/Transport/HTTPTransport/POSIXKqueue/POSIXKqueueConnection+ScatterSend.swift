@@ -21,7 +21,7 @@
                 try await send(head, tail)
                 return
             }
-            let fd = self.descriptor
+            let gate = self.gate
             let loop = self.eventLoop
             try await sendOwner.withOwnership { resumer in
                 // Safety: `claimSend` installs `continuation` in `OnceResumer`, guaranteeing
@@ -34,7 +34,7 @@
                     Self.pumpThreePartWritev(
                         parts: (head, body, tail),
                         offset: 0,
-                        fd: fd,
+                        gate: gate,
                         loop: loop,
                         resumer: resumer
                     )
@@ -45,31 +45,22 @@
         private static func pumpThreePartWritev(
             parts: ([UInt8], [UInt8], [UInt8]),
             offset: Int,
-            fd: Int32,
+            gate: DescriptorGate,
             loop: KqueueEventLoop,
             resumer: OnceResumer<Void>
         ) {
-            let result = executeThreePartWritev(parts: parts, startOffset: offset, fd: fd)
-            if case .done = result {
-                resumer.resume(returning: ())
-                return
+            let result = gate.withOpen { fd in
+                executeThreePartWritev(parts: parts, startOffset: offset, fd: fd)
             }
-            if case .failed(let code) = result {
-                resumer.resume(throwing: TransportError.ioFailed("writev errno \(code)"))
-                return
-            }
-            if case .wouldBlock(let nextOffset) = result {
-                let armed = loop.waitWritable(fd) {
+            SendPump.finish(result, syscall: "writev", once: resumer) { nextOffset in
+                SendPump.armWritable(gate: gate, loop: loop, once: resumer) {
                     pumpThreePartWritev(
                         parts: parts,
                         offset: nextOffset,
-                        fd: fd,
+                        gate: gate,
                         loop: loop,
                         resumer: resumer
                     )
-                }
-                if !armed {
-                    resumer.resume(throwing: TransportError.closed)
                 }
             }
         }
@@ -78,7 +69,7 @@
             parts: ([UInt8], [UInt8], [UInt8]),
             startOffset: Int,
             fd: Int32
-        ) -> WriteOutcome {
+        ) -> SendStep {
             let counts = (parts.0.count, parts.1.count, parts.2.count)
             return parts.0.withUnsafeBytes { r0 in
                 parts.1.withUnsafeBytes { r1 in
@@ -105,7 +96,7 @@
             bases: (UnsafeRawPointer, UnsafeRawPointer, UnsafeRawPointer),
             counts: (Int, Int, Int),
             startOffset: Int
-        ) -> WriteOutcome {
+        ) -> SendStep {
             var cursor = startOffset
             let boundary1 = counts.0 + counts.1
             let total = boundary1 + counts.2

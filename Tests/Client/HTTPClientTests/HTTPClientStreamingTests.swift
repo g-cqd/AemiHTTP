@@ -82,22 +82,71 @@ struct HTTPClientStreamingTests {
             #expect(
                 String(bytes: received, encoding: .utf8) ?? "" == "chunk-one-chunk-two-chunk-three")
 
-            // Known-length streamed upload + early exit from streaming download leaves pool healthy
-            let knownStream = AsyncThrowingStream<[UInt8], any Error> { continuation in
-                continuation.yield(Array("abcdef".utf8))
-                continuation.finish()
-            }
-            let firstByte: UInt8? = try await client.withResponse(
-                req, body: .stream(contentLength: 6, knownStream)
-            ) { response in
-                let chunk = try await response.next()
-                return chunk?.first
-            }
-            #expect(firstByte == UInt8(ascii: "a"))
+            // Known-length streamed upload + early exit from streaming download leaves pool healthy;
+            // repeated so a race between the abandoned connection and the next request shows up.
+            for round in 0 ..< 300 {
+                let knownStream = AsyncThrowingStream<[UInt8], any Error> { continuation in
+                    continuation.yield(Array("abcdef".utf8))
+                    continuation.finish()
+                }
+                let firstByte: UInt8? = try await client.withResponse(
+                    req, body: .stream(contentLength: 6, knownStream)
+                ) { response in
+                    let chunk = try await response.next()
+                    return chunk?.first
+                }
+                #expect(firstByte == UInt8(ascii: "a"), "round \(round)")
 
-            // Subsequent request still succeeds cleanly after early exit closed the unread socket
-            let check = try await client.execute(req, body: Array("after-early-exit".utf8))
-            #expect(String(bytes: check.body, encoding: .utf8) ?? "" == "after-early-exit")
+                // A subsequent request still succeeds after early exit closed the unread socket.
+                let check = try await client.execute(req, body: Array("after-early-exit".utf8))
+                #expect(
+                    String(bytes: check.body, encoding: .utf8) ?? "" == "after-early-exit",
+                    "round \(round)")
+            }
+        }
+    }
+
+    /// A streaming exchange whose handler returns before the body ends must not leave its bytes on
+    /// the connection: the next request on that connection would read them as its response.
+    @Test(
+        "A streamed response abandoned early never bleeds into the next request",
+        .timeLimit(.minutes(1))
+    )
+    func abandonedStreamDoesNotPoisonThePool() async throws {
+        let body = Array(repeating: UInt8(ascii: "x"), count: 256 * 1_024)
+        let router = Router {
+            Route.get("/big") { _, _, _ in
+                ServerResponse(
+                    HTTPResponse(status: .ok),
+                    stream: ResponseStream { writer in
+                        for start in stride(from: 0, to: body.count, by: 4_096) {
+                            try await writer.write(Array(body[start ..< start + 4_096]))
+                        }
+                    }
+                )
+            }
+            Route.get("/small") { _, _, _ in
+                ServerResponse(HTTPResponse(status: .ok), body: Array("small".utf8))
+            }
+        }
+        try await withServer(router) { port in
+            var configuration = HTTPClientConfiguration()
+            configuration.maxConnectionsPerHost = 1
+            let client = HTTPClient(configuration: configuration)
+            defer { Task { await client.shutdown() } }
+            let big = HTTPRequest(
+                method: .get,
+                scheme: "http",
+                authority: "127.0.0.1:\(port)",
+                path: "/big"
+            )
+            for round in 0 ..< 200 {
+                _ = try await client.withResponse(big) { response in
+                    try await response.next()?.count ?? 0
+                }
+                let small = try await client.get("http://127.0.0.1:\(port)/small")
+                #expect(small.body == Array("small".utf8), "round \(round)")
+            }
         }
     }
 

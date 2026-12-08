@@ -98,4 +98,9 @@ extension HTTPConnectionPool {
         }
         return handover
     }
+
+    /// How many requests wait on `origin` for an HTTP/1.1 connection or a slot to dial one.
+    func waitingRequests(for origin: HTTPOrigin) -> Int {
+        shards.withLock(forKey: origin) { $0.origins[origin]?.waiters.count ?? 0 }
+    }
 }
