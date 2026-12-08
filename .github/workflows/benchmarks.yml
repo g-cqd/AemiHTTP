@@ -41,7 +41,7 @@ jobs:
         run: sudo apt-get update -qq
 
       - name: Setup · Install Swift
-        uses: g-cqd/swift-ci/setup-swift@4fe30c99b35c773a3655cf27538844deffaa77ea # v0.1.3
+        uses: g-cqd/swift-ci/setup-swift@50b752c25f647ec2be845c6130baadabd523bad1 # v0.1.8
         with:
           swift-version: "6.4.1"
 
