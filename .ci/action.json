@@ -5,6 +5,7 @@
     "parallel": false,
     "testSkips": { "debug": ["AcceptBackpressureTests"] }
   },
+  "runners": { "macOS": ["self-hosted", "macOS", "ARM64"], "linux": ["ubuntu-latest"] },
   "checks": {
     "macos-release": ["push", "pull-request", "merge-queue", "tag", "dispatch", "nightly"],
     "linux-address": [],

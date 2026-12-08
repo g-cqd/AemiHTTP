@@ -64,7 +64,7 @@ jobs:
   strict-memory-safety:
     name: Verification · Strict Memory Safety Budget · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - name: Setup · Check Out Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +105,7 @@ jobs:
   sanitizers:
     name: Sanitizers · ${{ matrix.title }} · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     strategy:
       fail-fast: false
       matrix:
@@ -168,7 +168,7 @@ jobs:
   optional-features:
     name: Compatibility · Optional Features · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     env:
       HTTP_WARNINGS_AS_ERRORS: "1"
     steps:
@@ -202,7 +202,7 @@ jobs:
   django-bench:
     name: Compatibility · Django Benchmark Subject · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - name: Setup · Check Out Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -332,7 +332,7 @@ jobs:
   benchmarks:
     name: Performance · Benchmarks · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 25
     steps:
       - name: Setup · Check Out Sources
@@ -394,7 +394,7 @@ jobs:
   h2spec:
     name: Conformance · h2spec · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - name: Setup · Check Out Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -406,7 +406,7 @@ jobs:
         with:
           name: release
       - name: Install h2spec (+ coreutils for GNU timeout)
-        # macos-26 ships no `timeout` binary (the step died with exit 127 "timeout: command not
+        # macOS ships no `timeout` binary (the step died with exit 127 "timeout: command not
         # found"); coreutils provides it as `gtimeout`, keeping the hard anti-hang bound intact.
         run: |
           brew list h2spec >/dev/null 2>&1 || brew install h2spec
@@ -523,7 +523,7 @@ jobs:
   h3-conformance:
     name: Conformance · HTTP/3 · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     env:
       HTTP_WARNINGS_AS_ERRORS: "1"
     steps:
@@ -561,7 +561,7 @@ jobs:
   h3spec-portable:
     name: Conformance · h3spec · Portable QUIC · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - name: Setup · Check Out Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -648,7 +648,7 @@ jobs:
     name: Conformance · h3spec Observation · macOS
     needs: ci
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     continue-on-error: true
     steps:
       - name: Setup · Check Out Sources
@@ -685,7 +685,7 @@ jobs:
       - name: Prove the QUIC listener is reachable by a NON-Apple client before believing the report
         run: |
           # The whole suite reports identically whether the h3 engine is broken or the handshake never
-          # happened, so establish which world we are in FIRST. curl on macos-26 has no HTTP/3, so this
+          # happened, so establish which world we are in FIRST. macOS's curl has no HTTP/3, so this
           # is best-effort evidence rather than a gate; when it does run, a failure here means the
           # h3spec output below says nothing about the HTTP/3 engine.
           if curl --version | grep -q HTTP3; then
@@ -733,7 +733,7 @@ jobs:
   bench-h3load:
     name: Performance · HTTP/3 Load Smoke · macOS
     needs: ci
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     continue-on-error: true
     steps:
       - name: Setup · Check Out Sources
@@ -811,7 +811,7 @@ jobs:
     name: Performance · Memory Soak · macOS
     needs: ci
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     continue-on-error: true
     steps:
       - name: Setup · Check Out Sources
@@ -825,9 +825,12 @@ jobs:
           SOAK_DURATION: "480"
         run: scripts/soak.sh
 
-# NOTE: jobs run on the `macos-26` image with the Swift 6.4 development toolchain. If a specific 6.4
-# snapshot is needed beyond the image default, install it as the first step of each job with swiftly
-# (`swiftly install 6.4-snapshot --use`). The seeded fuzz suites (.tags(.fuzz)) run inside swift-ci's debug tests
+# NOTE: the macOS jobs, these and swift-ci's (`runners` in .ci/action.json), run on the repository's self-hosted
+# runner: a persistent macOS 27 VM with Xcode 27, Homebrew and passwordless sudo, shared with the other family
+# repositories' runners. Pull requests run there too; outside contributors' workflows wait for a maintainer's
+# approval (the repository's fork pull request policy). Jobs install what they need with `brew` and Swift with
+# swiftly (.github/actions/swift), as on a hosted image. To go back to hosted runners, restore `macos-26` here
+# and in .ci/action.json. The seeded fuzz suites (.tags(.fuzz)) run inside swift-ci's debug tests
 # and under the ASan/TSan matrix above — no separate lane needed.
 #
 # Tracked follow-ups (each blocked on a specific item, see docs/standards/CONFORMANCE.md):
