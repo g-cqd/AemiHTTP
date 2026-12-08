@@ -199,26 +199,36 @@ struct PortableQUICEndToEndTests {
         await fixture.stop()
     }
 
-    /// RFC 9000 §10.1: a connection with no activity for the idle timeout is discarded, so abandoned
-    /// sessions do not accumulate on the server.
-    @Test("The server discards a session that stays idle past its idle timeout")
-    func idleSessionsExpire() async throws {
-        let (identity, certDER) = try Self.makeSelfSignedIdentity()
+    /// A started portable server on an ephemeral loopback port, and a dialer that trusts it.
+    private static func startedServer(
+        names: [GeneralName]? = nil,
+        idleTimeout: Duration = .seconds(30),
+        admission: ConnectionAdmission? = nil
+    ) async throws -> (server: PortableQUICServerTransport, dialer: PortableQUICClientDialer) {
+        let (identity, certDER) =
+            try names.map { try makeSelfSignedIdentity(names: $0) } ?? makeSelfSignedIdentity()
         let server = PortableQUICServerTransport(
             host: "127.0.0.1",
             port: 0,
             identity: identity,
             alpnProtocols: ["h3"],
-            idleTimeout: .milliseconds(300)
+            idleTimeout: idleTimeout
         )
-        _ = try await server.start(admission: nil)
+        _ = try await server.start(admission: admission)
         let anchors = try TLSTrustAnchors(rootsDER: [certDER])
-        let connection = try await PortableQUICClientDialer(trustAnchors: anchors)
-            .connect(
-                host: "127.0.0.1",
-                port: server.boundPort,
-                alpnProtocols: ["h3"]
-            )
+        return (server, PortableQUICClientDialer(trustAnchors: anchors))
+    }
+
+    /// RFC 9000 §10.1: a connection with no activity for the idle timeout is discarded, so abandoned
+    /// sessions do not accumulate on the server.
+    @Test("The server discards a session that stays idle past its idle timeout")
+    func idleSessionsExpire() async throws {
+        let (server, dialer) = try await Self.startedServer(idleTimeout: .milliseconds(300))
+        let connection = try await dialer.connect(
+            host: "127.0.0.1",
+            port: server.boundPort,
+            alpnProtocols: ["h3"]
+        )
         #expect(server.activeSessionCount == 1)
         for _ in 0 ..< TestLivenessBudget.pollCount where server.activeSessionCount > 0 {
             try await Task.sleep(for: TestLivenessBudget.pollInterval)
@@ -239,17 +249,8 @@ struct PortableQUICEndToEndTests {
         ]
     )
     func ipLiteralMustMatchCertificate(names: [GeneralName]) async throws {
-        let (identity, certDER) = try Self.makeSelfSignedIdentity(names: names)
-        let server = PortableQUICServerTransport(
-            host: "127.0.0.1",
-            port: 0,
-            identity: identity,
-            alpnProtocols: ["h3"]
-        )
-        _ = try await server.start(admission: nil)
+        let (server, dialer) = try await Self.startedServer(names: names)
         defer { Task { await server.shutdown() } }
-        let anchors = try TLSTrustAnchors(rootsDER: [certDER])
-        let dialer = PortableQUICClientDialer(trustAnchors: anchors)
         await #expect(throws: (any Error).self) {
             let connection = try await dialer.connect(
                 host: "127.0.0.1",
@@ -262,24 +263,45 @@ struct PortableQUICEndToEndTests {
 
     @Test("The portable QUIC client accepts a certificate whose IP SAN names the dialed address")
     func ipLiteralMatchingCertificateConnects() async throws {
-        let (identity, certDER) = try Self.makeSelfSignedIdentity(
+        let (server, dialer) = try await Self.startedServer(
             names: [.ipAddress(ASN1OctetString(contentBytes: [127, 0, 0, 1]))]
         )
-        let server = PortableQUICServerTransport(
-            host: "127.0.0.1",
-            port: 0,
-            identity: identity,
-            alpnProtocols: ["h3"]
-        )
-        _ = try await server.start(admission: nil)
-        let anchors = try TLSTrustAnchors(rootsDER: [certDER])
-        let dialer = PortableQUICClientDialer(trustAnchors: anchors)
         let connection = try await dialer.connect(
             host: "127.0.0.1",
             port: server.boundPort,
             alpnProtocols: ["h3"]
         )
         await connection.close(errorCode: 0)
+        await server.shutdown()
+    }
+
+    /// RFC 9000 §5.2.2: a refused connection is answered with CONNECTION_REFUSED.
+    ///
+    /// The client then fails at once instead of waiting out its handshake deadline. Found 2026-12-08:
+    /// a client's abandoned connections held every per-client slot until their idle timeout, and
+    /// each new connection's Initial was dropped without a word.
+    @Test("A refused connection gets CONNECTION_REFUSED at once, not silence")
+    func refusedConnectionIsToldSo() async throws {
+        let (server, dialer) = try await Self.startedServer(
+            admission: ConnectionAdmission(capacity: .init(total: 8, perHost: 1))
+        )
+        let first = try await dialer.connect(
+            host: "127.0.0.1",
+            port: server.boundPort,
+            alpnProtocols: ["h3"]
+        )
+        let started = ContinuousClock.now
+        await #expect(throws: QUICProtocolError.connectionClosed(errorCode: 0x02, reason: "")) {
+            let second = try await dialer.connect(
+                host: "127.0.0.1",
+                port: server.boundPort,
+                alpnProtocols: ["h3"]
+            )
+            await second.close(errorCode: 0)
+        }
+        #expect(
+            ContinuousClock.now - started < .seconds(2), "the refusal was not answered promptly")
+        await first.close(errorCode: 0)
         await server.shutdown()
     }
 }

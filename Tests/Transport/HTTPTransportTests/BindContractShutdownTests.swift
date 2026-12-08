@@ -310,23 +310,6 @@ struct BindContractShutdownTests {
     /// the address, and POSIX.1-2017 answers `EADDRINUSE` for exactly as long as it does. A freshly
     /// bound listener that never accepted anything leaves no `TIME_WAIT` behind to confuse that.
     private static func rebindErrno(port: UInt16) -> Int32 {
-        let descriptor = socket(AF_INET, BindContractSubject.streamSocketType, 0)
-        guard descriptor >= 0 else {
-            return errno
-        }
-        defer { close(descriptor) }
-        var address = sockaddr_in()
-        #if canImport(Darwin)
-            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        #endif
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = port.bigEndian
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let bound = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-            }
-        }
-        return bound ? 0 : errno
+        BindContractSubject.bindErrno(port: port, type: BindContractSubject.streamSocketType)
     }
 }

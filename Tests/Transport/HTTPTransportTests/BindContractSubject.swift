@@ -375,25 +375,38 @@ struct BindContractSubject: Sendable {
             else {
                 continue
             }
-            var address = sockaddr_in()
-            var addressLength = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let named = withUnsafeMutablePointer(to: &address) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    getsockname(descriptor, $0, &addressLength) == 0
-                }
-            }
-            if named, UInt16(bigEndian: address.sin_port) == port {
+            if boundPort(of: descriptor) == port {
                 return true
             }
         }
         return false
     }
 
-    /// Lets the kernel pick a free loopback port of `family`, then releases it for the listener.
+    /// A free loopback port of `type`, chosen below every platform's ephemeral range.
+    ///
+    /// Tests that rebind one fixed port across cycles leave it free in between. A port from the
+    /// ephemeral range could then be taken by any parallel test's `bind(0)` or outgoing connection
+    /// (macOS allocates 49152–65535, Linux 32768–60999); one below 32768 never is.
     static func unusedPort(_ type: Int32) throws -> UInt16 {
+        for _ in 0 ..< 256 {
+            let candidate = UInt16.random(in: 10_000 ..< 32_000)
+            if isFree(candidate, type) {
+                return candidate
+            }
+        }
+        throw TransportError.bindFailed("no free loopback port below the ephemeral range")
+    }
+
+    /// Whether loopback `port` can be bound with `type` right now.
+    private static func isFree(_ port: UInt16, _ type: Int32) -> Bool {
+        bindErrno(port: port, type: type) == 0
+    }
+
+    /// Binds a fresh socket of `type` to loopback `port` and closes it: `0` on success, else `errno`.
+    static func bindErrno(port: UInt16, type: Int32) -> Int32 {
         let descriptor = socket(AF_INET, type, 0)
         guard descriptor >= 0 else {
-            throw TransportError.bindFailed("socket() errno \(errno)")
+            return errno
         }
         defer { close(descriptor) }
         var address = sockaddr_in()
@@ -401,26 +414,25 @@ struct BindContractSubject: Sendable {
             address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         #endif
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
+        address.sin_port = port.bigEndian
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         let bound = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
             }
         }
-        guard bound else {
-            throw TransportError.bindFailed("bind() errno \(errno)")
-        }
-        var assigned = sockaddr_in()
+        return bound ? 0 : errno
+    }
+
+    /// The local port `descriptor` is bound to, or `nil` when `getsockname(2)` fails.
+    private static func boundPort(of descriptor: Int32) -> UInt16? {
+        var address = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let read = withUnsafeMutablePointer(to: &assigned) { pointer in
+        let named = withUnsafeMutablePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 getsockname(descriptor, $0, &length) == 0
             }
         }
-        guard read else {
-            throw TransportError.bindFailed("getsockname() errno \(errno)")
-        }
-        return UInt16(bigEndian: assigned.sin_port)
+        return named ? UInt16(bigEndian: address.sin_port) : nil
     }
 }

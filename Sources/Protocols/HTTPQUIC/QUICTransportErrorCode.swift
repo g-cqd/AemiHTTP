@@ -2,6 +2,8 @@
 public enum QUICTransportErrorCode: UInt64, Sendable, Equatable {
     /// A local limit or failure that no more specific code describes.
     case internalError = 0x01
+    /// The server refused to accept a new connection (RFC 9000 §5.2.2).
+    case connectionRefused = 0x02
     /// The peer sent more data than the advertised flow-control limit allows.
     case flowControl = 0x03
     /// The peer opened a stream beyond the advertised stream count.
