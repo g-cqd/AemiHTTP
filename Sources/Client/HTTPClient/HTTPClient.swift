@@ -280,6 +280,20 @@ public final class HTTPClient: Sendable {
         )
     }
 
+    func applyDefaultHeaders(to fields: inout HTTPFields, includeAcceptEncoding: Bool) {
+        fields.removeAll(named: .host)
+        if !fields.contains(.userAgent),
+            let userAgent = configuration.userAgent, !userAgent.isEmpty
+        {
+            _ = fields.append(userAgent, for: .userAgent)
+        }
+        if includeAcceptEncoding, configuration.automaticDecompression,
+            !fields.contains(.acceptEncoding)
+        {
+            _ = fields.append(ContentCodings.acceptEncoding, for: .acceptEncoding)
+        }
+    }
+
     /// One exchange on a pooled connection; an idempotent request that finds a reused keep-alive
     /// connection already closed by the server is retried once on a fresh dial (RFC 9112 §9.3.1).
     func preparedRequest(
@@ -288,17 +302,7 @@ public final class HTTPClient: Sendable {
         forBufferedExchange: Bool
     ) -> HTTPRequest {
         var fields = request.headerFields
-        fields.removeAll(named: .host)
-        if !fields.contains(.userAgent),
-            let userAgent = configuration.userAgent, !userAgent.isEmpty
-        {
-            _ = fields.append(userAgent, for: .userAgent)
-        }
-        if forBufferedExchange, configuration.automaticDecompression,
-            !fields.contains(.acceptEncoding)
-        {
-            _ = fields.append(ContentCodings.acceptEncoding, for: .acceptEncoding)
-        }
+        applyDefaultHeaders(to: &fields, includeAcceptEncoding: forBufferedExchange)
         return HTTPRequest(
             method: request.method,
             scheme: origin.scheme,
