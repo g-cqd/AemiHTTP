@@ -159,9 +159,16 @@ daemon, and a benchmark must leave nothing running behind it.
 `./Benchmarking/Bench/h3.sh` runs the same discipline over QUIC: `oha` built with its `http3` feature (pinned,
 into `.tools/` on first use), every subject serving `/plaintext` over TLS 1.3 + QUIC, a parity gate (the body over
 HTTP/2, then 20 requests that must all be 2xx over HTTP/3), a fresh shuffled order per round, server CPU per
-request and the same contention gate. The subjects are ours (Network.framework's QUIC, so macOS), Caddy
-(`protocols h1 h2 h3`), Go with quic-go (`Benchmarking/Clients/server`) and nginx when it is built with
-`http_v3_module` (Homebrew's is). Knobs: `SERVERS`, `ROUNDS`, `DURATION` (10s), `WARMUP`, `CONNECTIONS`.
+request and the same contention gate. The subjects are ours (Network.framework's QUIC, so macOS), `portable`
+(the same binary with `HTTPD_QUIC=portable`: HTTP/3 on the portable QUIC stack), Caddy (`protocols h1 h2 h3`),
+Go with quic-go (`Benchmarking/Clients/server`) and nginx when it is built with `http_v3_module` (Homebrew's
+is). Knobs: `SERVERS`, `ROUNDS`, `DURATION` (10s), `WARMUP`, `CONNECTIONS`.
+
+Indicative, not clean (2026-12-08, Apple M3, 8 cores, macOS 27.2.1): `SERVERS="ours portable" ROUNDS=5`
+graded all 5 rounds contended (other projects' builds kept the starting load above 0.5 per core), and gave
+`portable` 35,744 req/s at 92.9 µs of server CPU per request against `ours` 6,933 req/s at 267.1 µs, with p99
+2.5 ms against 10.9 ms, at 64 connections. Paired runs with `loadgen` (quic-go) agreed on direction: in each of
+5 rounds `portable` served 3.4–3.8× the requests at 8 connections and 4.2–6.5× at 32.
 
 ## Scenarios
 

@@ -8,12 +8,14 @@
 # order each round, server CPU per request, and lib/host.sh's external-contention gate per round.
 #
 # Subjects, each skipped with the reason when it cannot serve HTTP/3 here:
-#   ours   httpd-example with `tls`, Network.framework backbone (its QUIC is Network.framework's, macOS)
+#   ours      httpd-example with `tls`, Network.framework backbone (its QUIC is Network.framework's, macOS)
+#   portable  the same binary with HTTPD_QUIC=portable: HTTP/3 on the portable QUIC stack (macOS here;
+#             the TCP side still uses the Network.framework backbone)
 #   caddy  Caddy with `protocols h1 h2 h3`
 #   go     quic-go's http3 server (Benchmarking/Clients/server)
 #   nginx  when built with http_v3_module (Homebrew's is; a distribution's may not be)
 #
-# Usage: ./h3.sh   Env: SERVERS ("ours caddy go nginx"), ROUNDS (3), DURATION (10s), WARMUP (2s),
+# Usage: ./h3.sh   Env: SERVERS ("ours portable caddy go nginx"), ROUNDS (3), DURATION (10s), WARMUP (2s),
 #        CONNECTIONS (64), RESULTS_DIR, LOAD_DRIFT_MAX, LOAD_CEILING_PER_CPU (as run.sh).
 set -euo pipefail
 
@@ -22,7 +24,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # shellcheck source=lib/host.sh
 source "$SCRIPT_DIR/lib/host.sh"
 
-SERVERS="${SERVERS:-ours caddy go nginx}"
+SERVERS="${SERVERS:-ours portable caddy go nginx}"
 ROUNDS="${ROUNDS:-3}"
 DURATION="${DURATION:-10s}"
 WARMUP="${WARMUP:-2s}"
@@ -33,7 +35,7 @@ RESULTS_DIR="${RESULTS_DIR:-$SCRIPT_DIR/results/h3-$(date +%Y%m%d-%H%M%S)}"
 SCRATCH="${SCRATCH:-/tmp/swiftpm-build/HTTP-battletest}"
 OHA_VERSION="1.17.0"
 OHA3="$SCRIPT_DIR/.tools/bin/oha"
-PORT_OURS=8443; PORT_CADDY=8444; PORT_GO=8445; PORT_GO_CLEAR=8446; PORT_NGINX=8447
+PORT_OURS=8443; PORT_CADDY=8444; PORT_GO=8445; PORT_GO_CLEAR=8446; PORT_NGINX=8447; PORT_PORTABLE=8448
 EXPECTED_BODY="Hello, World!"
 mkdir -p "$RESULTS_DIR"
 
@@ -66,6 +68,16 @@ for kind in $SERVERS; do
                 --product httpd-example >"$RESULTS_DIR/ours.build.log" 2>&1 \
                 || { skip ours "build failed"; continue; }
             OURS_BIN="$SCRATCH/release/httpd-example"; add_subject ours ;;
+        portable)
+            if [ "$(uname)" != Darwin ]; then skip portable "its TCP side uses the Network.framework backbone"; continue; fi
+            if [ -z "${OURS_BIN:-}" ]; then
+                echo "building httpd-example (release)…"
+                swift build -c release --scratch-path "$SCRATCH" --package-path "$REPO_ROOT" \
+                    --product httpd-example >"$RESULTS_DIR/portable.build.log" 2>&1 \
+                    || { skip portable "build failed"; continue; }
+                OURS_BIN="$SCRATCH/release/httpd-example"
+            fi
+            add_subject portable ;;
         caddy)
             command -v caddy >/dev/null || { skip caddy "not installed"; continue; }
             cat >"$RESULTS_DIR/Caddyfile" <<EOF
@@ -117,7 +129,7 @@ done
 [ "${#SUBJECTS[@]}" -gt 0 ] || { echo "error: no subject can serve HTTP/3 here" >&2; exit 1; }
 
 port_of() {
-    case "$1" in ours) echo "$PORT_OURS" ;; caddy) echo "$PORT_CADDY" ;; go) echo "$PORT_GO" ;; nginx) echo "$PORT_NGINX" ;; esac
+    case "$1" in ours) echo "$PORT_OURS" ;; portable) echo "$PORT_PORTABLE" ;; caddy) echo "$PORT_CADDY" ;; go) echo "$PORT_GO" ;; nginx) echo "$PORT_NGINX" ;; esac
 }
 
 SERVER_PID=""
@@ -127,6 +139,9 @@ start_subject() {
         ours)
             env HTTPD_MAX_CONN=1000000 HTTPD_QUIET=1 HTTPD_PROFILE=floor \
                 "$OURS_BIN" "$PORT_OURS" networkFramework tls >"$log" 2>&1 & SERVER_PID=$! ;;
+        portable)
+            env HTTPD_MAX_CONN=1000000 HTTPD_QUIET=1 HTTPD_PROFILE=floor HTTPD_QUIC=portable \
+                "$OURS_BIN" "$PORT_PORTABLE" networkFramework tls >"$log" 2>&1 & SERVER_PID=$! ;;
         caddy)
             mkdir -p "$RESULTS_DIR/caddy-home"
             env HOME="$RESULTS_DIR/caddy-home" XDG_DATA_HOME="$RESULTS_DIR/caddy-home" \
