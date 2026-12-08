@@ -17,16 +17,19 @@ enum PortableQUICLoopback {
         /// The certificate clients trust.
         let certificateDER: [UInt8]
 
-        /// Connects a client with `idleTimeout` and completes its handshake.
+        /// Connects a client with `idleTimeout`, directly or through a relay on `relayPort`, and
+        /// completes its handshake.
         func connect(
-            idleTimeout: Duration = .seconds(30)
+            idleTimeout: Duration = .seconds(30),
+            via relayPort: UInt16? = nil
         ) async throws -> PortableQUICClientConnection {
+            let port = relayPort ?? transport.boundPort
             let connection = PortableQUICClientConnection(
                 host: "127.0.0.1",
-                port: transport.boundPort,
+                port: port,
                 fd: try PortableQUICClientConnection.openConnectedUDPSocket(
                     host: "127.0.0.1",
-                    port: transport.boundPort
+                    port: port
                 ),
                 alpnProtocols: ["h3"],
                 anchors: try TLSTrustAnchors(rootsDER: [certificateDER]),

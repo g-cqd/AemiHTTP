@@ -125,8 +125,6 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         tlsConfig.alpnProtocols = alpnProtocols
         tlsConfig.certificateVerifier = TLSRSACertificateVerifier()
         tlsConfig.middleboxCompatibilityMode = false
-        // Keep Initial ClientHello inside a single 1200-byte unfragmented UDP datagram (RFC 9000 §14.1).
-        tlsConfig.groups = [.x25519, .secp256r1]
         var transportParameters = Self.localLimits
         transportParameters.maxIdleTimeoutMs = UInt64(idleTimeout / .milliseconds(1))
         transportParameters.initialSourceConnectionID = scid
@@ -160,36 +158,21 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
 
     func performHandshake(timeout: Duration) async throws {
         // Start TLS ClientHello and transmit Initial packet
-        let initialDatagram: [UInt8] = try core.withLock { st in
+        // A ClientHello larger than one packet (a post-quantum key share is 1,216 bytes alone)
+        // spans several Initial packets, each in a datagram of at least 1,200 bytes (RFC 9000 §14.1).
+        let initialDatagrams: [[UInt8]] = try core.withLock { st in
             try st.tls.start()
             let flights = st.tls.drainQUICHandshakeFlights()
-            guard let ch = flights.first(where: { $0.level == 0 }) else {
+            guard let hello = flights.first(where: { $0.level == 0 }) else {
                 throw QUICProtocolError.handshakeFailed("TLS did not emit ClientHello")
             }
-            let pn = st.transport.nextPN[.initial] ?? 0
-            st.transport.nextPN[.initial] = pn + 1
-            let off = st.transport.cryptoSendOffset[.initial] ?? 0
-            st.transport.cryptoSendOffset[.initial] = off + UInt64(ch.bytes.count)
-            let pkt = try QUICPacketCodec.encodeInitial(
-                dcid: st.peerConnectionID,
-                scid: st.localConnectionID,
-                token: st.initialToken,
-                packetNumber: pn,
-                frames: [.crypto(offset: off, data: ch.bytes)],
-                protector: st.initialSend,
-                minimumDatagramSize: QUICPacketCodec.minimumInitialDatagramSize
+            st.initialClientHelloBytes = hello.bytes
+            return st.sealCryptoFlights(
+                [hello],
+                clientInitialPadding: QUICPacketCodec.minimumInitialDatagramSize
             )
-            st.initialClientHelloBytes = ch.bytes
-            st.transport.recovery.onPacketSent(
-                space: .initial,
-                packetNumber: pn,
-                bytes: pkt.count,
-                ackEliciting: true,
-                frames: [.crypto(offset: off, data: ch.bytes)]
-            )
-            return pkt
         }
-        try transmit(initialDatagram)
+        for datagram in initialDatagrams { try transmit(datagram) }
         scheduleLossDetection()
 
         startReadSource()

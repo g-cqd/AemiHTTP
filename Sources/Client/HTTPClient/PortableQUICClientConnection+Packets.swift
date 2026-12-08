@@ -113,7 +113,7 @@ extension PortableQUICClientConnection {
                 case .retry(_, let scid, let token, let rawRetry):
                     // RFC 9001 §5.8: verify Retry Integrity Tag against original DCID, then switch DCID & resend
                     // ClientHello with token
-                    let resend: [UInt8]? = core.withLock { st in
+                    let resend: [[UInt8]]? = core.withLock { st in
                         guard !st.handledRetry,
                             QUICPacketProtection.verifyRetryPacket(
                                 rawRetry, originalDestinationConnectionID: st.originalDCID
@@ -130,18 +130,16 @@ extension PortableQUICClientConnection {
                         st.initialReceive = isrv
                         // RFC 9002 §6.3: a Retry resets loss recovery for the Initial packets.
                         st.transport.recovery.discardSpace(.initial)
-                        let hello = QUICFrame.crypto(offset: 0, data: st.initialClientHelloBytes)
-                        return
-                            st.sealLongHeader(
-                                [hello],
-                                in: .initial,
-                                tracking: [hello],
-                                minimumDatagramSize: QUICPacketCodec.minimumInitialDatagramSize
-                            )
-                            .first
+                        // The ClientHello is sent again from its start, in as many Initial
+                        // packets as it takes (RFC 9000 §17.2.5.2).
+                        st.transport.cryptoSendOffset[.initial] = 0
+                        return st.sealCryptoFlights(
+                            [(level: 0, bytes: st.initialClientHelloBytes)],
+                            clientInitialPadding: QUICPacketCodec.minimumInitialDatagramSize
+                        )
                     }
-                    if let resend {
-                        try transmit(resend)
+                    if let resend, !resend.isEmpty {
+                        for packet in resend { try transmit(packet) }
                         scheduleLossDetection()
                     }
 
