@@ -19,7 +19,7 @@
     enum HTTPSTestServer {
         /// A name the certificate also carries, which a ``TestProxy`` maps to this server: a
         /// loopback destination never goes through Network.framework's proxy.
-        static let proxiedName = "origin.test"
+        static let proxiedName = TestProxy.proxiedName
 
         /// One identity per process: minting it shells out to `openssl`.
         static let identity = Mutex<(tls: TransportTLS, certificateDER: [UInt8])?>(nil)

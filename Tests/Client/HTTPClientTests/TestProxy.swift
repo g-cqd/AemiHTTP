@@ -62,11 +62,17 @@ final class TestProxy: Sendable {
         )
     }
 
+    /// A name the HTTPS test server's certificate carries, which a proxy maps to 127.0.0.1.
+    ///
+    /// A loopback destination never goes through Network.framework's proxy. Declared here, not on
+    /// the server, because the server exists only on Apple platforms.
+    static let proxiedName = "origin.test"
+
     /// Starts a proxy that requires `credentials` when given.
     static func start(
         _ mode: Mode,
         credentials: (user: String, password: String)? = nil,
-        names: [String: String] = [HTTPSTestServer.proxiedName: "127.0.0.1"]
+        names: [String: String] = [proxiedName: "127.0.0.1"]
     ) async throws -> TestProxy {
         #if canImport(Darwin)
             let backbone = TransportBackbone.posixKqueue
