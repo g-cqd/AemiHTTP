@@ -11,8 +11,12 @@ internal import Synchronization
 //  timer may fire before a deadline that moved later; its handler re-checks.
 //
 
+// SAFETY: the dispatch source is the only state not `Sendable` on every platform (it is on Darwin,
+// not in swift-corelibs-libdispatch). It is set once at init; libdispatch makes `schedule`,
+// `cancel` and `activate` safe from any thread, `start(_:)` sets its handler once before activating
+// it, and the armed deadline is behind a `Mutex`.
 /// Runs a connection's handler at the earliest deadline it was armed for.
-public final class QUICDeadlineTimer: Sendable {
+public final class QUICDeadlineTimer: @unchecked Sendable {
     private let source: any DispatchSourceTimer
     private let armedFor = Mutex<ContinuousClock.Instant?>(nil)
 
