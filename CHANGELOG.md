@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2 (2026-12-08)
+
+### Changed
+- `HTTPClientConfiguration.userAgent` is now `String? = "AemiHTTP"`, allowing callers to set `nil` (or empty) to omit
+  the default `User-Agent` header completely instead of injecting a fallback value.
+- Deduplicated default `User-Agent` and `Accept-Encoding` header assembly in `HTTPClient.applyDefaultHeaders`.
+
+### Fixed
+- Hardened portable QUIC handshake, congestion/flow control, packet acknowledgement, idle timeout, post-quantum TLS key
+  share negotiation, raw descriptor gating, and HTTP/2 early-response handling (`d16f70a`..`4e28d79`).
+
 ## 0.1.1 (2026-12-06)
 
 ### Fixed
