@@ -38,6 +38,9 @@
         static func withServer(
             maxVersion: TLSVersion = .tlsV13,
             advertisingHTTP3: Bool = false,
+            onRequest: @escaping @Sendable () -> Void = {
+                // No observer.
+            },
             _ body: @Sendable (UInt16, [UInt8]) async throws -> Void
         ) async throws {
             var (tls, certificate) = try serverIdentity()
@@ -54,6 +57,7 @@
             let server = HTTPServer(
                 transport: transport,
                 responder: ClosureResponder { request, _, _ in
+                    onRequest()
                     if request.path == "/stall" {
                         // One chunk, then silence: a stream whose server stopped sending.
                         return ServerResponse(

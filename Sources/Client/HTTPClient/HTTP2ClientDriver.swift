@@ -21,7 +21,14 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
         var headContinuation: CheckedContinuation<MultiplexedStreamHead, any Error>?
         var channel: PullChunkChannel
         var receivedHead: MultiplexedStreamHead?
+        /// Whether ``startStream(request:body:)`` has yet to wait for the head.
+        ///
+        /// The whole response can arrive while it waits to flush; the stream's outcome is then kept
+        /// for it here.
+        var startPending = true
+        /// The stream ended or was reset; ``failure`` says why when no head came first.
         var finished = false
+        var failure: (any Error)?
     }
 
     let origin: HTTPOrigin
@@ -128,12 +135,20 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
                     continuation.resume(throwing: terminalError)
                     return
                 }
+                state.startPending = false
+                // A stream that ended while this call waited to flush was kept for it: collect it.
+                if state.finished {
+                    streams.removeValue(forKey: streamID)
+                }
+                else {
+                    streams[streamID] = state
+                }
                 if let already = state.receivedHead {
                     continuation.resume(returning: already)
                     return
                 }
                 if state.finished {
-                    continuation.resume(throwing: terminalError)
+                    continuation.resume(throwing: state.failure ?? terminalError)
                     return
                 }
                 state.headContinuation = continuation
@@ -238,7 +253,6 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
         }
     }
 
-    // swiftlint:disable:next cyclomatic_complexity
     private func feedInbound(_ bytes: [UInt8]) async throws {
         let events = try engine.receive(bytes)
         try await flushOutbound()
@@ -264,20 +278,14 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
                     break
 
                 case .responseEnd(let id):
-                    guard let state = streams.removeValue(forKey: id) else { continue }
-                    state.headContinuation?
-                        .resume(
-                            throwing: HTTPClientError.malformedResponse(
-                                "HTTP/2 stream ended before headers"
-                            )
-                        )
-                    state.channel.finish()
+                    let headless = HTTPClientError.malformedResponse(
+                        "HTTP/2 stream ended before headers"
+                    )
+                    end(id, failure: headless) { $0.finish() }
 
                 case .streamReset(let id, let code):
-                    guard let state = streams.removeValue(forKey: id) else { continue }
                     let err = HTTPClientError.malformedResponse("HTTP/2 stream reset: \(code)")
-                    state.headContinuation?.resume(throwing: err)
-                    state.channel.finish(throwing: err)
+                    end(id, failure: err) { $0.finish(throwing: err) }
 
                 case .goAway(let lastID, _):
                     // Streams above `lastID` were never processed by the server; fail them so callers can retry.
@@ -292,6 +300,27 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
             }
         }
         syncFastFlags()
+    }
+
+    /// Ends stream `id`: finishes its channel, then fails a head still awaited with `failure`, or
+    /// keeps the stream, head or `failure`, for a ``startStream(request:body:)`` yet to wait on it.
+    private func end(
+        _ id: HTTP2StreamID,
+        failure: any Error,
+        finishing finish: (PullChunkChannel) -> Void
+    ) {
+        guard var state = streams[id] else {
+            return
+        }
+        finish(state.channel)
+        guard !state.startPending else {
+            state.finished = true
+            if state.receivedHead == nil { state.failure = failure }
+            streams[id] = state
+            return
+        }
+        streams.removeValue(forKey: id)
+        state.headContinuation?.resume(throwing: failure)
     }
 
     private func failAllStreams(with error: any Error) {
