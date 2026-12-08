@@ -74,8 +74,28 @@ public enum QUICPacketCodec {
         frames: [QUICFrame],
         protector: QUICPacketProtection
     ) throws(QUICProtocolError) -> [UInt8] {
+        try encodeShortHeader(
+            dcid: dcid,
+            packetNumber: packetNumber,
+            keyPhase: keyPhase,
+            encodedFrames: encodeFrames(frames, pnLen: packetNumberLength(packetNumber)),
+            protector: protector
+        )
+    }
+
+    /// Seals `payload` as the frames of a 1-RTT packet, whatever its bytes: tests use it to reach
+    /// the frame decoders with payloads no `QUICFrame` encodes.
+    package static func encodeShortHeader(
+        dcid: [UInt8],
+        packetNumber: UInt64,
+        keyPhase: Bool = false,
+        encodedFrames payload: [UInt8],
+        protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> [UInt8] {
         let pnLen = packetNumberLength(packetNumber)
-        let payload = encodeFrames(frames, pnLen: pnLen)
+        // Header protection samples 16 bytes after the packet number (RFC 9001 §5.4.2).
+        let minimum = max(1, 20 - pnLen - 16)
+        let payload = payload + repeatElement(0, count: max(0, minimum - payload.count))
         var first: UInt8 = 0x40 | UInt8(pnLen - 1)
         if keyPhase { first |= 0x04 }
         var header: [UInt8] = [first]
