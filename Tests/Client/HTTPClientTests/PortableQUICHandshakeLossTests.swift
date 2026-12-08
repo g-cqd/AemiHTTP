@@ -14,17 +14,29 @@ import Testing
 /// on both ends recover it, instead of the handshake stalling.
 @Suite("A QUIC handshake completes when a flight is lost")
 struct PortableQUICHandshakeLossTests {
-    /// The QUIC v1 long-header packet types a datagram can start with (RFC 9000 §17.2).
-    enum LongHeader: UInt8 {
-        case initial = 0
-        case handshake = 2
+    /// The QUIC v1 packet types a datagram can start with (RFC 9000 §17.2, §17.3).
+    enum PacketKind: Equatable {
+        case initial
+        case handshake
+        case oneRTT
 
-        /// The type of a datagram's first packet, or `nil` for a short header.
+        /// The type of a datagram's first packet, or `nil` for 0-RTT and Retry.
         init?(firstByteOf datagram: [UInt8]) {
-            guard let first = datagram.first, first & 0x80 != 0 else {
+            guard let first = datagram.first else {
                 return nil
             }
-            self.init(rawValue: (first >> 4) & 0x03)
+            guard first & 0x80 != 0 else {
+                self = .oneRTT
+                return
+            }
+            switch (first >> 4) & 0x03 {
+                case 0:
+                    self = .initial
+                case 2:
+                    self = .handshake
+                default:
+                    return nil
+            }
         }
     }
 
@@ -33,7 +45,7 @@ struct PortableQUICHandshakeLossTests {
     /// The relay drops the first such datagram and every one sent within `burst` after it, and the
     /// result is how many it dropped once both ends completed the handshake.
     private static func handshake(
-        droppingFirst packet: LongHeader?,
+        droppingFirst packet: PacketKind?,
         _ direction: LossyUDPRelay.Direction,
         burst: Duration = .zero
     ) async throws -> Int {
@@ -47,7 +59,7 @@ struct PortableQUICHandshakeLossTests {
         let accepted = try await server.start(admission: nil)
         let firstDrop = Mutex<ContinuousClock.Instant?>(nil)
         let relay = try LossyUDPRelay(upstreamPort: server.boundPort) { way, _, datagram in
-            guard way == direction, let packet, LongHeader(firstByteOf: datagram) == packet else {
+            guard way == direction, let packet, PacketKind(firstByteOf: datagram) == packet else {
                 return false
             }
             return firstDrop.withLock { first in
@@ -63,12 +75,13 @@ struct PortableQUICHandshakeLossTests {
             Task { await server.shutdown() }
         }
         let anchors = try TLSTrustAnchors(rootsDER: [certDER])
-        let connection = try await PortableQUICClientDialer(trustAnchors: anchors)
+        let dialed = try await PortableQUICClientDialer(trustAnchors: anchors)
             .connect(
                 host: "127.0.0.1",
                 port: relay.port,
                 alpnProtocols: ["h3"]
             )
+        let connection = try #require(dialed as? PortableQUICClientConnection)
         // The server yields a connection only once its own side of the handshake completed; a
         // regression must fail within the liveness budget, not hang.
         let completed = await withTaskGroup(of: Bool.self) { group in
@@ -85,6 +98,16 @@ struct PortableQUICHandshakeLossTests {
             return first
         }
         #expect(completed, "the server never completed its side of the handshake")
+        // The client's side is confirmed only by HANDSHAKE_DONE (RFC 9001 §4.1.2), which the server
+        // resends when it is lost.
+        let deadline = ContinuousClock.now + TestLivenessBudget.scaled(.seconds(10))
+        while !connection.core.withLock(\.transport.handshakeConfirmed),
+            ContinuousClock.now < deadline
+        {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let confirmed = connection.core.withLock(\.transport.handshakeConfirmed)
+        #expect(confirmed, "the client never received HANDSHAKE_DONE")
         await connection.close(errorCode: 0)
         return relay.droppedCount
     }
@@ -119,5 +142,12 @@ struct PortableQUICHandshakeLossTests {
             burst: .milliseconds(200)
         )
         #expect(dropped >= 1)
+    }
+
+    /// The server's first 1-RTT datagram carries HANDSHAKE_DONE; nothing else the client receives
+    /// confirms its handshake, so the server must resend it (RFC 9000 §13.3).
+    @Test("Losing the server's HANDSHAKE_DONE is recovered")
+    func lostHandshakeDone() async throws {
+        #expect(try await Self.handshake(droppingFirst: .oneRTT, .toClient) == 1)
     }
 }

@@ -50,6 +50,7 @@ struct OneRTTServer {
             st.applicationReceive = clientKeys
             st.applicationSend = serverKeys
             st.handshakeComplete = true
+            st.transport.handshakeConfirmed = true
             st.adoptPeerLimits(
                 .permissivePeer(sourceConnectionID: clientCID, streamCredit: peerStreamCredit)
             )
@@ -67,10 +68,15 @@ struct OneRTTServer {
     }
 
     func receivePing(_ number: UInt64) async throws {
+        try await receive([.ping, .padding(count: 40)], number: number)
+    }
+
+    /// Delivers a 1-RTT packet carrying `frames`, sealed with the client's keys.
+    func receive(_ frames: [QUICFrame], number: UInt64) async throws {
         let packet = try QUICPacketCodec.encodeShortHeader(
             dcid: serverCID,
             packetNumber: number,
-            frames: [.ping, .padding(count: 40)],
+            frames: frames,
             protector: clientKeys
         )
         _ = try await connection.handleDatagram(packet)

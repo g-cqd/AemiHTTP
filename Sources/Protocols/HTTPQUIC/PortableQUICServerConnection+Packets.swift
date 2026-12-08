@@ -23,6 +23,8 @@ extension PortableQUICServerConnection {
                 if case .handshakeCompleted(let params) = ev {
                     st.negotiatedALPN = params.alpnProtocol
                     st.handshakeComplete = true
+                    // RFC 9001 §4.1.2: a server's handshake is confirmed when it completes.
+                    st.transport.handshakeConfirmed = true
                     justCompleted = true
                 }
             }

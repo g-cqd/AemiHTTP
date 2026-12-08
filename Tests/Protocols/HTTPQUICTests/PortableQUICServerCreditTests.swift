@@ -30,6 +30,7 @@ struct PortableQUICServerCreditTests {
                 trafficSecret: secret
             )
             st.handshakeComplete = true
+            st.transport.handshakeConfirmed = true
             st.adoptPeerLimits(.permissivePeer(sourceConnectionID: [0x22]))
         }
         return connection

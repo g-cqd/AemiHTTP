@@ -40,14 +40,36 @@ public protocol PortableQUICSendState {
     /// The key phase bit of the current sending keys (RFC 9001 §6).
     var sendKeyPhase: Bool { get }
 
-    /// Called for every ack-eliciting packet sent; a server restarts its idle timer (§10.1).
-    mutating func noteAckElicitingSent()
+    /// RFC 9000 §10.1: when the connection may be discarded for inactivity.
+    var idle: QUICIdleTimer { get set }
 }
 
 extension PortableQUICSendState {
-    /// Endpoints without an idle timer of their own ignore sends.
+    /// Restarts the idle timer for the first ack-eliciting packet sent since the last receive.
     public mutating func noteAckElicitingSent() {
-        // Nothing to restart.
+        idle.recordAckElicitingSend(at: .now)
+    }
+
+    /// Restarts the idle timer for an authenticated datagram; adopts the peer's timeout once the
+    /// handshake is done, returning `true` then: the deadline may have moved earlier.
+    @discardableResult
+    public mutating func noteActivity(authenticated: Bool) -> Bool {
+        let now = ContinuousClock.now
+        if authenticated { idle.recordActivity(at: now) }
+        guard handshakeComplete, !idle.handshakeComplete else {
+            return false
+        }
+        let peer = transport.peerTransportParameters
+        idle.handshakeCompleted(
+            peerIdleTimeout: peer.map { .milliseconds(Int64(clamping: $0.maxIdleTimeoutMs)) },
+            at: now
+        )
+        return true
+    }
+
+    /// When the connection expires, with the idle period at least three probe timeouts (§10.1).
+    public var idleDeadline: ContinuousClock.Instant {
+        idle.deadline(probeTimeout: transport.recovery.ptoDuration(for: .application))
     }
 
     /// Seals `frames` into the next 1-RTT packet; loss recovery tracks it when `tracking` is not empty.
@@ -336,7 +358,10 @@ extension PortableQUICSendState {
         }
         // RFC 9001 §4.9.2: HANDSHAKE_DONE confirms the handshake; Handshake packets are no longer
         // sent, so nothing of that space is resent.
-        if case .handshakeDone = frame { transport.recovery.discardSpace(.handshake) }
+        if case .handshakeDone = frame {
+            transport.handshakeConfirmed = true
+            transport.recovery.discardSpace(.handshake)
+        }
     }
 
     /// Applies a frame about one stream; returns what to hand its reader, if anything.

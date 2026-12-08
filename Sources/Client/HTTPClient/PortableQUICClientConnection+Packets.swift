@@ -206,6 +206,8 @@ extension PortableQUICClientConnection {
             }
         }
 
+        // RFC 9000 §10.1: an authenticated packet restarts the idle timer.
+        noteActivity(authenticated: !decoded.isEmpty)
         // Flush pending ACKs / flow-control updates / TLS Finished flight
         try flushControlFrames()
     }

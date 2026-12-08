@@ -44,12 +44,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     }
 
     let core: Mutex<CoreState>
-    /// The task that discards the connection at its idle deadline.
-    let idleTimer = Mutex<Task<Void, Never>?>(nil)
-    /// Sends a delayed 1-RTT ACK at its deadline.
-    let ackTimer = QUICDeadlineTimer()
-    /// Runs loss detection at its deadline (RFC 9002 §6.2).
-    let lossTimer = QUICDeadlineTimer()
+    /// The delayed-ACK, loss detection and idle timers.
+    let timers = PortableQUICTimers()
 
     /// The limits the server advertises in its transport parameters and then enforces.
     static let localLimits = QUICTransportParameters()
@@ -139,26 +135,9 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         }
     }
 
-    func close(errorCode: UInt64) async {
-        await close(with: .applicationClose(errorCode))
-    }
-
-    /// Closes the connection after `error` with the code it mandates, or silently after the peer's
-    /// own close (``QUICFrame/closing(after:)``).
-    func close(after error: any Error) async {
-        await close(with: .closing(after: error))
-    }
-
-    /// Discards the connection without a word, as an idle timeout does (RFC 9000 §10.1).
-    func discard() async {
-        await close(with: nil)
-    }
-
     /// Closes the connection, sending `closeFrame` when one is given and 1-RTT keys exist.
-    private func close(with closeFrame: QUICFrame?) async {
-        idleTimer.withLock { $0?.cancel() }
-        ackTimer.cancel()
-        lossTimer.cancel()
+    func close(sending closeFrame: QUICFrame?) async {
+        timers.cancelAll()
         let goodbye: [[UInt8]] = core.withLock { st in
             guard !st.closed else {
                 return []
@@ -295,7 +274,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             core.withLock { $0.transport.recovery.discardSpace(.initial) }
         }
         try releaseHeldDatagrams(validatingAddress: validates)
-        core.withLock { st in st.noteActivity(authenticated: !decoded.isEmpty) }
+        noteActivity(authenticated: !decoded.isEmpty)
         try flushControlFrames()
         return DatagramOutcome(
             authenticated: !decoded.isEmpty,

@@ -38,6 +38,9 @@ public struct PortableQUICTransportState: Sendable {
     public var ackSchedule = QUICAckSchedule(
         maxAckDelay: .milliseconds(Int64(QUICTransportParameters().maxAckDelayMs))
     )
+    /// Whether the handshake is confirmed (RFC 9001 §4.1.2): for a server once it completes, for a
+    /// client only once HANDSHAKE_DONE arrives, which can be lost and come later.
+    public var handshakeConfirmed = false
     /// Stream admission, flow-control credit and stream lifetime.
     public var ledger: QUICStreamLedger
 

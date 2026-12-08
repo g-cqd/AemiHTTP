@@ -70,16 +70,16 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var peerUniStreams = QUICSendCredit(limit: 0)
         var streamOpenWaiters: [UInt64: CheckedContinuation<Void, Never>] = [:]
         var nextStreamOpenWaiterID: UInt64 = 0
+        /// RFC 9000 §10.1: when the connection may be discarded for inactivity.
+        var idle: QUICIdleTimer
         var negotiatedALPN: String?
         var handshakeComplete = false
         var closed = false
     }
 
     let core: Mutex<CoreState>
-    /// Sends a delayed 1-RTT ACK at its deadline.
-    let ackTimer = QUICDeadlineTimer()
-    /// Runs loss detection at its deadline (RFC 9002 §6.2).
-    let lossTimer = QUICDeadlineTimer()
+    /// The delayed-ACK, loss detection and idle timers.
+    let timers = PortableQUICTimers()
 
     /// The limits the client advertises in its transport parameters and then enforces.
     static let localLimits = QUICTransportParameters()
@@ -98,6 +98,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         fd: Int32,
         alpnProtocols: [String],
         anchors: TLSTrustAnchors,
+        idleTimeout: Duration = .seconds(30),
         releaseDescriptor: @escaping @Sendable (Int32) -> Void = { _ = closeDescriptor($0) }
     ) {
         self.peer = TransportAddress(host: host, port: port)
@@ -127,6 +128,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         // Keep Initial ClientHello inside a single 1200-byte unfragmented UDP datagram (RFC 9000 §14.1).
         tlsConfig.groups = [.x25519, .secp256r1]
         var transportParameters = Self.localLimits
+        transportParameters.maxIdleTimeoutMs = UInt64(idleTimeout / .milliseconds(1))
         transportParameters.initialSourceConnectionID = scid
         tlsConfig.quicTransportParameters = transportParameters.encode()
 
@@ -141,10 +143,17 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
                 localConnectionID: scid,
                 initialSend: initClient,
                 initialReceive: initServer,
-                originalDCID: dcid
+                originalDCID: dcid,
+                // The handshake has its own, shorter deadline (``performHandshake(timeout:)``).
+                idle: QUICIdleTimer(
+                    idleTimeout: idleTimeout,
+                    handshakeTimeout: idleTimeout,
+                    now: .now
+                )
             )
         )
         startTimers()
+        startIdleTimer()
     }
 
     func inboundStreams() -> AsyncStream<any QUICStream> { inboundUniStream }
@@ -244,16 +253,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         }
     }
 
-    func close(errorCode: UInt64) async {
-        await close(sending: .applicationClose(errorCode))
-    }
-
-    /// Closes the connection after `error`; a transport violation names its RFC 9000 §20.1 code.
-    func close(after error: any Error) async {
-        await close(sending: .closing(after: error))
-    }
-
-    private func close(sending closeFrame: QUICFrame?) async {
+    func close(sending closeFrame: QUICFrame?) async {
         var openers: [CheckedContinuation<Void, Never>] = []
         defer { for opener in openers { opener.resume() } }
         // Only the first close tears down: the descriptor number may since belong to another socket.
@@ -271,8 +271,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         guard first else {
             return
         }
-        ackTimer.cancel()
-        lossTimer.cancel()
+        timers.cancelAll()
         for packet in goodbye { try? transmit(packet) }
         // From here no send or receive reaches the number; the read source's cancel handler (or the
         // branch below) releases it only afterwards.
