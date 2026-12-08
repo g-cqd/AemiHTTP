@@ -553,6 +553,69 @@ jobs:
 
 
   # ---------------------------------------------------------------------------
+  # External h3spec against the PORTABLE QUIC stack — a gate. The Network.framework listener below
+  # cannot pass (11 platform-blocked rows); the portable stack chooses its own CONNECTION_CLOSE codes
+  # and passes all 49 cases (measured locally with this exact sequence: 15/15 "HTTP/3 servers",
+  # 34/34 "QUIC servers"). h3spec exits non-zero on any failure, so each step fails the job.
+  # ---------------------------------------------------------------------------
+  h3spec-portable:
+    name: Conformance · h3spec · Portable QUIC · macOS
+    needs: ci
+    runs-on: macos-26
+    steps:
+      - name: Setup · Check Out Sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup · Install Swift
+        uses: ./.github/actions/swift
+      - name: Cache · Restore SwiftPM
+        id: cache
+        uses: ./.github/actions/spm-restore
+        with:
+          name: release
+      - name: Download h3spec (pinned release, arm64 mac binary)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.13 -R kazu-yamamoto/h3spec -p "h3spec-mac-arm64" -O /tmp/h3spec --clobber
+          chmod +x /tmp/h3spec
+      - name: Build example server (release)
+        run: swift build -c release --product httpd-example --scratch-path "$SCRATCH"
+      - name: Start httpd-example (portable QUIC + self-signed TLS)
+        run: |
+          BIN="$(swift build -c release --product httpd-example --scratch-path "$SCRATCH" --show-bin-path)/httpd-example"
+          HTTPD_QUIC=portable HTTPD_QUIET=1 "$BIN" 14435 networkFramework tls quiet >/tmp/httpd-portable-h3.log 2>&1 &
+          echo $! > /tmp/httpd-portable-h3.pid
+          for _ in $(seq 1 40); do
+            curl -sk --max-time 1 -o /dev/null https://127.0.0.1:14435/ && break
+            sleep 0.5
+          done
+          curl -skI --max-time 4 https://127.0.0.1:14435/ | grep -i alt-svc
+      - name: h3spec — HTTP/3 servers (RFC 9114, RFC 9204)
+        run: /tmp/h3spec 127.0.0.1 14435 -n -t 4000 -m "HTTP/3 servers" 2>&1 | tee /tmp/h3spec-portable-http3.txt
+      - name: h3spec — QUIC servers (RFC 9000, RFC 9001)
+        run: /tmp/h3spec 127.0.0.1 14435 -n -t 4000 -m "QUIC servers" 2>&1 | tee /tmp/h3spec-portable-quic.txt
+      - name: Stop the server
+        if: always()
+        run: kill "$(cat /tmp/httpd-portable-h3.pid)" 2>/dev/null || true
+      - name: Upload h3spec reports and server log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: h3spec-portable-reports
+          path: |
+            /tmp/h3spec-portable-http3.txt
+            /tmp/h3spec-portable-quic.txt
+            /tmp/httpd-portable-h3.log
+          if-no-files-found: ignore
+      - name: Cache · Save SwiftPM
+        if: ${{ always() }}
+        uses: ./.github/actions/spm-save
+        with:
+          name: release
+          hit: ${{ steps.cache.outputs.hit }}
+
+
+  # ---------------------------------------------------------------------------
   # External h3spec — EVIDENCE, not a gate, and dispatch-only so it never contributes a red X that
   # everyone learns to ignore. That is the failure mode this job was in: `continue-on-error: true`,
   # 48/49 red on every run, gating nothing and proving nothing.
@@ -772,6 +835,8 @@ jobs:
 #     are fixed. Only generic/http2-3 stay out, for the invalid-preface GOAWAY (a benign ambiguity).
 #   • Autobahn (WebSocket, RFC 6455) — PROMOTED to a required gate (P10, 2026-07-02) after
 #     consecutive green runs; the fuzzingclient report gate blocks on any FAILED case.
+#   • HTTP/3 on the portable QUIC stack — h3spec runs against it in `h3spec-portable` and fails the
+#     workflow on any of its 49 cases (all pass as of 2026-12-08).
 #   • HTTP/3 (RFC 9114 / RFC 9204) — REQUIRED as `h3-conformance`, driven from the in-repo suites
 #     that mirror h3spec's catalog row-for-row. The external tool moved to `h3spec-observation`
 #     (dispatch-only, non-gating): a re-run showed its 48 failures are one QUIC handshake timeout

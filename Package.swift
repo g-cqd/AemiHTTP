@@ -445,7 +445,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "httpd-example",
-            dependencies: ["HTTPCore", "HTTPServer", "HTTPTransport", "WebSocket"],
+            dependencies: [
+                "HTTPCore", "HTTPQUIC", "HTTPServer", "HTTPTLS", "HTTPTransport", "WebSocket"
+            ],
             path: "Sources/Examples/httpd-example"
         ),
         .target(

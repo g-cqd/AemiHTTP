@@ -59,22 +59,42 @@ public enum DevTLSIdentity {
         return (tls, certificate)
     }
 
+    /// The key of a self-signed dev identity.
+    public enum KeyAlgorithm: Sendable {
+        /// RSA, 2,048 bits.
+        case rsa2048
+        /// ECDSA over P-256, which the portable TLS engine signs with natively.
+        case p256
+
+        var opensslArguments: [String] {
+            switch self {
+                case .rsa2048:
+                    ["-newkey", "rsa:2048"]
+                case .p256:
+                    ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
+            }
+        }
+    }
+
     /// A self-signed identity as PEM texts (RFC 7468) for the PEM intake (G3) and SAN/DER fixtures.
     ///
     /// Returns the certificate and its unencrypted private key. Dev/test only, like everything here.
     /// The certificate carries `DNS:localhost` and `IP:127.0.0.1` SANs (RFC 5280 §4.2.1.6).
     public static func selfSignedPEM(
-        commonName: String = "localhost"
+        commonName: String = "localhost",
+        key algorithm: KeyAlgorithm = .rsa2048
     ) throws -> (certificatePEM: String, privateKeyPEM: String) {
         try withScratchDirectory { directory in
             let key = directory.appendingPathComponent("key.pem").path
             let certificate = directory.appendingPathComponent("cert.pem").path
-            try run([
-                "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
-                "-keyout", key, "-out", certificate, "-days", "365",
-                "-subj", "/CN=\(commonName)",
-                "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"
-            ])
+            try run(
+                ["req", "-x509"] + algorithm.opensslArguments + [
+                    "-sha256", "-nodes",
+                    "-keyout", key, "-out", certificate, "-days", "365",
+                    "-subj", "/CN=\(commonName)",
+                    "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"
+                ]
+            )
             return (
                 certificatePEM: try text(atPath: certificate),
                 privateKeyPEM: try text(atPath: key)

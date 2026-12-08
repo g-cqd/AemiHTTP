@@ -90,7 +90,11 @@ case (config: `.github/conformance/autobahn/fuzzingclient.json`). The in-house W
 
 ## HTTP/3 / QUIC — RFC 9114 / RFC 9204 (and what h3spec can and cannot do)
 
-**Gated in-repo (`h3-conformance`, required); external h3spec is dispatch-only evidence.**
+**Gated in-repo (`h3-conformance`, required) and, for the portable QUIC stack, by external h3spec
+(`h3spec-portable`).** `httpd-example` with `HTTPD_QUIC=portable` serves HTTP/3 on the portable stack,
+and the `h3spec-portable` job runs h3spec v0.1.13 against it: 15/15 "HTTP/3 servers" and 34/34 "QUIC
+servers" (measured locally with the job's exact commands, 2026-12-08). Against the Network.framework
+listener, h3spec stays dispatch-only evidence (`h3spec-observation`), for the reasons below.
 
 The gate is the `HTTP3Tests` / `QPACKTests` suites plus the real-QUIC loopback in
 `HTTPServerHTTP3Tests`, run in release by the `h3-conformance` job. `H3SpecTests` mirrors h3spec's
