@@ -69,9 +69,11 @@ only the I/O floor differs — Network.framework / kqueue on Apple, an `epoll` b
 test suite runs on both (CI: `ubuntu-latest` + macOS; locally, `scripts/linux-test.sh` via apple/container).
 HTTP/3 serving uses Network.framework's QUIC by default. `HTTPQUIC` also provides a portable QUIC v1 client
 and server over POSIX UDP with the in-house TLS 1.3: the client is `HTTPClient`'s HTTP/3 transport on Linux,
-and the server (`PortableQUICServerTransport`) is opt-in on every platform. The portable server enforces the
-RFC 9000 stream-count and flow-control limits it advertises, sends at most three times what it received to an
-address it has not validated (§8.1), and discards a session idle past `idleTimeout` (default 30 s, §10.1) or
+and the server (`PortableQUICServerTransport`) is opt-in on every platform. The portable stack enforces the
+RFC 9000/9001/9002 transport rules itself — every limit it advertises, closes with the mandated codes, loss
+recovery with probe timeouts — and passes h3spec's QUIC and HTTP/3 server checks; see
+[ADR 0015](docs/adr/0015-portable-quic-transport-rules.md). The server sends at most three times what it received
+to an address it has not validated (§8.1), and discards a session idle past `idleTimeout` (default 30 s, §10.1) or
 whose handshake is not done within `handshakeTimeout` (default 10 s).
 
 An outbound **HTTP client** (`HTTPClient`) rides the same POSIX backbones (no `URLSession`, no libcurl /
