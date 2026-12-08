@@ -109,6 +109,11 @@ CVE references name the published vulnerability class each row defends against (
 | Client verifies the IP literal it dialed against the certificate's IP SANs | CWE-295; CVE-2025-4947 class | `PortableQUICEndToEndTests.ipLiteralMustMatchCertificate` |
 | The portable server's session map resists hash flooding: keyed by the peer address (`PeerKey`, synthesized `Hashable`), hashed by Swift's `Hasher`, which is seeded randomly per process, so colliding keys cannot be precomputed. Setting `SWIFT_DETERMINISTIC_HASHING` disables the seeding; never set it in production | CWE-407; CVE-2025-24947, CVE-2025-29908 class (unseeded connection-ID tables) | `PortableQUICServerTransport.State.sessions` |
 
+### TLS 1.3 key exchange (portable stack, `HTTPTLS`)
+| Defense | Reference | Location / test |
+|---|---|---|
+| Hybrid post-quantum groups (X25519MLKEM768, SecP256r1MLKEM768) come first where ML-KEM is available; a client that lists one but shares only a classical group gets a HelloRetryRequest for the hybrid share, at the cost of a round trip; a client that lists none is served classically | RFC 8446 §4.2.8, §4.1.4; draft-ietf-tls-ecdhe-mlkem | `TLSServerConnection.selectGroup`, `TLSDefaults.groups`; `PostQuantumKeyExchangeTests.negotiation` |
+
 ### Audit-driven hardening (2026-06-22)
 Traced in `docs/audit/2026-06-22-standards-and-improvements-audit.md`:
 `SO_NOSIGPIPE` on every POSIX socket so a peer RST mid-`write` cannot kill the process (T-F1,

@@ -116,6 +116,11 @@ extension TLSServerConnection {
     /// §4.2.8 group selection, server preference: among mutually supported implemented
     /// groups, prefer the first with a client share (avoiding a gratuitous HRR); with no
     /// share anywhere, the first common group — the HRR target.
+    ///
+    /// A post-quantum hybrid group goes first: a client that lists one but shared only a
+    /// classical group is asked for the hybrid share with a HelloRetryRequest (§4.1.4). That
+    /// costs a round trip, and makes the key exchange resist recording now and decrypting later.
+    /// A client that lists none is served classically, as before.
     private func selectGroup(
         clientGroups: [TLSNamedGroup], shares: [TLSKeyShareEntry]
     ) throws(TLSHandshakeError) -> TLSNamedGroup {
@@ -133,7 +138,12 @@ extension TLSServerConnection {
         guard let first = common.first else {
             throw .negotiationFailed("groups")  // §4.1.1
         }
-        return common.first { group in shares.contains { $0.group == group } } ?? first
+        let shared = { (group: TLSNamedGroup) in shares.contains { $0.group == group } }
+        let hybrid = common.filter(\.isPostQuantumHybrid)
+        if let hybridGroup = hybrid.first(where: shared) ?? hybrid.first {
+            return hybridGroup
+        }
+        return common.first(where: shared) ?? first
     }
 
     /// §4.1.4: sends the single permitted HelloRetryRequest naming `group`.

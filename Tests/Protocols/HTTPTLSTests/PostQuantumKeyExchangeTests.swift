@@ -26,86 +26,109 @@ struct PostQuantumKeyExchangeTests {
         return (identity, authority.der)
     }
 
-    @Test("X25519MLKEM768 completes a 1-RTT TLS 1.3 handshake and exchanges application data")
-    func x25519MLKEM768Handshake() async throws {
-        guard TLSNamedGroup.isMLKEMAvailable else {
-            return
-        }
+    /// What a handshake settled on.
+    struct Outcome: Equatable {
+        var serverGroup: TLSNamedGroup?
+        var clientGroup: TLSNamedGroup?
+        var retried: Bool
+    }
+
+    /// Runs a handshake with each side's groups (`nil` keeps the defaults); the client sends a
+    /// key share for its first group only.
+    private func handshake(
+        server serverGroups: [TLSNamedGroup]? = nil,
+        client clientGroups: [TLSNamedGroup]? = nil
+    ) async throws -> Outcome {
         let pki = try Self.makePKI()
         var serverConfig = TLSServerConfiguration()
-        serverConfig.groups = [.x25519MLKEM768]
+        if let serverGroups { serverConfig.groups = serverGroups }
         var clientConfig = TLSClientConfiguration(
-            serverName: "pqc.test", trustRootsDER: [pki.rootDER]
+            serverName: "pqc.test",
+            trustRootsDER: [pki.rootDER]
         )
-        clientConfig.groups = [.x25519MLKEM768, .x25519]
-
+        if let clientGroups { clientConfig.groups = clientGroups }
         let (server, client) = try await driveHandshake(
-            serverConfig: serverConfig, identity: pki.identity, clientConfig: clientConfig
+            serverConfig: serverConfig,
+            identity: pki.identity,
+            clientConfig: clientConfig
         )
-        #expect(server.negotiated?.group == .x25519MLKEM768)
-        #expect(client.negotiated?.group == .x25519MLKEM768)
-        #expect(!client.usedHelloRetry)
+        return Outcome(
+            serverGroup: server.negotiated?.group,
+            clientGroup: client.negotiated?.group,
+            retried: client.usedHelloRetry
+        )
     }
 
-    @Test("SecP256r1MLKEM768 completes a 1-RTT TLS 1.3 handshake and exchanges application data")
-    func secp256r1MLKEM768Handshake() async throws {
-        guard TLSNamedGroup.isMLKEMAvailable else {
-            return
-        }
-        let pki = try Self.makePKI()
-        var serverConfig = TLSServerConfiguration()
-        serverConfig.groups = [.secp256r1MLKEM768]
-        var clientConfig = TLSClientConfiguration(
-            serverName: "pqc.test", trustRootsDER: [pki.rootDER]
-        )
-        clientConfig.groups = [.secp256r1MLKEM768, .secp256r1]
-
-        let (server, client) = try await driveHandshake(
-            serverConfig: serverConfig, identity: pki.identity, clientConfig: clientConfig
-        )
-        #expect(server.negotiated?.group == .secp256r1MLKEM768)
-        #expect(client.negotiated?.group == .secp256r1MLKEM768)
-        #expect(!client.usedHelloRetry)
+    /// One pairing of server and client groups, and what the handshake must settle on.
+    struct Pairing: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let server: [TLSNamedGroup]?
+        let client: [TLSNamedGroup]?
+        let group: TLSNamedGroup
+        let retried: Bool
+        /// Whether ML-KEM must be available for the pairing to mean anything.
+        var needsMLKEM = true
     }
 
-    @Test("default PQC client connects to classical-only X25519 server in 1-RTT (no HRR)")
-    func hybridClientAgainstClassicalServer() async throws {
-        guard TLSNamedGroup.isMLKEMAvailable else {
+    static let pairings: [Pairing] = [
+        Pairing(
+            testDescription: "X25519MLKEM768 on both ends, in 1-RTT",
+            server: [.x25519MLKEM768],
+            client: [.x25519MLKEM768, .x25519],
+            group: .x25519MLKEM768,
+            retried: false
+        ),
+        Pairing(
+            testDescription: "SecP256r1MLKEM768 on both ends, in 1-RTT",
+            server: [.secp256r1MLKEM768],
+            client: [.secp256r1MLKEM768, .secp256r1],
+            group: .secp256r1MLKEM768,
+            retried: false
+        ),
+        Pairing(
+            testDescription: "the default client and an X25519-only server, in 1-RTT",
+            server: [.x25519],
+            client: nil,
+            group: .x25519,
+            retried: false
+        ),
+        Pairing(
+            testDescription:
+                "a client listing X25519MLKEM768 but sharing X25519 is asked for the hybrid",
+            server: nil,
+            client: [.x25519, .x25519MLKEM768],
+            group: .x25519MLKEM768,
+            retried: true
+        ),
+        Pairing(
+            testDescription: "a classical-only client is served, without a HelloRetryRequest",
+            server: nil,
+            client: [.x25519, .secp256r1],
+            group: .x25519,
+            retried: false,
+            needsMLKEM: false
+        ),
+        Pairing(
+            testDescription: "the default client retries for a server demanding SecP256r1MLKEM768",
+            server: [.secp256r1MLKEM768],
+            client: nil,
+            group: .secp256r1MLKEM768,
+            retried: true
+        )
+    ]
+
+    @Test("each pairing of groups settles as RFC 8446 §4.2.8 and §4.1.4 say", arguments: pairings)
+    func negotiation(_ pairing: Pairing) async throws {
+        guard TLSNamedGroup.isMLKEMAvailable || !pairing.needsMLKEM else {
             return
         }
-        let pki = try Self.makePKI()
-        var serverConfig = TLSServerConfiguration()
-        serverConfig.groups = [.x25519]
-        let clientConfig = TLSClientConfiguration(
-            serverName: "pqc.test", trustRootsDER: [pki.rootDER]
+        let outcome = try await handshake(server: pairing.server, client: pairing.client)
+        let expected = Outcome(
+            serverGroup: pairing.group,
+            clientGroup: pairing.group,
+            retried: pairing.retried
         )
-
-        let (server, client) = try await driveHandshake(
-            serverConfig: serverConfig, identity: pki.identity, clientConfig: clientConfig
-        )
-        #expect(server.negotiated?.group == .x25519)
-        #expect(client.negotiated?.group == .x25519)
-        #expect(!client.usedHelloRetry)
-    }
-
-    @Test("PQC client completes HelloRetryRequest when server demands SecP256r1MLKEM768")
-    func hybridHelloRetryRequest() async throws {
-        guard TLSNamedGroup.isMLKEMAvailable else {
-            return
-        }
-        let pki = try Self.makePKI()
-        var serverConfig = TLSServerConfiguration()
-        serverConfig.groups = [.secp256r1MLKEM768]
-        let clientConfig = TLSClientConfiguration(
-            serverName: "pqc.test", trustRootsDER: [pki.rootDER]
-        )
-
-        let (server, client) = try await driveHandshake(
-            serverConfig: serverConfig, identity: pki.identity, clientConfig: clientConfig
-        )
-        #expect(server.negotiated?.group == .secp256r1MLKEM768)
-        #expect(client.negotiated?.group == .secp256r1MLKEM768)
-        #expect(client.usedHelloRetry)
+        #expect(outcome == expected)
     }
 
     @Test("malformed X25519MLKEM768 client share fails with illegal_parameter")
