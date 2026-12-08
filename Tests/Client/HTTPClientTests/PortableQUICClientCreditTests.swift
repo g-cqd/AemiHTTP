@@ -160,7 +160,13 @@ struct PortableQUICClientCreditTests {
     @Test("After close, no send reaches the connection's socket")
     func closedConnectionNeverSends() async throws {
         var pair: [Int32] = [-1, -1]
-        try #require(socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0)
+        // Glibc vends SOCK_DGRAM as the C enum `__socket_type`; `socketpair` takes Int32.
+        #if canImport(Darwin)
+            let datagram = SOCK_DGRAM
+        #else
+            let datagram = Int32(SOCK_DGRAM.rawValue)
+        #endif
+        try #require(socketpair(AF_UNIX, datagram, 0, &pair) == 0)
         let (socket, observer) = (pair[0], pair[1])
         defer {
             _ = PortableQUICClientConnection.closeDescriptor(socket)

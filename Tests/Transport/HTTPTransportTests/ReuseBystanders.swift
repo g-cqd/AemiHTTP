@@ -53,7 +53,7 @@
 
         private func cycle() {
             var fds: [Int32] = [-1, -1]
-            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
+            guard socketpair(AF_UNIX, BindContractSubject.streamSocketType, 0, &fds) == 0 else {
                 usleep(1_000)
                 return
             }
