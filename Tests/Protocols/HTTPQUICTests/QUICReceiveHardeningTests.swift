@@ -167,7 +167,7 @@ struct QUICReceiveHardeningTests {
         let server = OneRTTServer.make()
         for number: UInt64 in [0, 1, 5] { try await server.receivePing(number) }
         // The ACK Delay field reports real elapsed time; the ranges are what is under test here.
-        guard case .ack(let largest, _, let firstRange, let extra) = try server.lastAck() else {
+        guard case .ack(let largest, _, let firstRange, let extra) = server.lastAck() else {
             Issue.record("expected an ACK")
             return
         }

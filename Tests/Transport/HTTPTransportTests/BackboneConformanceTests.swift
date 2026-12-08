@@ -41,17 +41,16 @@ struct BackboneConformanceTests {
         let transport = try TransportFactory.make(
             TransportConfiguration(host: "127.0.0.1", port: 0, backbone: backbone)
         )
-        _ = try await transport.start()
-        defer { Task { await transport.shutdown() } }
-
-        let descriptor = Self.openIPv4Connection(host: exposedHost, port: transport.boundPort)
-        if descriptor >= 0 {
-            close(descriptor)
+        try await Self.whileStarted(transport) {
+            let descriptor = Self.openIPv4Connection(host: exposedHost, port: transport.boundPort)
+            if descriptor >= 0 {
+                close(descriptor)
+            }
+            #expect(
+                descriptor == -1,
+                "\(backbone.rawValue) exposed a loopback-configured listener at \(exposedHost)"
+            )
         }
-        #expect(
-            descriptor == -1,
-            "\(backbone.rawValue) exposed a loopback-configured listener at \(exposedHost)"
-        )
     }
 
     @Test(
@@ -148,14 +147,26 @@ struct BackboneConformanceTests {
         return descriptor
     }
 
+    /// Starts `transport`, runs `body`, then shuts it down, holding the connection stream throughout:
+    /// dropping it shuts a Network.framework transport down, which would clear `boundPort` while
+    /// `body` reads it.
+    private static func whileStarted(
+        _ transport: any ServerTransport,
+        _ body: () throws -> Void
+    ) async throws {
+        let stream = try await transport.start()
+        try withExtendedLifetime(stream) { try body() }
+        await transport.shutdown()
+    }
+
     @Test(
         "binds a non-zero ephemeral port after start",
         .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)), arguments: socketBackbones)
     func bindsEphemeralPort(_ backbone: TransportBackbone) async throws {
         let transport = try makeTransport(backbone)
-        _ = try await transport.start()
-        #expect(transport.boundPort != 0, "\(backbone.rawValue) bound no port")
-        await transport.shutdown()
+        try await Self.whileStarted(transport) {
+            #expect(transport.boundPort != 0, "\(backbone.rawValue) bound no port")
+        }
     }
 
     @Test(

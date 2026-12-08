@@ -96,7 +96,7 @@ extension PortableQUICClientConnection {
                 st.initialReceive,
                 st.handshakeReceive,
                 st.applicationReceive,
-                st.largestRecvPN
+                st.transport.largestRecvPN
             )
         }
         let decoded = try QUICPacketCodec.decodeDatagram(
@@ -129,7 +129,7 @@ extension PortableQUICClientConnection {
                         st.initialSend = ic
                         st.initialReceive = isrv
                         // RFC 9002 §6.3: a Retry resets loss recovery for the Initial packets.
-                        st.recovery.discardSpace(.initial)
+                        st.transport.recovery.discardSpace(.initial)
                         let hello = QUICFrame.crypto(offset: 0, data: st.initialClientHelloBytes)
                         return
                             st.sealLongHeader(
@@ -185,7 +185,7 @@ extension PortableQUICClientConnection {
             let snap2 = core.withLock { st in
                 (
                     st.localConnectionID.count, st.handshakeReceive, st.applicationReceive,
-                    st.largestRecvPN
+                    st.transport.largestRecvPN
                 )
             }
             let pass2 = try QUICPacketCodec.decodeDatagram(

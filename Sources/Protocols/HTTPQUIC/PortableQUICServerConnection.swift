@@ -15,6 +15,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
     let inboundCont: AsyncStream<any QUICStream>.Continuation
 
     struct CoreState {
+        /// The transport state shared with the client connection's.
+        var transport = PortableQUICTransportState(isServer: true, limits: localLimits)
         var tls: TLSServerConnection
         var localConnectionID: [UInt8]
         var peerConnectionID: [UInt8]
@@ -27,31 +29,14 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var applicationReceiveNext: QUICPacketProtection?
         var sendKeyPhase = false
         var receiveKeyPhase = false
-        var nextPN: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0, .application: 0]
-        var largestRecvPN: [QUICPacketSpace: UInt64] = [:]
-        var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] = [:]
-        /// The peer's transport parameters, once the handshake delivered them.
-        var peerTransportParameters: QUICTransportParameters?
-        var ackNeeded: [QUICPacketSpace: Bool] = [:]
-        var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] = [:]
-        var cryptoSendOffset: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0]
         var nextServerBidi: UInt64 = 1
         var nextServerUni: UInt64 = 3
-        var streamSendOffset: [QUICStreamID: UInt64] = [:]
-        var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
-        /// RFC 9000 §2–§4: what the peer may open and send, as advertised in ``localLimits``.
-        var ledger = QUICStreamLedger(isServer: true, limits: localLimits)
         /// Servers send no address-validation token in Initial packets.
         let initialToken: [UInt8] = []
         /// RFC 9000 §8.1: what may be sent before the client's address is validated.
         var amplification = QUICAmplificationLimit()
         /// RFC 9000 §10.1: when the connection may be discarded for inactivity.
         var idle: QUICIdleTimer
-        /// RFC 9000 §13.2: when the 1-RTT ACK is due.
-        var ackSchedule = QUICAckSchedule(
-            maxAckDelay: .milliseconds(Int64(localLimits.maxAckDelayMs))
-        )
-        var recovery = QUICLossRecovery()
         var negotiatedALPN: String?
         var handshakeComplete = false
         var yielded = false
@@ -148,8 +133,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             }
             let sid = QUICStreamID(rawID)
             let box = makeStream(sid)
-            st.streamBoxes[sid] = box
-            st.ledger.openLocal(sid)
+            st.track(box, role: .server)
+            st.transport.ledger.openLocal(sid)
             return box
         }
     }
@@ -179,8 +164,8 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 return []
             }
             st.closed = true
-            let boxes = st.streamBoxes.values
-            st.streamBoxes.removeAll()
+            let boxes = st.transport.streamBoxes.values
+            st.transport.streamBoxes.removeAll()
             for box in boxes { box.fail(TransportError.closed) }
             return closeFrame.map { st.sealClose($0) } ?? []
         }
@@ -211,7 +196,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 st.applicationReceive,
                 st.applicationReceiveNext,
                 st.receiveKeyPhase,
-                st.largestRecvPN
+                st.transport.largestRecvPN
             )
         }
         let decoded = try QUICPacketCodec.decodeDatagram(
@@ -271,7 +256,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                 (
                     st.localConnectionID.count, st.handshakeReceive, st.applicationReceive,
                     st.applicationReceiveNext,
-                    st.receiveKeyPhase, st.largestRecvPN
+                    st.receiveKeyPhase, st.transport.largestRecvPN
                 )
             }
             pass2Packets = try QUICPacketCodec.decodeDatagram(
@@ -307,7 +292,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         if validates {
             // RFC 9001 §4.9.1: once the client sends Handshake packets it no longer reads Initial
             // ones, so the server stops resending its Initial packets.
-            core.withLock { $0.recovery.discardSpace(.initial) }
+            core.withLock { $0.transport.recovery.discardSpace(.initial) }
         }
         try releaseHeldDatagrams(validatingAddress: validates)
         core.withLock { st in st.noteActivity(authenticated: !decoded.isEmpty) }

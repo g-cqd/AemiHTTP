@@ -40,6 +40,11 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
     let inboundUniCont: AsyncStream<any QUICStream>.Continuation
 
     struct CoreState {
+        /// The transport state shared with the server connection's.
+        var transport = PortableQUICTransportState(
+            isServer: false,
+            limits: PortableQUICClientConnection.localLimits
+        )
         var tls: TLSClientConnection
         var peerConnectionID: [UInt8]
         var localConnectionID: [UInt8]
@@ -58,28 +63,8 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var handledRetry = false
         /// The Source Connection ID of the Retry this client accepted, which the server must echo.
         var acceptedRetrySourceConnectionID: [UInt8]?
-        var recovery = QUICLossRecovery()
-        var nextPN: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0, .application: 0]
-        var largestRecvPN: [QUICPacketSpace: UInt64] = [:]
-        var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] = [:]
-        /// The peer's transport parameters, once the handshake delivered them.
-        var peerTransportParameters: QUICTransportParameters?
-        var ackNeeded: [QUICPacketSpace: Bool] = [:]
-        var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] = [:]
-        var cryptoSendOffset: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0]
         var nextClientBidi: UInt64 = 0
         var nextClientUni: UInt64 = 2
-        var streamSendOffset: [QUICStreamID: UInt64] = [:]
-        var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
-        /// RFC 9000 §13.2: when the 1-RTT ACK is due.
-        var ackSchedule = QUICAckSchedule(
-            maxAckDelay: .milliseconds(Int64(QUICTransportParameters().maxAckDelayMs))
-        )
-        /// RFC 9000 §2–§4: what the server may open and send, as advertised in ``localLimits``.
-        var ledger = QUICStreamLedger(
-            isServer: false,
-            limits: PortableQUICClientConnection.localLimits
-        )
         /// Streams the server lets this client open (RFC 9000 §4.6); zero until its parameters arrive.
         var peerBidiStreams = QUICSendCredit(limit: 0)
         var peerUniStreams = QUICSendCredit(limit: 0)
@@ -172,10 +157,10 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             guard let ch = flights.first(where: { $0.level == 0 }) else {
                 throw QUICProtocolError.handshakeFailed("TLS did not emit ClientHello")
             }
-            let pn = st.nextPN[.initial] ?? 0
-            st.nextPN[.initial] = pn + 1
-            let off = st.cryptoSendOffset[.initial] ?? 0
-            st.cryptoSendOffset[.initial] = off + UInt64(ch.bytes.count)
+            let pn = st.transport.nextPN[.initial] ?? 0
+            st.transport.nextPN[.initial] = pn + 1
+            let off = st.transport.cryptoSendOffset[.initial] ?? 0
+            st.transport.cryptoSendOffset[.initial] = off + UInt64(ch.bytes.count)
             let pkt = try QUICPacketCodec.encodeInitial(
                 dcid: st.peerConnectionID,
                 scid: st.localConnectionID,
@@ -186,7 +171,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
                 minimumDatagramSize: QUICPacketCodec.minimumInitialDatagramSize
             )
             st.initialClientHelloBytes = ch.bytes
-            st.recovery.onPacketSent(
+            st.transport.recovery.onPacketSent(
                 space: .initial,
                 packetNumber: pn,
                 bytes: pkt.count,
@@ -278,8 +263,8 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             }
             st.closed = true
             openers = st.takeStreamOpenWaiters()
-            let boxes = st.streamBoxes.values
-            st.streamBoxes.removeAll()
+            let boxes = st.transport.streamBoxes.values
+            st.transport.streamBoxes.removeAll()
             for box in boxes { box.fail(TransportError.closed) }
             return (true, closeFrame.map { st.sealClose($0) } ?? [])
         }

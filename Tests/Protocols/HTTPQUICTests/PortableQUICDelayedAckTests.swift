@@ -20,7 +20,7 @@ struct PortableQUICDelayedAckTests {
         try await server.receivePing(0)
         try await server.receivePing(1)
         #expect(server.sent.list.withLock(\.count) == 1)
-        guard case .ack(let largest, _, let firstRange, _) = try server.lastAck() else {
+        guard case .ack(let largest, _, let firstRange, _) = server.lastAck() else {
             Issue.record("expected an ACK")
             return
         }
@@ -35,7 +35,7 @@ struct PortableQUICDelayedAckTests {
         for _ in 0 ..< TestLivenessBudget.pollCount where server.sent.list.withLock(\.isEmpty) {
             try await Task.sleep(for: TestLivenessBudget.pollInterval)
         }
-        guard case .ack(let largest, let delay, _, _) = try server.lastAck() else {
+        guard case .ack(let largest, let delay, _, _) = server.lastAck() else {
             Issue.record("expected a delayed ACK")
             return
         }

@@ -54,23 +54,25 @@ extension PortableQUICConnectionCore {
     ) throws(E) -> R {
         try core.withLock { st throws(E) in try body(&st) }
     }
-    /// The largest stream payload per packet, so every datagram fits a 1,280-byte path MTU.
-    static var maximumStreamChunk: Int { 1_150 }
 
     /// Sends `bytes` on stream `sid`, one packet per chunk, with FIN on the last when `fin`.
     public func sendStreamData(streamID sid: QUICStreamID, bytes: [UInt8], fin: Bool) throws {
-        var index = 0
-        repeat {
-            let end = min(index + Self.maximumStreamChunk, bytes.count)
-            let chunk = index < end ? Array(bytes[index ..< end]) : []
-            let isLast = end == bytes.count
-            let packet = try withSendState { st in
-                try st.sealStreamChunk(chunk, on: sid, fin: fin, isLast: isLast)
+        try withSendState { st throws(TransportError) in
+            guard !st.closed else {
+                throw TransportError.closed
             }
-            try transmit(packet)
-            index = end
-        } while index < bytes.count
-        scheduleLossDetection()
+            st.transport.sendQueue.enqueue(bytes, on: sid, fin: fin)
+        }
+        try flushQueuedStreamData()
+    }
+
+    /// Sends what the congestion window and the peer's credit now allow of the queued stream data.
+    ///
+    /// Runs after every write, ACK and credit grant: whatever opened room is what releases data.
+    public func flushQueuedStreamData() throws {
+        let packets = try withSendState { st in try st.sealQueuedStreamData() }
+        for packet in packets { try transmit(packet) }
+        if !packets.isEmpty { scheduleLossDetection() }
     }
 
     /// Resets the sending side of stream `sid` with `errorCode`.
@@ -82,7 +84,7 @@ extension PortableQUICConnectionCore {
     /// Arms the delayed-ACK timer for the 1-RTT ACK still owed, if any (RFC 9000 §13.2.1).
     public func scheduleDelayedAck() {
         let deadline = withSendState { st in
-            st.ackNeeded[.application] == true ? st.ackSchedule.deadline : nil
+            st.transport.ackNeeded[.application] == true ? st.transport.ackSchedule.deadline : nil
         }
         if let deadline { ackTimer.arm(at: deadline) }
     }
@@ -108,7 +110,7 @@ extension PortableQUICConnectionCore {
     /// Arms the loss detection timer for the current state (RFC 9002 Appendix A.8).
     public func scheduleLossDetection() {
         let deadline = withSendState { st in
-            st.recovery.lossDetectionDeadline(
+            st.transport.recovery.lossDetectionDeadline(
                 handshakeConfirmed: st.handshakeComplete,
                 unvalidatedProbeSpace: Self.unvalidatedProbeSpace(st)
             )?
@@ -120,7 +122,7 @@ extension PortableQUICConnectionCore {
     /// Declares packets lost or sends a probe when the loss detection timer fires, then re-arms.
     func handleLossDetectionTimeout() {
         let packets = withSendState { st -> [[UInt8]] in
-            let timeouts = st.recovery.onLossDetectionTimeout(
+            let timeouts = st.transport.recovery.onLossDetectionTimeout(
                 handshakeConfirmed: st.handshakeComplete,
                 unvalidatedProbeSpace: Self.unvalidatedProbeSpace(st)
             )
@@ -158,6 +160,8 @@ extension PortableQUICConnectionCore {
             throw error
         }
         scheduleLossDetection()
+        // An ACK may have opened the congestion window, a MAX_DATA or MAX_STREAM_DATA the credit.
+        try? flushQueuedStreamData()
         for delivery in batch.deliveries where delivery.isNew { announce(delivery.stream) }
         for delivery in batch.deliveries { delivery.deliver() }
         if !batch.streamGrants.isEmpty { streamsGranted(batch.streamGrants) }
@@ -207,8 +211,8 @@ extension PortableQUICConnectionCore {
     /// Returns credit for bytes the application read, sending MAX_* frames when they are due.
     public func returnCredit(_ count: Int, on sid: QUICStreamID) {
         let due = withSendState { st in
-            st.ledger.consumed(count, on: sid)
-            return !st.closed && st.ledger.hasControlFrames
+            st.transport.ledger.consumed(count, on: sid)
+            return !st.closed && st.transport.ledger.hasControlFrames
         }
         if due { try? flushControlFrames() }
     }

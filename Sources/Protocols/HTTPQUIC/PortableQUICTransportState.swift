@@ -1,0 +1,48 @@
+public import HTTPCore
+
+//
+//  PortableQUICTransportState.swift
+//  HTTPQUIC
+//
+//  The transport state the portable QUIC client and server connections share field for field:
+//  packet numbers, received packets and ACK timing, loss recovery, CRYPTO and stream send state, the
+//  send queue, streams and the stream ledger. Each connection embeds one, under its own lock, beside
+//  what only its role needs (TLS, keys, timers, idle and admission state).
+//
+
+/// Per-connection QUIC transport state common to both roles.
+public struct PortableQUICTransportState: Sendable {
+    /// Loss recovery for sent packets.
+    public var recovery = QUICLossRecovery()
+    /// The next packet number of each packet number space.
+    public var nextPN: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0, .application: 0]
+    /// The largest packet number received in each space.
+    public var largestRecvPN: [QUICPacketSpace: UInt64] = [:]
+    /// The packet numbers received in each space, for duplicates and ACK ranges.
+    public var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] = [:]
+    /// Stream data waiting for the congestion window and the peer's credit (RFC 9002 §7).
+    public var sendQueue = QUICSendQueue(chunkSize: QUICSendQueue.defaultChunkSize)
+    /// The peer's transport parameters, once the handshake delivered them.
+    public var peerTransportParameters: QUICTransportParameters? = nil
+    /// Whether each space owes the peer an ACK.
+    public var ackNeeded: [QUICPacketSpace: Bool] = [:]
+    /// CRYPTO data reassembly for each packet number space.
+    public var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] = [:]
+    /// How many CRYPTO bytes were sent in each space.
+    public var cryptoSendOffset: [QUICPacketSpace: UInt64] = [.initial: 0, .handshake: 0]
+    /// How many bytes were sent on each stream.
+    public var streamSendOffset: [QUICStreamID: UInt64] = [:]
+    /// The channel of each tracked stream.
+    public var streamBoxes: [QUICStreamID: PortableQUICStream] = [:]
+    /// When the 1-RTT ACK is due (RFC 9000 §13.2).
+    public var ackSchedule = QUICAckSchedule(
+        maxAckDelay: .milliseconds(Int64(QUICTransportParameters().maxAckDelayMs))
+    )
+    /// Stream admission, flow-control credit and stream lifetime.
+    public var ledger: QUICStreamLedger
+
+    /// Creates the state of a connection that advertised `limits`, as client or server.
+    public init(isServer: Bool, limits: QUICTransportParameters) {
+        ledger = QUICStreamLedger(isServer: isServer, limits: limits)
+    }
+}

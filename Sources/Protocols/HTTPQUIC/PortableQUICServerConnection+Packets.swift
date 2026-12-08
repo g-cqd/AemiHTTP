@@ -37,8 +37,8 @@ extension PortableQUICServerConnection {
                 out.append(try st.sealApplication(done, tracking: done, protector: app))
                 // RFC 9001 §4.9: the server's handshake is confirmed; Initial and Handshake
                 // packets are no longer sent, so nothing of those spaces is resent.
-                st.recovery.discardSpace(.initial)
-                st.recovery.discardSpace(.handshake)
+                st.transport.recovery.discardSpace(.initial)
+                st.transport.recovery.discardSpace(.handshake)
             }
             return out
         }
@@ -87,12 +87,11 @@ extension PortableQUICServerConnection.CoreState {
     /// Validates the client's transport parameters once TLS delivers them and authenticates its
     /// connection ID (RFC 9000 §7.3, §7.4, §18.2).
     mutating func adoptClientTransportParameters(_ encoded: [UInt8]?) throws(QUICProtocolError) {
-        guard peerTransportParameters == nil, let encoded else {
+        guard transport.peerTransportParameters == nil, let encoded else {
             return
         }
         let params = try QUICTransportParameters.decode(encoded, sentBy: .client)
         try params.authenticateClient(initialSourceConnectionID: peerConnectionID)
-        peerTransportParameters = params
-        recovery.adoptPeerMaxAckDelay(.milliseconds(Int64(params.maxAckDelayMs)))
+        adoptPeerLimits(params)
     }
 }

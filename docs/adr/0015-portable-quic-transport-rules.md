@@ -41,5 +41,9 @@ HTTP/3 code. Making it a credible alternative meant implementing the transport r
 - h3spec v0.1.13 passes 34/34 "QUIC servers" and 15/15 "HTTP/3 servers" against the portable server, against 30/34 and
   4/15 for Network.framework; each rule has an in-repo test (`docs/standards/CONFORMANCE.md`).
 - A peer that breaks a rule loses its connection instead of being accommodated; that is the RFC's intent.
-- The server still sends without congestion-window gating and issues no Retry, NEW_CONNECTION_ID or migration
-  support; `SECURITY.md` lists these as pending.
+- The server issues no Retry, NEW_CONNECTION_ID or migration support; `SECURITY.md` lists these as pending.
+
+## Update — 2026-12-08
+
+Sending is now gated by the NewReno congestion window and the peer's flow-control credit (`QUICSendQueue`), which
+leaves interoperability testing as the remaining condition of decision 8.

@@ -66,9 +66,9 @@ extension PortableQUICClientConnection {
                 st.nextClientUni += 4
             }
             let sid = QUICStreamID(rawID)
-            st.ledger.openLocal(sid)
+            st.transport.ledger.openLocal(sid)
             let box = makeStream(sid)
-            st.streamBoxes[sid] = box
+            st.track(box, role: .client)
             return box
         }
     }
@@ -109,8 +109,7 @@ extension PortableQUICClientConnection.CoreState {
             initialSourceConnectionID: peerConnectionID,
             retrySourceConnectionID: acceptedRetrySourceConnectionID
         )
-        peerTransportParameters = params
-        recovery.adoptPeerMaxAckDelay(.milliseconds(Int64(params.maxAckDelayMs)))
+        adoptPeerLimits(params)
         let maximum = QUICPeerStreamCredit.maximumCount
         peerBidiStreams.raise(to: min(params.initialMaxStreamsBidi, maximum))
         peerUniStreams.raise(to: min(params.initialMaxStreamsUni, maximum))

@@ -40,7 +40,7 @@ extension PortableQUICServerConnection.CoreState {
         guard handshakeComplete, !idle.handshakeComplete else {
             return
         }
-        let peer = peerTransportParameters
+        let peer = transport.peerTransportParameters
         idle.handshakeCompleted(
             peerIdleTimeout: peer.map { .milliseconds(Int64(clamping: $0.maxIdleTimeoutMs)) },
             at: now
@@ -49,7 +49,7 @@ extension PortableQUICServerConnection.CoreState {
 
     /// When the connection expires, with the idle period at least three probe timeouts (§10.1).
     var idleDeadline: ContinuousClock.Instant {
-        idle.deadline(probeTimeout: recovery.ptoDuration(for: .application))
+        idle.deadline(probeTimeout: transport.recovery.ptoDuration(for: .application))
     }
 
     /// Restarts the idle timer for the first ack-eliciting packet sent since the last receive.

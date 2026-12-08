@@ -70,8 +70,8 @@ extension PortableQUICSendState {
             var start = 0
             while start < flight.bytes.count {
                 let end = min(start + Self.maximumCryptoChunk, flight.bytes.count)
-                let offset = cryptoSendOffset[space] ?? 0
-                cryptoSendOffset[space] = offset + UInt64(end - start)
+                let offset = transport.cryptoSendOffset[space] ?? 0
+                transport.cryptoSendOffset[space] = offset + UInt64(end - start)
                 let chunk = Array(flight.bytes[start ..< end])
                 let crypto = QUICFrame.crypto(offset: offset, data: chunk)
                 let ack = start == 0 ? ack(for: space) : nil
@@ -115,7 +115,7 @@ extension PortableQUICSendState {
         tracking retransmittable: [QUICFrame] = [],
         minimumDatagramSize: Int = 0
     ) -> [[UInt8]] {
-        let pn = nextPN[space] ?? 0
+        let pn = transport.nextPN[space] ?? 0
         let packet: [UInt8]?
         switch space {
             case .initial:
@@ -144,10 +144,10 @@ extension PortableQUICSendState {
         guard let packet else {
             return []
         }
-        nextPN[space] = pn + 1
+        transport.nextPN[space] = pn + 1
         if !retransmittable.isEmpty {
             noteAckElicitingSent()
-            recovery.onPacketSent(
+            transport.recovery.onPacketSent(
                 space: space,
                 packetNumber: pn,
                 bytes: packet.count,

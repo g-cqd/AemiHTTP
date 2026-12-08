@@ -31,7 +31,9 @@ struct OneRTTServer {
         )
     }
 
-    static func make() -> Self {
+    /// A connection past its handshake, as if the client had advertised `peerStreamCredit` octets
+    /// of credit per stream it opens, and 16 MiB for the connection.
+    static func make(peerStreamCredit: UInt64 = 1 << 24) -> Self {
         let sent = SentDatagrams()
         let clientKeys = Self.freshKeys()
         let serverKeys = Self.freshKeys()
@@ -48,6 +50,9 @@ struct OneRTTServer {
             st.applicationReceive = clientKeys
             st.applicationSend = serverKeys
             st.handshakeComplete = true
+            st.adoptPeerLimits(
+                .permissivePeer(sourceConnectionID: clientCID, streamCredit: peerStreamCredit)
+            )
             // Past its handshake, a server has validated the client's address (RFC 9000 §8.1).
             _ = st.amplification.validate()
             return st.localConnectionID
@@ -71,28 +76,48 @@ struct OneRTTServer {
         _ = try await connection.handleDatagram(packet)
     }
 
-    func lastAck() throws -> QUICFrame? {
-        guard let last = sent.list.withLock(\.last) else {
-            return nil
-        }
-        let packets = try QUICPacketCodec.decodeDatagram(
-            last,
+    /// The frames of the 1-RTT packet `datagram` carries, decrypted with the server's keys.
+    func frames(of datagram: [UInt8]) -> [QUICFrame] {
+        let packets = try? QUICPacketCodec.decodeDatagram(
+            datagram,
             localCIDLength: Self.clientCID.count,
             initialProtector: nil,
             handshakeProtector: nil,
             applicationProtector: serverKeys,
             largestReceived: [:]
         )
-        guard case .shortHeader(_, _, let frames) = packets.first else {
+        guard case .shortHeader(_, _, let frames) = packets?.first else {
+            return []
+        }
+        return frames
+    }
+
+    /// The ACK frame in the last datagram the server sent, if any.
+    func lastAck() -> QUICFrame? {
+        guard let last = sent.list.withLock(\.last) else {
             return nil
         }
-        return frames.first {
-            if case .ack = $0 {
-                true
+        return frames(of: last)
+            .first {
+                if case .ack = $0 {
+                    true
+                }
+                else {
+                    false
+                }
             }
-            else {
-                false
+    }
+
+    /// The octets the server sent on `stream`, in every datagram so far, retransmissions included.
+    func streamOctets(on stream: UInt64) -> Int {
+        sent.list.withLock(\.self)
+            .reduce(0) { total, datagram in
+                var octets = 0
+                for case .stream(let id, _, _, let data) in frames(of: datagram) where id == stream
+                {
+                    octets += data.count
+                }
+                return total + octets
             }
-        }
     }
 }

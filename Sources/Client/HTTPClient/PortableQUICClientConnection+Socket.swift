@@ -27,7 +27,7 @@ extension PortableQUICClientConnection {
             if tlsCopy.quicHandshakeSecrets != nil, st.handshakeSend == nil {
                 // RFC 9001 §4.9.1: with Handshake keys the client stops sending Initial packets,
                 // so nothing of that space is resent.
-                st.recovery.discardSpace(.initial)
+                st.transport.recovery.discardSpace(.initial)
             }
             st.installKeys(
                 handshake: tlsCopy.quicHandshakeSecrets,

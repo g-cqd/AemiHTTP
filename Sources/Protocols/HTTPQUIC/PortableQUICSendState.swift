@@ -13,6 +13,8 @@ internal import HTTPTransport
 
 /// The 1-RTT sending state of a portable QUIC connection, held under the connection's lock.
 public protocol PortableQUICSendState {
+    /// The transport state both roles share.
+    var transport: PortableQUICTransportState { get set }
     /// Whether the connection was closed.
     var closed: Bool { get }
     /// The connection ID the peer chose, which every packet sent to it carries.
@@ -31,39 +33,15 @@ public protocol PortableQUICSendState {
     var applicationReceiveNext: QUICPacketProtection? { get set }
     /// The token a client's Initial packets carry after a Retry; empty otherwise.
     var initialToken: [UInt8] { get }
-    /// How many CRYPTO bytes were sent in each space.
-    var cryptoSendOffset: [QUICPacketSpace: UInt64] { get set }
     /// Whether the TLS handshake completed.
     var handshakeComplete: Bool { get }
     /// The packet protection for 1-RTT packets this endpoint sends, once derived.
     var applicationSend: QUICPacketProtection? { get set }
     /// The key phase bit of the current sending keys (RFC 9001 §6).
     var sendKeyPhase: Bool { get }
-    /// The next packet number of each packet number space.
-    var nextPN: [QUICPacketSpace: UInt64] { get set }
-    /// Loss recovery for sent packets.
-    var recovery: QUICLossRecovery { get set }
-    /// Stream admission, flow-control credit and stream lifetime.
-    var ledger: QUICStreamLedger { get set }
-    /// Whether each space owes the peer an ACK.
-    var ackNeeded: [QUICPacketSpace: Bool] { get set }
-    /// The largest packet number received in each space.
-    var largestRecvPN: [QUICPacketSpace: UInt64] { get set }
-    /// The peer's transport parameters, once the handshake delivered them.
-    var peerTransportParameters: QUICTransportParameters? { get }
-    /// CRYPTO data reassembly for each packet number space.
-    var cryptoReassemblers: [QUICPacketSpace: QUICByteReassembler] { get set }
-    /// The packet numbers received in each space, for duplicates and ACK ranges.
-    var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] { get set }
-    /// When the 1-RTT ACK is due (RFC 9000 §13.2).
-    var ackSchedule: QUICAckSchedule { get set }
 
     /// Called for every ack-eliciting packet sent; a server restarts its idle timer (§10.1).
     mutating func noteAckElicitingSent()
-    /// How many bytes were sent on each stream.
-    var streamSendOffset: [QUICStreamID: UInt64] { get set }
-    /// The channel of each tracked stream.
-    var streamBoxes: [QUICStreamID: PortableQUICStream] { get set }
 }
 
 extension PortableQUICSendState {
@@ -82,11 +60,11 @@ extension PortableQUICSendState {
         // them, so each stays uniquely referenced and is mutated in place, not duplicated.
         var packetNumbers: [QUICPacketSpace: UInt64] = [:]
         var lossRecovery = QUICLossRecovery()
-        swap(&packetNumbers, &nextPN)
-        swap(&lossRecovery, &recovery)
+        swap(&packetNumbers, &transport.nextPN)
+        swap(&lossRecovery, &transport.recovery)
         defer {
-            swap(&packetNumbers, &nextPN)
-            swap(&lossRecovery, &recovery)
+            swap(&packetNumbers, &transport.nextPN)
+            swap(&lossRecovery, &transport.recovery)
         }
         let packet = try QUICPacketCodec.sealApplication(
             frames,
@@ -103,15 +81,15 @@ extension PortableQUICSendState {
 
     /// Records FIN or RESET_STREAM sent on `sid` and drops the stream if it is now finished.
     public mutating func finishSending(_ sid: QUICStreamID) {
-        ledger.finishSending(sid)
+        transport.ledger.finishSending(sid)
         forgetFreedStreams()
     }
 
     /// Drops the channel and send offset of every stream the ledger freed.
     public mutating func forgetFreedStreams() {
-        for sid in ledger.takeFreed() {
-            streamBoxes[sid] = nil
-            streamSendOffset[sid] = nil
+        for sid in transport.ledger.takeFreed() {
+            transport.streamBoxes[sid] = nil
+            transport.streamSendOffset[sid] = nil
         }
     }
 
@@ -121,17 +99,17 @@ extension PortableQUICSendState {
         in space: QUICPacketSpace,
         frames: [QUICFrame]
     ) -> Bool {
-        var record = receivedPackets.removeValue(forKey: space) ?? QUICReceivedPackets()
-        defer { receivedPackets[space] = record }
+        var record = transport.receivedPackets.removeValue(forKey: space) ?? QUICReceivedPackets()
+        defer { transport.receivedPackets[space] = record }
         let previousLargest = record.largest
         guard record.insert(number) else {
             return false
         }
-        largestRecvPN[space] = record.largest
+        transport.largestRecvPN[space] = record.largest
         let eliciting = frames.contains(where: \.isAckEliciting)
-        if eliciting { ackNeeded[space] = true }
+        if eliciting { transport.ackNeeded[space] = true }
         if space == .application {
-            ackSchedule.received(
+            transport.ackSchedule.received(
                 number,
                 isAckEliciting: eliciting,
                 isLargest: previousLargest.map { number > $0 } ?? true,
@@ -147,12 +125,12 @@ extension PortableQUICSendState {
         // Initial and Handshake ACKs carry no delay (RFC 9000 §13.2.5); 1-RTT ones report theirs.
         let delay =
             space == .application
-            ? ackSchedule.delayField(at: .now, exponent: Self.ackDelayExponent) : 0
-        guard let ack = receivedPackets[space]?.ackFrame(delay: delay) else {
+            ? transport.ackSchedule.delayField(at: .now, exponent: Self.ackDelayExponent) : 0
+        guard let ack = transport.receivedPackets[space]?.ackFrame(delay: delay) else {
             return nil
         }
-        ackNeeded[space] = false
-        if space == .application { ackSchedule.acknowledged() }
+        transport.ackNeeded[space] = false
+        if space == .application { transport.ackSchedule.acknowledged() }
         return ack
     }
 
@@ -167,7 +145,7 @@ extension PortableQUICSendState {
         guard !closed, let protector = applicationSend else {
             return nil
         }
-        let control = ledger.takeControlFrames()
+        let control = transport.ledger.takeControlFrames()
         let ack = control.isEmpty ? takeAckIfDue(for: .application) : takeAck(for: .application)
         let frames = control + (ack.map { [$0] } ?? [])
         guard !frames.isEmpty else {
@@ -178,7 +156,7 @@ extension PortableQUICSendState {
 
     /// The ACK `space` owes if it must go now; a 1-RTT ACK may wait for its deadline (§13.2.1).
     public mutating func takeAckIfDue(for space: QUICPacketSpace) -> QUICFrame? {
-        guard space != .application || ackSchedule.isDue(at: .now) else {
+        guard space != .application || transport.ackSchedule.isDue(at: .now) else {
             return nil
         }
         return takeAck(for: space)
@@ -186,31 +164,69 @@ extension PortableQUICSendState {
 
     /// The ACK `space` owes, if one is owed (RFC 9000 §13.2.1).
     public mutating func takeAck(for space: QUICPacketSpace) -> QUICFrame? {
-        guard ackNeeded[space] == true else {
+        guard transport.ackNeeded[space] == true else {
             return nil
         }
         return ack(for: space)
     }
 
-    /// Seals one chunk of stream data; the last chunk also carries pending credit frames.
-    mutating func sealStreamChunk(
-        _ chunk: [UInt8],
-        on sid: QUICStreamID,
-        fin: Bool,
-        isLast: Bool
-    ) throws -> [UInt8] {
+    /// Seals the queued stream data the congestion window and the peer's credit allow now.
+    ///
+    /// RFC 9002 §7 and RFC 9000 §4.1: one packet per chunk; the first also carries pending credit
+    /// frames and the ACK owed. What does not fit stays queued for the next ACK or credit grant.
+    mutating func sealQueuedStreamData() throws -> [[UInt8]] {
         guard !closed, let protector = applicationSend else {
             throw TransportError.closed
         }
-        let offset = streamSendOffset[sid] ?? 0
-        streamSendOffset[sid] = offset + UInt64(chunk.count)
-        var frames: [QUICFrame] = [
-            .stream(id: sid.rawValue, offset: offset, fin: fin && isLast, data: chunk)
-        ]
-        if fin, isLast { finishSending(sid) }
-        if isLast { frames += ledger.takeControlFrames() }
-        if let ack = takeAck(for: .application) { frames.append(ack) }
-        return try sealApplication(frames, tracking: frames, protector: protector)
+        let window = max(0, transport.recovery.congestionWindow - transport.recovery.bytesInFlight)
+        var packets: [[UInt8]] = []
+        for chunk in transport.sendQueue.take(window: window) {
+            transport.streamSendOffset[chunk.stream] = chunk.offset + UInt64(chunk.data.count)
+            var frames: [QUICFrame] = [
+                .stream(
+                    id: chunk.stream.rawValue,
+                    offset: chunk.offset,
+                    fin: chunk.fin,
+                    data: chunk.data
+                )
+            ]
+            if chunk.fin { finishSending(chunk.stream) }
+            if packets.isEmpty {
+                frames += transport.ledger.takeControlFrames()
+                if let ack = takeAck(for: .application) { frames.append(ack) }
+            }
+            packets.append(try sealApplication(frames, tracking: frames, protector: protector))
+        }
+        return packets
+    }
+
+    /// Tracks the channel of stream `sid` and grants it the peer's initial send credit.
+    public mutating func track(_ box: PortableQUICStream, role: QUICEndpointRole) {
+        transport.streamBoxes[box.id] = box
+        let credit = initialPeerCredit(for: box.id, role: role)
+        transport.sendQueue.peerGranted(stream: box.id, upTo: credit)
+    }
+
+    /// Records the peer's flow-control limits from its transport parameters (RFC 9000 §18.2).
+    public mutating func adoptPeerLimits(_ params: QUICTransportParameters) {
+        transport.peerTransportParameters = params
+        transport.sendQueue.peerGranted(connection: params.initialMaxData)
+        transport.recovery.adoptPeerMaxAckDelay(.milliseconds(Int64(params.maxAckDelayMs)))
+    }
+
+    /// The peer's initial credit for stream `sid`, seen from this endpoint as the sender
+    /// (RFC 9000 §18.2): the peer's `_bidi_local` for a stream it opened, `_bidi_remote` for one this
+    /// endpoint opened, and `_uni` for this endpoint's unidirectional streams.
+    func initialPeerCredit(for sid: QUICStreamID, role: QUICEndpointRole) -> UInt64 {
+        guard let params = transport.peerTransportParameters else {
+            return 0
+        }
+        guard sid.isBidirectional else {
+            return params.initialMaxStreamDataUni
+        }
+        let peerOpened = sid.isClientInitiated == (role == .server)
+        return peerOpened
+            ? params.initialMaxStreamDataBidiLocal : params.initialMaxStreamDataBidiRemote
     }
 
     /// Buffers CRYPTO data of `space` and returns what is now contiguous for TLS (RFC 9000 §7.5).
@@ -219,8 +235,8 @@ extension PortableQUICSendState {
         data: [UInt8],
         in space: QUICPacketSpace
     ) throws(QUICProtocolError) -> [UInt8] {
-        var reassembler = cryptoReassemblers[space] ?? .crypto()
-        defer { cryptoReassemblers[space] = reassembler }
+        var reassembler = transport.cryptoReassemblers[space] ?? .crypto()
+        defer { transport.cryptoReassemblers[space] = reassembler }
         do {
             return try reassembler.accept(offset: offset, data: data).bytes
         }
@@ -240,18 +256,19 @@ extension PortableQUICSendState {
             return []
         }
         // Handshake-space ACK delays are not used (RFC 9002 §5.3); the exponent default is 3.
-        let exponent = peerTransportParameters?.ackDelayExponent ?? 3
+        let exponent = transport.peerTransportParameters?.ackDelayExponent ?? 3
         let delay =
             space == .application
             ? QUICLossRecovery.ackDelay(field: delayField, exponent: exponent) : .zero
         return
-            try recovery.validatedAck(
+            try transport.recovery
+            .validatedAck(
                 space: space,
                 largest: largest,
                 delay: delay,
                 firstRange: firstRange,
                 extraRanges: extra,
-                sentUpTo: nextPN[space] ?? 0
+                sentUpTo: transport.nextPN[space] ?? 0
             )
             .lostFrames
     }
@@ -274,12 +291,13 @@ extension PortableQUICSendState {
                     if space == .application { batch.lostFrames += lost }
                 case .crypto(let offset, let data):
                     batch.cryptoData += try acceptCrypto(offset: offset, data: data, in: space)
-                case .stream, .resetStream, .stopSending, .maxStreamData:
-                    if let delivery = try applyStreamFrame(frame, makeStream: makeStream) {
-                        batch.deliveries.append(delivery)
-                    }
+                case .stream, .resetStream, .stopSending:
+                    let delivery = try applyStreamFrame(frame, role: role, makeStream: makeStream)
+                    if let delivery { batch.deliveries.append(delivery) }
                 case .maxStreams(let bidirectional, let maximum):
                     batch.streamGrants.append((bidirectional, maximum))
+                case .maxData, .maxStreamData:
+                    try applyCreditFrame(frame)
                 case .pathChallenge(let payload):
                     batch.pathChallenges.append(payload)
                 case .newToken, .handshakeDone:
@@ -293,6 +311,21 @@ extension PortableQUICSendState {
         return batch
     }
 
+    /// Applies MAX_DATA or MAX_STREAM_DATA: the peer raised the credit this endpoint sends within
+    /// (RFC 9000 §19.9, §19.10).
+    private mutating func applyCreditFrame(_ frame: QUICFrame) throws(QUICProtocolError) {
+        switch frame {
+            case .maxData(let maximum):
+                transport.sendQueue.peerGranted(connection: maximum)
+            case .maxStreamData(let rawID, let maximum):
+                // §19.10: only meaningful on a stream this endpoint can send on.
+                try transport.ledger.requireSendSide(QUICStreamID(rawID))
+                transport.sendQueue.peerGranted(stream: QUICStreamID(rawID), upTo: maximum)
+            default:
+                break
+        }
+    }
+
     /// Applies NEW_TOKEN or HANDSHAKE_DONE, which only a server sends (RFC 9000 §19.7, §19.20).
     private mutating func applyServerOnlyFrame(
         _ frame: QUICFrame,
@@ -303,12 +336,13 @@ extension PortableQUICSendState {
         }
         // RFC 9001 §4.9.2: HANDSHAKE_DONE confirms the handshake; Handshake packets are no longer
         // sent, so nothing of that space is resent.
-        if case .handshakeDone = frame { recovery.discardSpace(.handshake) }
+        if case .handshakeDone = frame { transport.recovery.discardSpace(.handshake) }
     }
 
     /// Applies a frame about one stream; returns what to hand its reader, if anything.
     private mutating func applyStreamFrame(
         _ frame: QUICFrame,
+        role: QUICEndpointRole,
         makeStream: (QUICStreamID) -> PortableQUICStream
     ) throws(QUICProtocolError) -> PortableQUICDelivery? {
         switch frame {
@@ -318,14 +352,15 @@ extension PortableQUICSendState {
                     offset: offset,
                     fin: fin,
                     data: data,
+                    role: role,
                     makeStream: makeStream
                 )
             case .resetStream(let rawID, let code, let finalSize):
                 let stream = try acceptReset(id: QUICStreamID(rawID), finalSize: finalSize)
                 return stream.map { .reset($0, code: code) }
-            case .stopSending(let rawID, _), .maxStreamData(let rawID, _):
-                // §19.5, §19.10: only meaningful on a stream this endpoint can send on.
-                try ledger.requireSendSide(QUICStreamID(rawID))
+            case .stopSending(let rawID, _):
+                // §19.5: only meaningful on a stream this endpoint can send on.
+                try transport.ledger.requireSendSide(QUICStreamID(rawID))
                 return nil
             default:
                 return nil
@@ -339,15 +374,21 @@ extension PortableQUICSendState {
         offset: UInt64,
         fin: Bool,
         data: [UInt8],
+        role: QUICEndpointRole,
         makeStream: (QUICStreamID) -> PortableQUICStream
     ) throws(QUICProtocolError) -> PortableQUICDelivery? {
-        let reception = try ledger.receiveStream(id: sid, offset: offset, fin: fin, data: data)
+        let reception = try transport.ledger.receiveStream(
+            id: sid,
+            offset: offset,
+            fin: fin,
+            data: data
+        )
         guard case .accepted(let isNew, let ready, let reachedFin) = reception else {
             return nil
         }
-        if isNew { streamBoxes[sid] = makeStream(sid) }
+        if isNew { track(makeStream(sid), role: role) }
         defer { forgetFreedStreams() }
-        return streamBoxes[sid]
+        return transport.streamBoxes[sid]
             .map {
                 PortableQUICDelivery(stream: $0, isNew: isNew, bytes: ready, fin: reachedFin)
             }
@@ -358,11 +399,11 @@ extension PortableQUICSendState {
         id sid: QUICStreamID,
         finalSize: UInt64
     ) throws(QUICProtocolError) -> PortableQUICStream? {
-        guard try ledger.receiveReset(id: sid, finalSize: finalSize) == .reset else {
+        guard try transport.ledger.receiveReset(id: sid, finalSize: finalSize) == .reset else {
             return nil
         }
         defer { forgetFreedStreams() }
-        return streamBoxes[sid]
+        return transport.streamBoxes[sid]
     }
 
     /// Seals a RESET_STREAM for `sid`, tracked by loss recovery so it is delivered reliably.
@@ -370,10 +411,12 @@ extension PortableQUICSendState {
         guard !closed, let protector = applicationSend else {
             return nil
         }
+        // What is still queued is abandoned; the final size is what actually left (§19.4).
+        transport.sendQueue.drop(sid)
         let reset = QUICFrame.resetStream(
             streamID: sid.rawValue,
             errorCode: errorCode,
-            finalSize: streamSendOffset[sid] ?? 0
+            finalSize: transport.streamSendOffset[sid] ?? 0
         )
         finishSending(sid)
         // RFC 9000 §13.3: RESET_STREAM is retransmitted until acknowledged.

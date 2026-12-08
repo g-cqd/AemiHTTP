@@ -41,6 +41,7 @@ struct PortableQUICClientCreditTests {
                 trafficSecret: secret
             )
             st.handshakeComplete = true
+            st.adoptPeerLimits(.permissivePeer(sourceConnectionID: [0x22]))
         }
         return connection
     }
@@ -104,12 +105,12 @@ struct PortableQUICClientCreditTests {
             data: Array(repeating: 0x41, count: window)
         )
         try await connection.processFrames([full], space: .application)
-        let before = connection.core.withLock { $0.ledger.receiveCredit(of: sid)?.limit }
+        let before = connection.core.withLock { $0.transport.ledger.receiveCredit(of: sid)?.limit }
         #expect(before == UInt64(window))
-        let stream = try #require(connection.core.withLock { $0.streamBoxes[sid] })
+        let stream = try #require(connection.core.withLock { $0.transport.streamBoxes[sid] })
         let chunk = try #require(try await stream.receive())
         #expect(chunk.bytes.count == window)
-        let after = connection.core.withLock { $0.ledger.receiveCredit(of: sid)?.limit }
+        let after = connection.core.withLock { $0.transport.ledger.receiveCredit(of: sid)?.limit }
         #expect(after == UInt64(2 * window))
         await connection.close(errorCode: 0)
     }
@@ -125,7 +126,9 @@ struct PortableQUICClientCreditTests {
         try await request.send(Array("GET".utf8), fin: true)
         let response = QUICFrame.stream(id: 0, offset: 0, fin: true, data: Array("ok".utf8))
         try await connection.processFrames([response], space: .application)
-        let tracked = connection.core.withLock { ($0.streamBoxes.count, $0.ledger.liveCount) }
+        let tracked = connection.core.withLock {
+            ($0.transport.streamBoxes.count, $0.transport.ledger.liveCount)
+        }
         #expect(tracked.0 == 0)
         #expect(tracked.1 == 0)
         let delivered = try #require(try await request.receive())
@@ -147,32 +150,45 @@ struct PortableQUICClientCreditTests {
         await connection.close(errorCode: 0)
     }
 
-    /// CWE-672: once closed, the connection must never send on its descriptor number again.
+    /// CWE-672: once closed, the connection must never send on its descriptor again.
     ///
     /// A QUIC packet was found inside an HTTP/1.1 response (2026-12-08): a timer or task still
-    /// sending after close had written into the TCP socket that reused the number.
-    @Test("After close, no send reaches the descriptor number, even once another socket reuses it")
-    func closedConnectionNeverSendsOnItsNumber() async throws {
-        let connection = try Self.makeConnection()
-        let number = connection.fd
-        await connection.close(errorCode: 0)
-        // Occupy the released number with one end of a pair, as the next socket opened anywhere in
-        // the process would; anything sent on the number arrives at the other end.
+    /// sending after close had written into the TCP socket that reused the number. The test owns
+    /// the socket outright (one end of a pair, never released by the connection), so it observes
+    /// a stray send without ever touching a number another test may hold.
+    @Test("After close, no send reaches the connection's socket")
+    func closedConnectionNeverSends() async throws {
         var pair: [Int32] = [-1, -1]
-        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
-        let (occupant, observer) = (pair[0], pair[1])
+        try #require(socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0)
+        let (socket, observer) = (pair[0], pair[1])
         defer {
-            for descriptor in [occupant, observer, number] {
-                _ = PortableQUICClientConnection.closeDescriptor(descriptor)
-            }
+            _ = PortableQUICClientConnection.closeDescriptor(socket)
+            _ = PortableQUICClientConnection.closeDescriptor(observer)
         }
-        try #require(dup2(occupant, number) == number)
+        let connection = PortableQUICClientConnection(
+            host: "127.0.0.1",
+            port: 9,
+            fd: socket,
+            alpnProtocols: ["h3"],
+            anchors: try TLSTrustAnchors(
+                rootsDER: [try PortableQUICEndToEndTests.makeSelfSignedIdentity().certDER]
+            )
+        ) { _ in
+            // The test closes the pair itself, after the connection is done with it.
+        }
+        try connection.transmit([0x01])
+        var probe = [UInt8](repeating: 0, count: 256)
+        #expect(recv(observer, &probe, probe.count, Int32(MSG_DONTWAIT)) == 1, "the socket works")
+        await connection.close(errorCode: 0)
+        // Closing sends its CONNECTION_CLOSE before it seals the socket; that one is legitimate.
+        while recv(observer, &probe, probe.count, Int32(MSG_DONTWAIT)) > 0 {
+            // Drained.
+        }
         #expect(throws: TransportError.closed) {
             try connection.transmit(Array(repeating: 0xCE, count: 64))
         }
-        var probe = [UInt8](repeating: 0, count: 256)
         let stray = recv(observer, &probe, probe.count, Int32(MSG_DONTWAIT))
-        #expect(stray <= 0, "a closed connection sent \(stray) octets into the reused descriptor")
+        #expect(stray <= 0, "a closed connection sent \(stray) octets on its socket")
     }
 
     /// Closing twice must not close the descriptor again: by then its number may belong to another

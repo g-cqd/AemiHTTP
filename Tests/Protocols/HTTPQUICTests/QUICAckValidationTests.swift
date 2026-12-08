@@ -79,23 +79,41 @@ struct QUICAckValidationTests {
         #expect(outcome.lostFrames.count == 5)
     }
 
-    @Test("Processing an ACK costs time in its ranges and in-flight packets, not their product")
-    func ackProcessingIsLinear() throws {
-        var recovery = Self.recovery(sent: 0 ... 20_000)
-        // 5,000 single-packet ranges over 20,000 in-flight packets: a product would be 10^8 checks.
-        let ranges = Array(repeating: QUICACKRange(gap: 1, length: 0), count: 5_000)
-        let clock = ContinuousClock()
-        let elapsed = try clock.measure {
-            _ = try recovery.validatedAck(
-                space: .application,
-                largest: 20_000,
-                delay: .zero,
-                firstRange: 0,
-                extraRanges: ranges,
-                sentUpTo: 20_001
-            )
+    /// The fastest of five ACKs carrying the most ranges a frame may (256, every second packet from
+    /// the top) over `packets` packets in flight.
+    private static func ackTime(packets: UInt64) throws -> Duration {
+        let ranges = QUICLossRecovery.maximumAckRanges
+        var best = Duration.seconds(3_600)
+        for _ in 0 ..< 5 {
+            var recovery = recovery(sent: 0 ... packets)
+            let extra = Array(repeating: QUICACKRange(gap: 0, length: 0), count: ranges - 1)
+            let elapsed = try ContinuousClock()
+                .measure {
+                    _ = try recovery.validatedAck(
+                        space: .application,
+                        largest: packets,
+                        delay: .zero,
+                        firstRange: 0,
+                        extraRanges: extra,
+                        sentUpTo: packets + 1
+                    )
+                }
+            best = min(best, elapsed)
         }
-        #expect(elapsed < .milliseconds(200))
+        return best
+    }
+
+    /// Growing the packets in flight 8-fold must grow the time about 8-fold.
+    ///
+    /// A walk quadratic in the packets would grow it 64-fold. The threshold sits between the two with room for a loaded
+    /// machine; the ratio, not an absolute time, is what load cannot skew. The cap on ranges below
+    /// bounds the other factor.
+    @Test("Processing an ACK costs time linear in the packets in flight")
+    func ackProcessingIsLinear() throws {
+        let small = try Self.ackTime(packets: 2_500)
+        let large = try Self.ackTime(packets: 20_000)
+        let ratio = large / small
+        #expect(ratio < 24, "growing the packets in flight 8-fold multiplied the time by \(ratio)")
     }
 
     @Test("The peer's ACK Delay field is scaled by its ack_delay_exponent (§19.3, §18.2)")
@@ -106,5 +124,28 @@ struct QUICAckValidationTests {
         // An exponent above 20 is invalid (§18.2): clamped. A huge field saturates, never traps.
         #expect(QUICLossRecovery.ackDelay(field: 1, exponent: 63) == .microseconds(1 << 20))
         #expect(QUICLossRecovery.ackDelay(field: .max, exponent: 20) == .microseconds(Int64.max))
+    }
+
+    /// CWE-407: one ACK frame cannot make the receiver scan more than a bounded number of ranges, so
+    /// matching packets against ranges costs at most a constant per packet (the unbounded walk took
+    /// 25 s for one 5,000-range frame).
+    @Test("At most 256 ranges of one ACK frame are read; later ranges acknowledge nothing")
+    func ackRangesAreCapped() throws {
+        let limit = QUICLossRecovery.maximumAckRanges
+        let ranges = limit + 50
+        // Single-packet ranges every second packet, from the top.
+        let top = UInt64(2 * ranges)
+        var recovery = Self.recovery(sent: 0 ... top)
+        let outcome = try recovery.validatedAck(
+            space: .application,
+            largest: top,
+            delay: .zero,
+            firstRange: 0,
+            extraRanges: Array(repeating: QUICACKRange(gap: 0, length: 0), count: ranges - 1),
+            sentUpTo: top + 1
+        )
+        // Each range acknowledges one 1,200-byte packet; packets below the read ranges are lost, not
+        // acknowledged (RFC 9002 §6.1.1).
+        #expect(outcome.newlyAckedBytes == limit * 1_200)
     }
 }
