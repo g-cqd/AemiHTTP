@@ -60,7 +60,7 @@ struct PortableQUICEndToEndTests {
         return (identity, der)
     }
 
-    private struct H3TestResponder: HTTPResponder {
+    struct H3TestResponder: HTTPResponder {
         func respond(
             to request: HTTPRequest, body: RequestBody, context _: RequestContext
         ) async -> ServerResponse {
@@ -78,13 +78,18 @@ struct PortableQUICEndToEndTests {
     }
 
     /// A portable HTTP/3 server on an ephemeral localhost port and a client that trusts it.
-    private struct Fixture {
+    struct Fixture {
         let server: HTTPServer<ContinuousClock>
         let serverTask: Task<Void, Never>
         let client: HTTPClient
         let port: UInt16
+        /// The server's certificate, for other clients to trust.
+        let certificateDER: [UInt8]
 
-        static func start(requestTimeout: Duration? = nil) async throws -> Self {
+        static func start(
+            requestTimeout: Duration? = nil,
+            addressValidation: QUICAddressValidation = .never
+        ) async throws -> Self {
             let (identity, certDER) = try PortableQUICEndToEndTests.makeSelfSignedIdentity()
             let tcpTransport = try TransportFactory.make(
                 {
@@ -103,7 +108,8 @@ struct PortableQUICEndToEndTests {
                 host: "127.0.0.1",
                 port: 0,
                 identity: identity,
-                alpnProtocols: ["h3"]
+                alpnProtocols: ["h3"],
+                addressValidation: addressValidation
             )
             let server = HTTPServer(
                 transport: tcpTransport,
@@ -131,7 +137,13 @@ struct PortableQUICEndToEndTests {
             clientConfig.quicDialer = PortableQUICClientDialer(trustAnchors: anchors)
             if let requestTimeout { clientConfig.requestTimeout = requestTimeout }
             let client = HTTPClient(configuration: clientConfig)
-            return Self(server: server, serverTask: serverTask, client: client, port: port)
+            return Self(
+                server: server,
+                serverTask: serverTask,
+                client: client,
+                port: port,
+                certificateDER: certDER
+            )
         }
 
         func stop() async {
