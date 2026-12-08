@@ -57,6 +57,9 @@ public protocol PortableQUICSendState {
     var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] { get set }
     /// When the 1-RTT ACK is due (RFC 9000 §13.2).
     var ackSchedule: QUICAckSchedule { get set }
+
+    /// Called for every ack-eliciting packet sent; a server restarts its idle timer (§10.1).
+    mutating func noteAckElicitingSent()
     /// How many bytes were sent on each stream.
     var streamSendOffset: [QUICStreamID: UInt64] { get set }
     /// The channel of each tracked stream.
@@ -64,6 +67,11 @@ public protocol PortableQUICSendState {
 }
 
 extension PortableQUICSendState {
+    /// Endpoints without an idle timer of their own ignore sends.
+    public mutating func noteAckElicitingSent() {
+        // Nothing to restart.
+    }
+
     /// Seals `frames` into the next 1-RTT packet; loss recovery tracks it when `tracking` is not empty.
     public mutating func sealApplication(
         _ frames: [QUICFrame],
@@ -80,7 +88,7 @@ extension PortableQUICSendState {
             swap(&packetNumbers, &nextPN)
             swap(&lossRecovery, &recovery)
         }
-        return try QUICPacketCodec.sealApplication(
+        let packet = try QUICPacketCodec.sealApplication(
             frames,
             tracking: retransmittable,
             dcid: peerConnectionID,
@@ -89,6 +97,8 @@ extension PortableQUICSendState {
             packetNumbers: &packetNumbers,
             recovery: &lossRecovery
         )
+        if !retransmittable.isEmpty { noteAckElicitingSent() }
+        return packet
     }
 
     /// Records FIN or RESET_STREAM sent on `sid` and drops the stream if it is now finished.

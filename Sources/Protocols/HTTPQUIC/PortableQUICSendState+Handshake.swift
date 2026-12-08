@@ -146,6 +146,7 @@ extension PortableQUICSendState {
         }
         nextPN[space] = pn + 1
         if !retransmittable.isEmpty {
+            noteAckElicitingSent()
             recovery.onPacketSent(
                 space: space,
                 packetNumber: pn,

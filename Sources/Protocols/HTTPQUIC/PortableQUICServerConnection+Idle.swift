@@ -16,12 +16,12 @@ extension PortableQUICServerConnection {
     /// wake for connections that are busy.
     func startIdleTimer() {
         let task = Task { [weak self] in
-            while let deadline = self?.core.withLock({ $0.closed ? nil : $0.idle.deadline }) {
+            while let deadline = self?.core.withLock({ $0.closed ? nil : $0.idleDeadline }) {
                 try? await Task.sleep(until: deadline, clock: .continuous)
                 guard !Task.isCancelled, let self else {
                     return
                 }
-                if core.withLock({ $0.idle.isExpired(at: .now) }) {
+                if core.withLock({ ContinuousClock.now >= $0.idleDeadline }) {
                     await discard()
                     return
                 }
@@ -45,5 +45,15 @@ extension PortableQUICServerConnection.CoreState {
             peerIdleTimeout: peer.map { .milliseconds(Int64(clamping: $0.maxIdleTimeoutMs)) },
             at: now
         )
+    }
+
+    /// When the connection expires, with the idle period at least three probe timeouts (§10.1).
+    var idleDeadline: ContinuousClock.Instant {
+        idle.deadline(probeTimeout: recovery.ptoDuration(for: .application))
+    }
+
+    /// Restarts the idle timer for the first ack-eliciting packet sent since the last receive.
+    mutating func noteAckElicitingSent() {
+        idle.recordAckElicitingSend(at: .now)
     }
 }
