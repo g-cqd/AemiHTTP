@@ -83,14 +83,14 @@ extension HTTP3Connection {
     /// Validates one request-stream frame against the §4.1 sequence and routes HEADERS / DATA.
     mutating func handleRequestFrame(
         _ streamID: QUICStreamID,
-        _ frame: HTTP3FrameView
+        _ frame: BorrowedFrame<HTTP3FrameType>
     ) throws(HTTP3Error) {
-        if frame.type.isReservedHTTP2Frame {
+        if frame.header.isReservedHTTP2Frame {
             throw .connection(
                 .h3FrameUnexpected, "a reserved HTTP/2 frame type on a request stream"
             )
         }
-        switch frame.type {
+        switch frame.header {
             case .headers:
                 try handleRequestHeaders(streamID, frame.payload)
             case .data:

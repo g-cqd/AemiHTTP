@@ -359,7 +359,7 @@ public struct HTTP2Connection {
                 // `IndexingIterator.next()` (task #29 sweep).
                 while let framing = try frameDecoder.nextFrameRange(&reader) {
                     try process(
-                        HTTP2FrameView(
+                        BorrowedFrame(
                             header: framing.header,
                             payload: reader.slice(in: framing.payload)
                         ),
@@ -410,7 +410,7 @@ public struct HTTP2Connection {
     // MARK: Frame dispatch
 
     private mutating func process(
-        _ frame: HTTP2FrameView,
+        _ frame: BorrowedFrame<HTTP2FrameHeader>,
         into events: inout [Event]
     ) throws(HTTP2Error) {
         if phase == .awaitingSettings {
@@ -442,7 +442,7 @@ public struct HTTP2Connection {
     }
 
     private mutating func dispatch(
-        _ frame: HTTP2FrameView,
+        _ frame: BorrowedFrame<HTTP2FrameHeader>,
         into events: inout [Event]
     ) throws(HTTP2Error) {
         switch frame.header.type {

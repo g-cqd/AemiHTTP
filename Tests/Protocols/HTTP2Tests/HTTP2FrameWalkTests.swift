@@ -95,7 +95,7 @@ private func borrowedDecode(_ bytes: [UInt8]) throws -> [(HTTP2FrameHeader, [UIn
         // way so the debug-build allocation oracles are not charged for `IndexingIterator.next()`
         // (task #29 sweep; same shape as `MultipartParser`).
         while let framing = try decoder.nextFrameRange(&reader) {
-            let view = HTTP2FrameView(
+            let view = BorrowedFrame(
                 header: framing.header,
                 payload: reader.slice(in: framing.payload)
             )

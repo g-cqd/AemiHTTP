@@ -26,52 +26,18 @@ public final class PrometheusDurationHistogram: Sendable, TimerHandler {
     let name: String
     /// The sanitized labels, in registration order.
     let labels: [(String, String)]
-    /// The bucket upper bounds, ascending (deduplicated by the registry).
-    let bucketBounds: [Duration]
+    /// The bucket upper bounds, ascending.
+    var bucketBounds: [Duration] { core.bucketBounds }
 
-    private struct State: Sendable {
-        /// Per-bucket (NON-cumulative) observation counts; cumulated at scrape time.
-        var bucketCounts: [Int]
-        /// The exact sum of every recorded duration.
-        var sum: Duration
-        /// The total number of observations (also the `+Inf` bucket).
-        var count: Int
-    }
-
-    private let state: Mutex<State>
-    /// Prerendered `name_bucket{labels,le="…"} ` prefixes, one per finite bucket.
-    private let prerenderedBucketPrefixes: [[UInt8]]
-    private let prerenderedInfinityPrefix: [UInt8]
-    private let prerenderedSumPrefix: [UInt8]
-    private let prerenderedCountPrefix: [UInt8]
+    private let core: PrometheusHistogramCore<Duration>
 
     init(name: String, labels: [(String, String)], buckets: [Duration]) {
         self.name = name
         self.labels = labels
-        bucketBounds = buckets
-        state = Mutex<State>(
-            State(bucketCounts: Array(repeating: 0, count: buckets.count), sum: .zero, count: 0)
-        )
-
-        let labelBytes = PrometheusExposition.renderedLabels(labels)
-        prerenderedBucketPrefixes = buckets.map { bound in
-            var le: [UInt8] = []
-            PrometheusExposition.writeSeconds(of: bound, into: &le)
-            return Self.bucketPrefix(name: name, labelBytes: labelBytes, le: le)
+        core = PrometheusHistogramCore(name: name, labels: labels, buckets: buckets) {
+            value, buffer in
+            PrometheusExposition.writeSeconds(of: value, into: &buffer)
         }
-        prerenderedInfinityPrefix = Self.bucketPrefix(
-            name: name,
-            labelBytes: labelBytes,
-            le: Array("+Inf".utf8)
-        )
-        prerenderedSumPrefix = PrometheusExposition.renderedSamplePrefix(
-            name: name + "_sum",
-            labels: labels
-        )
-        prerenderedCountPrefix = PrometheusExposition.renderedSamplePrefix(
-            name: name + "_count",
-            labels: labels
-        )
     }
 
     deinit {
@@ -85,68 +51,11 @@ public final class PrometheusDurationHistogram: Sendable, TimerHandler {
 
     /// Records one observation (negative durations clamp to zero — time does not run backwards).
     public func record(_ duration: Duration) {
-        let value = max(duration, .zero)
-        let index = firstBucketIndex(holding: value)
-        state.withLock { state in
-            if index < state.bucketCounts.count {
-                state.bucketCounts[index] += 1
-            }
-            state.sum += value
-            state.count += 1
-        }
+        core.record(max(duration, .zero))
     }
 
     /// Appends this series' `_bucket` / `_sum` / `_count` lines to the exposition.
     func emit(into buffer: inout [UInt8]) {
-        let snapshot = state.withLock { locked in
-            State(bucketCounts: locked.bucketCounts, sum: locked.sum, count: locked.count)
-        }
-        var cumulative = 0
-        for (index, prefix) in prerenderedBucketPrefixes.enumerated() {
-            cumulative += snapshot.bucketCounts[index]
-            buffer.append(contentsOf: prefix)
-            buffer.append(contentsOf: String(cumulative).utf8)
-            buffer.append(UInt8(ascii: "\n"))
-        }
-        buffer.append(contentsOf: prerenderedInfinityPrefix)
-        buffer.append(contentsOf: String(snapshot.count).utf8)
-        buffer.append(UInt8(ascii: "\n"))
-        buffer.append(contentsOf: prerenderedSumPrefix)
-        PrometheusExposition.writeSeconds(of: snapshot.sum, into: &buffer)
-        buffer.append(UInt8(ascii: "\n"))
-        buffer.append(contentsOf: prerenderedCountPrefix)
-        buffer.append(contentsOf: String(snapshot.count).utf8)
-        buffer.append(UInt8(ascii: "\n"))
-    }
-
-    /// The index of the smallest bucket whose upper bound holds `value` (`bucketBounds.count` when
-    /// only `+Inf` does).
-    private func firstBucketIndex(holding value: Duration) -> Int {
-        var low = 0
-        var high = bucketBounds.count
-        while low < high {
-            let mid = (low + high) / 2
-            if bucketBounds[mid] < value {
-                low = mid + 1
-            }
-            else {
-                high = mid
-            }
-        }
-        return low
-    }
-
-    private static func bucketPrefix(name: String, labelBytes: [UInt8], le: [UInt8]) -> [UInt8] {
-        var prefix: [UInt8] = []
-        prefix.append(contentsOf: name.utf8)
-        prefix.append(contentsOf: "_bucket{".utf8)
-        if !labelBytes.isEmpty {
-            prefix.append(contentsOf: labelBytes)
-            prefix.append(UInt8(ascii: ","))
-        }
-        prefix.append(contentsOf: "le=\"".utf8)
-        prefix.append(contentsOf: le)
-        prefix.append(contentsOf: "\"} ".utf8)
-        return prefix
+        core.emit(into: &buffer)
     }
 }

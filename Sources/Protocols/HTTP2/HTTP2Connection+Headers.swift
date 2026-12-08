@@ -16,7 +16,7 @@ internal import HTTPCore
 
 extension HTTP2Connection {
     mutating func receiveHeaders(
-        _ frame: HTTP2FrameView,
+        _ frame: BorrowedFrame<HTTP2FrameHeader>,
         into events: inout [Event]
     ) throws(HTTP2Error) {
         let range = try HTTP2HeadersFrame.fieldBlockRange(frame.payload, flags: frame.header.flags)
@@ -37,7 +37,7 @@ extension HTTP2Connection {
     }
 
     mutating func receiveContinuation(
-        _ frame: HTTP2FrameView,
+        _ frame: BorrowedFrame<HTTP2FrameHeader>,
         into events: inout [Event]
     ) throws(HTTP2Error) {
         let outcome = try accumulate(

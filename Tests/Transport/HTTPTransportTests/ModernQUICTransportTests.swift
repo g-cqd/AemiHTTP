@@ -355,7 +355,7 @@ struct ModernQUICTransportTests {
     /// and names nothing. The deadline turns that into a diagnosis.
     private func ready(_ connection: NWConnection, within seconds: Int) async throws {
         let queue = DispatchQueue(label: "modern.quic.test.client")
-        let resumed = ModernOnceLatch()
+        let resumed = OnceLatch()
         try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<Void, any Error>) in
             connection.stateUpdateHandler = { state in

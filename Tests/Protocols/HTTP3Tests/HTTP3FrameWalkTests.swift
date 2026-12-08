@@ -92,11 +92,11 @@ private func h3BorrowedDecode(_ bytes: [UInt8]) throws -> [(HTTP3FrameType, [UIn
             // the shape `MultipartParser` uses, kept so the debug-build allocation oracles measure
             // the decode and not `IndexingIterator.next()` (task #29 sweep).
             while let framing = try decoder.nextFrameRange(&reader) {
-                let view = HTTP3FrameView(
-                    type: framing.type,
+                let view = BorrowedFrame(
+                    header: framing.type,
                     payload: reader.slice(in: framing.payload)
                 )
-                out.append((view.type, view.payload.withUnsafeBytes { Array($0) }))
+                out.append((view.header, view.payload.withUnsafeBytes { Array($0) }))
             }
             return out
         }

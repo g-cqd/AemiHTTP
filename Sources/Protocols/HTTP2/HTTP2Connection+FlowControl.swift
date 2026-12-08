@@ -23,7 +23,7 @@ internal import HTTPCore
 
 extension HTTP2Connection {
     mutating func receiveData(
-        _ frame: HTTP2FrameView,
+        _ frame: BorrowedFrame<HTTP2FrameHeader>,
         into events: inout [Event]
     ) throws(HTTP2Error) {
         let streamID = frame.header.streamID
@@ -143,7 +143,9 @@ extension HTTP2Connection {
     /// The range of a DATA frame's body within its payload, past the PADDED pad-length and padding.
     ///
     /// A pad length that is not strictly less than the payload is a PROTOCOL_ERROR (RFC 9113 §6.1).
-    static func dataBodyRange(_ frame: HTTP2FrameView) throws(HTTP2Error) -> Range<Int> {
+    static func dataBodyRange(
+        _ frame: BorrowedFrame<HTTP2FrameHeader>
+    ) throws(HTTP2Error) -> Range<Int> {
         let count = frame.payload.byteCount
         guard frame.header.flags.contains(.padded) else {
             return 0 ..< count
@@ -339,7 +341,7 @@ extension HTTP2Connection {
 
     /// Applies a received WINDOW_UPDATE, replenishing the connection or a stream's send window and
     /// flushing any DATA that was waiting on it (RFC 9113 §6.9).
-    mutating func receiveWindowUpdate(_ frame: HTTP2FrameView) throws(HTTP2Error) {
+    mutating func receiveWindowUpdate(_ frame: BorrowedFrame<HTTP2FrameHeader>) throws(HTTP2Error) {
         guard frame.payload.byteCount == 4 else {
             throw .connection(.frameSizeError, "WINDOW_UPDATE payload must be 4 octets")
         }

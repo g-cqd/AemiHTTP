@@ -13,7 +13,7 @@ internal import HTTPCore
 
 extension HTTP2Connection {
     /// Validates a PRIORITY frame (RFC 9113 §6.3); the deprecated priority data (§5.3.2) is not used.
-    mutating func receivePriority(_ frame: HTTP2FrameView) throws(HTTP2Error) {
+    mutating func receivePriority(_ frame: BorrowedFrame<HTTP2FrameHeader>) throws(HTTP2Error) {
         guard frame.header.streamID != .connection else {
             throw .connection(.protocolError, "PRIORITY must not be on stream 0")
         }
@@ -38,7 +38,8 @@ extension HTTP2Connection {
     /// UTF-8 RFC 9218 `Priority` Structured Field Dictionary bytes. Must arrive on stream 0, carry
     /// at least 4 octets, and name a non-zero stream ID (§7.1). Charged against the control-frame
     /// flood budget so repeated updates cannot bypass ENHANCE_YOUR_CALM.
-    mutating func receivePriorityUpdate(_ frame: HTTP2FrameView) throws(HTTP2Error) {
+    mutating func receivePriorityUpdate(_ frame: BorrowedFrame<HTTP2FrameHeader>) throws(HTTP2Error)
+    {
         guard frame.header.streamID == .connection else {
             throw .connection(.protocolError, "PRIORITY_UPDATE must be sent on stream 0")
         }
@@ -67,7 +68,7 @@ extension HTTP2Connection {
 
     /// Validates a received GOAWAY (RFC 9113 §6.8); a client GOAWAY is informational to a server,
     /// but repeated GOAWAYs are charged as control frames so they cannot be flooded unchecked.
-    mutating func receiveGoAway(_ frame: HTTP2FrameView) throws(HTTP2Error) {
+    mutating func receiveGoAway(_ frame: BorrowedFrame<HTTP2FrameHeader>) throws(HTTP2Error) {
         guard frame.header.streamID == .connection else {
             throw .connection(.protocolError, "GOAWAY must be on stream 0")
         }
@@ -79,7 +80,7 @@ extension HTTP2Connection {
 
     // MARK: SETTINGS / PING
 
-    mutating func applySettings(_ frame: HTTP2FrameView) throws(HTTP2Error) {
+    mutating func applySettings(_ frame: BorrowedFrame<HTTP2FrameHeader>) throws(HTTP2Error) {
         guard frame.header.streamID == .connection else {
             throw .connection(.protocolError, "SETTINGS must be on stream 0")
         }
@@ -106,7 +107,7 @@ extension HTTP2Connection {
         writer.writeFrame(.settings, flags: .ack)  // acknowledge (§6.5.3)
     }
 
-    mutating func receivePing(_ frame: HTTP2FrameView) throws(HTTP2Error) {
+    mutating func receivePing(_ frame: BorrowedFrame<HTTP2FrameHeader>) throws(HTTP2Error) {
         guard frame.header.streamID == .connection else {
             throw .connection(.protocolError, "PING must be on stream 0 (RFC 9113 §6.7)")
         }
@@ -128,7 +129,7 @@ extension HTTP2Connection {
     /// Handles a received RST_STREAM (RFC 9113 §6.4): closes the stream, charges the Rapid-Reset budget
     /// when it was still active, and surfaces the peer's error code as a `.streamReset` event.
     mutating func receiveReset(
-        _ frame: HTTP2FrameView,
+        _ frame: BorrowedFrame<HTTP2FrameHeader>,
         into events: inout [Event]
     ) throws(HTTP2Error) {
         guard frame.payload.byteCount == 4 else {

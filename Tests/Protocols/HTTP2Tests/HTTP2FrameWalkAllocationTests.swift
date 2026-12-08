@@ -63,7 +63,7 @@ private func drainBorrowed(_ wire: [UInt8]) -> Int {
         // shape `MultipartParser` uses, kept so the debug-build oracles here measure the decode and
         // not `IndexingIterator.next()` (task #29 sweep).
         while let framing = try? decoder.nextFrameRange(&reader) {
-            let view = HTTP2FrameView(
+            let view = BorrowedFrame(
                 header: framing.header,
                 payload: reader.slice(in: framing.payload)
             )

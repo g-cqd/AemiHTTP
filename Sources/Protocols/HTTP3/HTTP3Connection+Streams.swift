@@ -124,21 +124,21 @@ extension HTTP3Connection {
 
     /// Validates and applies one control-stream frame (RFC 9114 §6.2.1 / §7.2).
     private mutating func handleControlFrame(
-        _ frame: HTTP3FrameView,
+        _ frame: BorrowedFrame<HTTP3FrameType>,
         into events: inout [Event]
     ) throws(HTTP3Error) {
         guard peerSettingsReceived else {
-            guard frame.type == .settings else {
+            guard frame.header == .settings else {
                 throw .connection(.h3MissingSettings, "the first control frame is not SETTINGS")
             }
             try applyPeerSettings(frame.payload)
             peerSettingsReceived = true
             return
         }
-        if frame.type.isReservedHTTP2Frame {
+        if frame.header.isReservedHTTP2Frame {
             throw .connection(.h3FrameUnexpected, "a reserved HTTP/2 frame type")
         }
-        switch frame.type {
+        switch frame.header {
             case .settings:
                 throw .connection(.h3FrameUnexpected, "a second SETTINGS frame")
             case .data, .headers, .pushPromise:
@@ -353,8 +353,8 @@ extension HTTP3Connection {
                 // `MultipartParser`), so the debug-build allocation oracles are not charged for
                 // `IndexingIterator.next()` (task #29 sweep).
                 while let framing = try frameDecoder.nextFrameRange(&reader) {
-                    let frame = HTTP3FrameView(
-                        type: framing.type,
+                    let frame = BorrowedFrame(
+                        header: framing.type,
                         payload: reader.slice(in: framing.payload)
                     )
                     switch sink {

@@ -14,7 +14,7 @@
 internal import HTTPCore
 
 /// The RFC 1952 gzip member encoder over ``Deflator``, with incremental CRC-32/ISIZE folding.
-public struct GzipDeflator {
+public struct GzipDeflator: DeflateCompressor {
     /// The fixed header: ID1/ID2, CM=8, FLG=0, MTIME=0, XFL=0, OS=255 (§2.3).
     static let header: [UInt8] = [0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF]
 

@@ -14,6 +14,7 @@
 //
 
 import Foundation
+import HTTPTestSupport
 import Synchronization
 import Testing
 
@@ -246,7 +247,7 @@ struct BindContractSubject: Sendable {
             defer { client.cancel() }
             return await withCheckedContinuation {
                 (continuation: CheckedContinuation<Bool, Never>) in
-                let settled = ModernOnceLatch()
+                let settled = OnceLatch()
                 client.stateUpdateHandler = { state in
                     switch state {
                         case .ready where settled.take():

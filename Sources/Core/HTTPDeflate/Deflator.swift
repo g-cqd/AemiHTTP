@@ -19,7 +19,7 @@
 //
 
 /// The sans-I/O raw-DEFLATE (RFC 1951) compressor: `Span` in, `OutputSpan` out, flush on request.
-public struct Deflator {
+public struct Deflator: DeflateCompressor {
     /// The DEFLATE history window — `2^15` octets (RFC 1951 §3.2.1).
     static let windowSize = 32_768
     /// The ring mask for hash-chain positions.

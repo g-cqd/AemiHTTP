@@ -31,6 +31,8 @@ public final class POSIXKqueueTransport: ServerTransport {
     public var backbone: TransportBackbone { configuration.backbone }
 
     private let configuration: TransportConfiguration
+    /// Builds the connection for an accepted socket; ``SwiftSystemTransport`` supplies its own type.
+    private let makeConnection: ConnectionMaker
     private let state = Mutex<State>(State())
     private let connectionIDs = ConnectionIDAllocator()
     /// Round-robin cursor distributing accepted connections across the loops.
@@ -59,13 +61,43 @@ public final class POSIXKqueueTransport: ServerTransport {
         var gate = AcceptGate(admission: nil)
     }
 
+    /// What an accepted socket becomes: its id, descriptor, peer, serving loop and admission ticket.
+    typealias ConnectionMaker =
+        @Sendable (
+            _ id: TransportConnectionID,
+            _ descriptor: Int32,
+            _ peer: TransportAddress,
+            _ loop: KqueueEventLoop,
+            _ ticket: AdmissionTicket?
+        ) -> any TransportConnection
+
     /// Creates a kqueue transport for `configuration`.
-    public init(
+    public convenience init(
         configuration: TransportConfiguration,
         taskProvider: any TaskProvider = LiveTaskProvider()
     ) {
+        self.init(configuration: configuration, taskProvider: taskProvider) {
+            id, fd, peer, loop, ticket in
+            POSIXKqueueConnection(
+                id: id,
+                descriptor: fd,
+                peer: peer,
+                eventLoop: loop,
+                admissionTicket: ticket
+            )
+        }
+    }
+
+    /// Creates a kqueue transport whose accepted sockets become connections built by
+    /// `makeConnection`.
+    init(
+        configuration: TransportConfiguration,
+        taskProvider: any TaskProvider,
+        makeConnection: @escaping ConnectionMaker
+    ) {
         self.configuration = configuration
         self.taskProvider = taskProvider
+        self.makeConnection = makeConnection
     }
 
     deinit {
@@ -375,15 +407,7 @@ public final class POSIXKqueueTransport: ServerTransport {
         POSIXSocket.setNoDelay(clientFD)  // disable Nagle — flush small responses now (p99.9)
         // Round-robin the connection onto a loop; its I/O and serve task live there for its lifetime.
         let serveLoop = loops[nextLoop.wrappingAdd(1, ordering: .relaxed).oldValue % loops.count]
-        continuation.yield(
-            POSIXKqueueConnection(
-                id: connectionIDs.next(),
-                descriptor: clientFD,
-                peer: peer,
-                eventLoop: serveLoop,
-                admissionTicket: ticket
-            )
-        )
+        continuation.yield(makeConnection(connectionIDs.next(), clientFD, peer, serveLoop, ticket))
     }
 
     /// Re-arms accept from the gate's hysteresis resume off the event loop via Swift Concurrency.
