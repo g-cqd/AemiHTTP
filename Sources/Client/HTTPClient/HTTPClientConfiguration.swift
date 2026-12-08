@@ -11,8 +11,8 @@ public import HTTPTransport
 
 /// The outbound policy of an ``HTTPClient``.
 public struct HTTPClientConfiguration: Sendable {
-    /// Sent as `User-Agent` unless the request carries one.
-    public var userAgent: String = "g-cqd-HTTP"
+    /// Sent as `User-Agent` unless the request carries one, or `nil` to omit the header.
+    public var userAgent: String? = "AemiHTTP"
     /// Maximum simultaneously open connections per origin (`scheme://host:port`); further requests
     /// wait for a free connection (HTTP/1.1 carries one exchange per connection at a time).
     public var maxConnectionsPerHost: Int = 16

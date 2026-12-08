@@ -215,6 +215,47 @@ struct HTTPClientStreamingTests {
         }
     }
 
+    @Test("configuration.userAgent = nil omits User-Agent on both buffered and streaming exchanges")
+    func nilUserAgentOmitsHeader() async throws {
+        let router = Router {
+            Route.get("/ua") { req, _, _ in
+                let ua = req.headerFields[.userAgent] ?? "<absent>"
+                return ServerResponse.text(ua)
+            }
+        }
+        try await withServer(router) { port in
+            var config = HTTPClientConfiguration()
+            config.userAgent = nil
+            let client = HTTPClient(configuration: config)
+            defer { Task { await client.shutdown() } }
+
+            let plain = HTTPRequest(
+                method: .get, scheme: "http", authority: "127.0.0.1:\(port)", path: "/ua"
+            )
+            let buffered = try await client.execute(plain, body: [])
+            #expect(String(bytes: buffered.body, encoding: .utf8) == "<absent>")
+
+            let streamed: String = try await client.withResponse(plain, body: .empty) { response in
+                var out: [UInt8] = []
+                while let chunk = try await response.next() { out.append(contentsOf: chunk) }
+                return String(bytes: out, encoding: .utf8) ?? ""
+            }
+            #expect(streamed == "<absent>")
+
+            var fields = HTTPFields()
+            _ = fields.append("Explicit/1.0", for: .userAgent)
+            let explicit = HTTPRequest(
+                method: .get,
+                scheme: "http",
+                authority: "127.0.0.1:\(port)",
+                path: "/ua",
+                headerFields: fields
+            )
+            let echoed = try await client.execute(explicit, body: [])
+            #expect(String(bytes: echoed.body, encoding: .utf8) == "Explicit/1.0")
+        }
+    }
+
     private func withServer(
         _ responder: any HTTPResponder,
         body: @Sendable (UInt16) async throws -> Void

@@ -289,8 +289,10 @@ public final class HTTPClient: Sendable {
     ) -> HTTPRequest {
         var fields = request.headerFields
         fields.removeAll(named: .host)
-        if !fields.contains(.userAgent) {
-            _ = fields.append(configuration.userAgent, for: .userAgent)
+        if !fields.contains(.userAgent),
+            let userAgent = configuration.userAgent, !userAgent.isEmpty
+        {
+            _ = fields.append(userAgent, for: .userAgent)
         }
         if forBufferedExchange, configuration.automaticDecompression,
             !fields.contains(.acceptEncoding)

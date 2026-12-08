@@ -117,8 +117,10 @@ extension HTTPClient {
     ) throws -> [UInt8] {
         var fields = request.headerFields
         fields.removeAll(named: .host)
-        if !fields.contains(.userAgent) {
-            _ = fields.append(configuration.userAgent, for: .userAgent)
+        if !fields.contains(.userAgent),
+            let userAgent = configuration.userAgent, !userAgent.isEmpty
+        {
+            _ = fields.append(userAgent, for: .userAgent)
         }
         if configuration.automaticDecompression, !fields.contains(.acceptEncoding) {
             _ = fields.append(ContentCodings.acceptEncoding, for: .acceptEncoding)
@@ -144,8 +146,10 @@ extension HTTPClient {
         var fields = request.headerFields
         let wireHost = fields[.host] ?? origin.hostHeader
         fields.removeAll(named: .host)
-        if !fields.contains(.userAgent) {
-            _ = fields.append(configuration.userAgent, for: .userAgent)
+        if !fields.contains(.userAgent),
+            let userAgent = configuration.userAgent, !userAgent.isEmpty
+        {
+            _ = fields.append(userAgent, for: .userAgent)
         }
         let expectContinue =
             fields[.expect]?.lowercased() == "100-continue"
