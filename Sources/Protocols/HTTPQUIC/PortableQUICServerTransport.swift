@@ -39,6 +39,9 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
 
     private struct State {
         var fd: Int32 = -1
+        /// Every send and receive on ``fd`` goes through the gate; ``shutdown()`` seals it before
+        /// the number is released, so no session or timer writes into a socket that reused it.
+        var gate: DescriptorGate?
         var boundPort: UInt16 = 0
         var boundEndpoint: BindEndpoint?
         var sessions: [PeerKey: PortableQUICServerConnection] = [:]
@@ -108,8 +111,10 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
             address: host, family: host.contains(":") ? .ipv6 : .ipv4, port: actualPort
         )
 
+        let gate = DescriptorGate(fd)
         state.withLock { st in
             st.fd = fd
+            st.gate = gate
             st.boundPort = actualPort
             st.boundEndpoint = endpoint
             st.continuation = continuation
@@ -130,21 +135,10 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
             while true {
                 var storage = sockaddr_storage()
                 var addrLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
-                let n: Int = buf.withUnsafeMutableBytes { raw in
-                    guard let base = raw.baseAddress else {
-                        return -1
-                    }
-                    return withUnsafeMutablePointer(to: &storage) { ptr in
-                        unsafe ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                            #if canImport(Darwin)
-                                return unsafe Darwin.recvfrom(fd, base, raw.count, 0, sa, &addrLen)
-                            #else
-                                return unsafe Glibc.recvfrom(fd, base, raw.count, 0, sa, &addrLen)
-                            #endif
-                        }
-                    }
+                let received = gate.withOpen { fd in
+                    Self.receiveDatagram(fd, into: &buf, from: &storage, length: &addrLen)
                 }
-                guard n > 0 else { break }
+                guard let n = received, n > 0 else { break }
                 let dgram = Array(buf.prefix(n))
                 let peerBytes: [UInt8] = withUnsafeBytes(of: &storage) {
                     unsafe Array($0.prefix(Int(addrLen)))
@@ -202,7 +196,12 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                     }
 
                     let sendToPeer: @Sendable ([UInt8]) throws -> Void = { bytes in
-                        try Self.sendUDP(fd: fd, bytes: bytes, to: peerBytes)
+                        let sent: Void? = try gate.withOpen { fd in
+                            try Self.sendUDP(fd: fd, bytes: bytes, to: peerBytes)
+                        }
+                        guard sent != nil else {
+                            throw TransportError.closed
+                        }
                     }
                     let conn = PortableQUICServerConnection(
                         peer: peerAddr,
@@ -280,6 +279,9 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                 AsyncStream<any QUICConnection>.Continuation?, Task<Void, Never>?
             ) in
             st.closed = true
+            // Seal first: from here no session or timer reaches the number, which the read
+            // source's cancel handler (or the branch below) releases only afterwards.
+            _ = st.gate?.seal()
             let f = st.fd
             st.fd = -1
             let src = st.cancelReadSource
@@ -362,6 +364,29 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
             realizedPort = UInt16(bigEndian: sin6.sin6_port)
         }
         return (sock, realizedPort)
+    }
+
+    /// One non-blocking `recvfrom(2)` into `buffer`, recording the sender in `storage`.
+    private static func receiveDatagram(
+        _ fd: Int32,
+        into buffer: inout [UInt8],
+        from storage: inout sockaddr_storage,
+        length: inout socklen_t
+    ) -> Int {
+        buffer.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else {
+                return -1
+            }
+            return withUnsafeMutablePointer(to: &storage) { pointer in
+                unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                    #if canImport(Darwin)
+                        unsafe Darwin.recvfrom(fd, base, raw.count, 0, address, &length)
+                    #else
+                        unsafe Glibc.recvfrom(fd, base, raw.count, 0, address, &length)
+                    #endif
+                }
+            }
+        }
     }
 
     private static func sendUDP(fd: Int32, bytes: [UInt8], to addrBytes: [UInt8]) throws {

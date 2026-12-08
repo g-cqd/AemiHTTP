@@ -19,6 +19,7 @@
 //
 
 internal import Darwin
+internal import HTTPCore
 internal import Synchronization
 internal import SystemPackage
 
@@ -41,6 +42,9 @@ public final class SwiftSystemConnection: TransportConnection {
     public var preferredTaskExecutor: (any TaskExecutor)? { eventLoop }
 
     private let descriptor: FileDescriptor
+    /// Every syscall and readiness registration on ``descriptor`` goes through the gate, so none can
+    /// reach the number once ``closeDescriptor()`` released it (CWE-672; `DescriptorReuseTests`).
+    private let gate: DescriptorGate
     private let eventLoop: KqueueEventLoop
     private let isClosed = Atomic<Bool>(false)
     /// A reusable receive buffer, overwritten each read, so the hot read path allocates no fresh chunk
@@ -60,12 +64,6 @@ public final class SwiftSystemConnection: TransportConnection {
     /// Independent of ``receiveOwner`` — a parked receive never delays a send.
     private let sendOwner = DirectionOwner<Void>()
 
-    private enum WriteOutcome {
-        case done
-        case wouldBlock(offset: Int)
-        case failed(any Error)
-    }
-
     /// A non-blocking `read`/`write` reported it would block — re-arm readiness rather than fail.
     private struct WouldBlock: Error {}
 
@@ -80,6 +78,7 @@ public final class SwiftSystemConnection: TransportConnection {
         self.id = id
         self.peer = peer
         self.descriptor = descriptor
+        self.gate = DescriptorGate(descriptor.rawValue)
         self.eventLoop = eventLoop
         self.admissionTicket = admissionTicket
     }
@@ -169,7 +168,13 @@ public final class SwiftSystemConnection: TransportConnection {
                 guard unsafe claimSend(continuation, once) else {
                     return
                 }
-                writeRemaining(bytes: bytes, offset: 0, once: once)
+                KqueueSend.writeRemaining(
+                    bytes: bytes,
+                    offset: 0,
+                    gate: gate,
+                    eventLoop: eventLoop,
+                    once: once
+                )
             }
         }
     }
@@ -193,7 +198,14 @@ public final class SwiftSystemConnection: TransportConnection {
                 guard unsafe claimSend(continuation, once) else {
                     return
                 }
-                writevRemaining(head: head, body: body, offset: 0, once: once)
+                KqueueSend.writevRemaining(
+                    head: head,
+                    body: body,
+                    offset: 0,
+                    gate: gate,
+                    eventLoop: eventLoop,
+                    once: once
+                )
             }
         }
     }
@@ -249,50 +261,16 @@ public final class SwiftSystemConnection: TransportConnection {
                 guard unsafe claimSend(continuation, once) else {
                     return
                 }
-                sendFileRemaining(file: file, offset: offset, remaining: length, once: once)
+                KqueueSend.sendFileRemaining(
+                    file: file,
+                    offset: offset,
+                    remaining: length,
+                    gate: gate,
+                    eventLoop: eventLoop,
+                    once: once
+                )
             }
         }
-    }
-
-    /// One event-driven `sendfile(2)` pump step, on the loop thread.
-    ///
-    /// Darwin semantics: `-1`/`EAGAIN` with the partial count in `len`; `EINTR` likewise reports
-    /// the progress made.
-    private func sendFileRemaining(
-        file: Int32, offset: Int, remaining: Int, once: OnceResumer<Void>
-    ) {
-        var offset = offset
-        var remaining = remaining
-        while remaining > 0 {
-            var span = off_t(remaining)
-            let result = unsafe sendfile(file, descriptor.rawValue, off_t(offset), &span, nil, 0)
-            offset += Int(span)
-            remaining -= Int(span)
-            if result == 0 {
-                continue  // the whole requested span was sent; the loop condition exits
-            }
-            if errno == EINTR {
-                continue  // interrupted after `span` octets — retry the rest (audit T-F3)
-            }
-            if errno == EAGAIN || errno == EWOULDBLOCK {
-                // Immutable copies for the @Sendable re-arm closure.
-                let nextOffset = offset
-                let nextRemaining = remaining
-                let registered = eventLoop.waitWritable(descriptor.rawValue) { [self] in
-                    sendFileRemaining(
-                        file: file, offset: nextOffset, remaining: nextRemaining, once: once
-                    )
-                }
-                if !registered {
-                    // See ``writeRemaining``: never park behind a refused registration.
-                    once.resume(throwing: TransportError.closed)
-                }
-                return
-            }
-            once.resume(throwing: TransportError.ioFailed("sendfile errno \(errno)"))
-            return
-        }
-        once.resume(returning: ())
     }
 
     /// Closes the descriptor (idempotent, serialized on the loop to avoid an fd-reuse race).
@@ -310,6 +288,8 @@ public final class SwiftSystemConnection: TransportConnection {
         guard !isClosed.exchange(true, ordering: .acquiringAndReleasing) else {
             return
         }
+        // Waits out a syscall in flight, then refuses every later one: only then may the number go.
+        _ = gate.seal()
         eventLoop.closeDescriptor(descriptor.rawValue)
     }
 
@@ -366,7 +346,11 @@ public final class SwiftSystemConnection: TransportConnection {
                 // buffer is sized by ``ReceiveScratch`` immediately before the call and is valid for
                 // exactly `raw.count` octets; it does not escape this closure.
                 try unsafe buffer.read(ceiling: maxLength) { raw -> Int in
-                    try unsafe Self.readOnce(descriptor, raw)
+                    let count = try gate.withOpen { _ in try unsafe Self.readOnce(descriptor, raw) }
+                    guard let count else {
+                        throw TransportError.closed
+                    }
+                    return count
                 }
             }
         }
@@ -396,18 +380,22 @@ public final class SwiftSystemConnection: TransportConnection {
     /// spurious `EAGAIN` wakeup — and fails `once` without touching the descriptor when the
     /// registration itself is refused (the descriptor was closed by a concurrent cancel).
     private func armScratchRead(maxLength: Int, into once: OnceResumer<Int>) {
-        let registered = eventLoop.waitReadable(descriptor.rawValue) { [self] in
-            do {
-                guard let bytesRead = try readScratchNow(maxLength: maxLength) else {
-                    armScratchRead(maxLength: maxLength, into: once)  // spurious wakeup — re-arm
-                    return
+        let registered =
+            gate.withOpen { fd in
+                eventLoop.waitReadable(fd) { [self] in
+                    do {
+                        guard let bytesRead = try readScratchNow(maxLength: maxLength) else {
+                            // Spurious wakeup — re-arm.
+                            armScratchRead(maxLength: maxLength, into: once)
+                            return
+                        }
+                        once.resume(returning: bytesRead)  // 0 == EOF
+                    }
+                    catch {
+                        once.resume(throwing: error)
+                    }
                 }
-                once.resume(returning: bytesRead)  // 0 == EOF
-            }
-            catch {
-                once.resume(throwing: error)
-            }
-        }
+            } ?? false
         if !registered {
             once.resume(throwing: TransportError.closed)
         }
@@ -429,120 +417,6 @@ public final class SwiftSystemConnection: TransportConnection {
             where error == .wouldBlock || error == .resourceTemporarilyUnavailable {
                 throw WouldBlock()  // spurious readiness / no data yet — re-arm
             }
-        }
-    }
-
-    /// Writes `bytes[offset...]` via `FileDescriptor.write`; on `EAGAIN` re-arms writability and resumes
-    /// from the new offset — iterative (event-driven), not recursive.
-    ///
-    /// Runs on the loop thread.
-    private func writeRemaining(bytes: [UInt8], offset: Int, once: OnceResumer<Void>) {
-        var offset = offset
-        let outcome: WriteOutcome = bytes.withUnsafeBytes { raw in
-            while offset < raw.count {
-                do {
-                    let written = try unsafe descriptor.write(
-                        UnsafeRawBufferPointer(rebasing: raw[offset...])
-                    )
-                    offset += written
-                }
-                catch Errno.interrupted {
-                    continue  // interrupted before any byte — retry
-                }
-                catch let error as Errno
-                where error == .wouldBlock || error == .resourceTemporarilyUnavailable {
-                    return .wouldBlock(offset: offset)
-                }
-                catch {
-                    return .failed(error)
-                }
-            }
-            return .done
-        }
-        switch outcome {
-            case .done:
-                once.resume(returning: ())
-            case .failed(let error):
-                once.resume(throwing: error)
-            case .wouldBlock(let remaining):
-                let registered = eventLoop.waitWritable(descriptor.rawValue) { [self] in
-                    writeRemaining(bytes: bytes, offset: remaining, once: once)
-                }
-                if !registered {
-                    // The descriptor died under us (a concurrent close/cancel raced this re-arm):
-                    // fail the waiter rather than park behind a registration that can never fire.
-                    once.resume(throwing: TransportError.closed)
-                }
-        }
-    }
-
-    /// Writes `head` then `body` via `writev`, advancing one combined offset across the two buffers and
-    /// re-arming on writability when the socket buffer fills — iterative (event-driven), not recursive.
-    ///
-    /// swift-system has no typed `writev`, so the raw syscall takes the descriptor's `rawValue`; the
-    /// socket's `SO_NOSIGPIPE` (set on accept — audit T-F1) keeps a peer RST mid-write from raising
-    /// `SIGPIPE`. Runs on the loop thread.
-    private func writevRemaining(
-        head: [UInt8],
-        body: [UInt8],
-        offset: Int,
-        once: OnceResumer<Void>
-    ) {
-        var offset = offset
-        let total = head.count + body.count
-        let outcome: WriteOutcome = head.withUnsafeBytes { headRaw in
-            body.withUnsafeBytes { bodyRaw in
-                guard let headBase = headRaw.baseAddress, let bodyBase = bodyRaw.baseAddress else {
-                    // Both buffers are non-empty by construction (body guarded, head is the status line).
-                    return WriteOutcome.done
-                }
-                while offset < total {
-                    // Gather vector for the unwritten tail: still within the head (head slice + whole
-                    // body), or already past it (a body slice only).
-                    var iovecs: [iovec]
-                    if offset < head.count {
-                        let headPtr = unsafe UnsafeMutableRawPointer(mutating: headBase + offset)
-                        let bodyPtr = unsafe UnsafeMutableRawPointer(mutating: bodyBase)
-                        unsafe iovecs = [
-                            iovec(iov_base: headPtr, iov_len: head.count - offset),
-                            iovec(iov_base: bodyPtr, iov_len: body.count)
-                        ]
-                    }
-                    else {
-                        let delta = offset - head.count
-                        let bodyPtr = unsafe UnsafeMutableRawPointer(mutating: bodyBase + delta)
-                        unsafe iovecs = [iovec(iov_base: bodyPtr, iov_len: body.count - delta)]
-                    }
-                    let written = unsafe writev(descriptor.rawValue, &iovecs, Int32(iovecs.count))
-                    if written > 0 {
-                        offset += written
-                    }
-                    else if written < 0, errno == EINTR {
-                        continue  // interrupted before any byte — retry (audit T-F3)
-                    }
-                    else if written < 0, errno == EWOULDBLOCK || errno == EAGAIN {
-                        return .wouldBlock(offset: offset)
-                    }
-                    else {
-                        return .failed(TransportError.ioFailed("writev errno \(errno)"))
-                    }
-                }
-                return .done
-            }
-        }
-        switch outcome {
-            case .done:
-                once.resume(returning: ())
-            case .failed(let error):
-                once.resume(throwing: error)
-            case .wouldBlock(let remaining):
-                let registered = eventLoop.waitWritable(descriptor.rawValue) { [self] in
-                    writevRemaining(head: head, body: body, offset: remaining, once: once)
-                }
-                if !registered {
-                    // See ``writeRemaining``: never park behind a refused registration.
-                    once.resume(throwing: TransportError.closed)
-                }
         }
     }
 }

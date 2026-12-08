@@ -364,6 +364,31 @@ struct BindContractSubject: Sendable {
         #endif
     }
 
+    /// Whether any descriptor of this process is a listening socket bound to `port`.
+    static func processListens(on port: UInt16) -> Bool {
+        let highest = min(Int32(getdtablesize()), 16_384)
+        for descriptor in 0 ..< highest {
+            var listening: Int32 = 0
+            var length = socklen_t(MemoryLayout<Int32>.size)
+            guard getsockopt(descriptor, SOL_SOCKET, SO_ACCEPTCONN, &listening, &length) == 0,
+                listening != 0
+            else {
+                continue
+            }
+            var address = sockaddr_in()
+            var addressLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let named = withUnsafeMutablePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    getsockname(descriptor, $0, &addressLength) == 0
+                }
+            }
+            if named, UInt16(bigEndian: address.sin_port) == port {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Lets the kernel pick a free loopback port of `family`, then releases it for the listener.
     static func unusedPort(_ type: Int32) throws -> UInt16 {
         let descriptor = socket(AF_INET, type, 0)

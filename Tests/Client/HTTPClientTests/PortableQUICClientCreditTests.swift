@@ -8,6 +8,12 @@ import Testing
 
 @testable import HTTPClient
 
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#endif
+
 /// Drives the portable client connection's frame handling directly, as a hostile server would,
 /// without a handshake: the limits under test sit after packet protection.
 @Suite("Portable QUIC client enforces and returns stream and flow-control credit (RFC 9000 §4)")
@@ -139,6 +145,34 @@ struct PortableQUICClientCreditTests {
             try await connection.processFrames([injected], space: .handshake)
         }
         await connection.close(errorCode: 0)
+    }
+
+    /// CWE-672: once closed, the connection must never send on its descriptor number again.
+    ///
+    /// A QUIC packet was found inside an HTTP/1.1 response (2026-12-08): a timer or task still
+    /// sending after close had written into the TCP socket that reused the number.
+    @Test("After close, no send reaches the descriptor number, even once another socket reuses it")
+    func closedConnectionNeverSendsOnItsNumber() async throws {
+        let connection = try Self.makeConnection()
+        let number = connection.fd
+        await connection.close(errorCode: 0)
+        // Occupy the released number with one end of a pair, as the next socket opened anywhere in
+        // the process would; anything sent on the number arrives at the other end.
+        var pair: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        let (occupant, observer) = (pair[0], pair[1])
+        defer {
+            for descriptor in [occupant, observer, number] {
+                _ = PortableQUICClientConnection.closeDescriptor(descriptor)
+            }
+        }
+        try #require(dup2(occupant, number) == number)
+        #expect(throws: TransportError.closed) {
+            try connection.transmit(Array(repeating: 0xCE, count: 64))
+        }
+        var probe = [UInt8](repeating: 0, count: 256)
+        let stray = recv(observer, &probe, probe.count, Int32(MSG_DONTWAIT))
+        #expect(stray <= 0, "a closed connection sent \(stray) octets into the reused descriptor")
     }
 
     /// Closing twice must not close the descriptor again: by then its number may belong to another

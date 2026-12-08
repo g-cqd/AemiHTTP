@@ -22,6 +22,7 @@
 
     internal import CEpoll
     internal import Glibc
+    internal import HTTPCore
     internal import Synchronization
 
     /// A ``TransportConnection`` whose readiness is multiplexed by an ``EpollEventLoop``.

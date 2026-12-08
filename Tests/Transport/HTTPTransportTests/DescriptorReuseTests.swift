@@ -31,7 +31,7 @@
     @Suite("POSIX connections never touch a descriptor number after closing it", .realNetwork)
     struct DescriptorReuseTests {
         #if canImport(Darwin)
-            static let backbones: [TransportBackbone] = [.posixKqueue, .posixDispatch]
+            static let backbones: [TransportBackbone] = [.posixKqueue, .posixDispatch, .swiftSystem]
         #else
             static let backbones: [TransportBackbone] = [.posixEpoll]
         #endif

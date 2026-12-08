@@ -30,6 +30,9 @@ internal import Synchronization
 final class PortableQUICClientConnection: QUICConnection, Sendable {
     let peer: TransportAddress
     let fd: Int32
+    /// Every send and receive on ``fd`` goes through the gate; the first close seals it before the
+    /// number is released, so no late timer or task can write into a socket that reused it (CWE-672).
+    let gate: DescriptorGate
     /// Closes ``fd`` exactly once, when the connection closes; injectable so tests can observe it.
     let releaseDescriptor: @Sendable (Int32) -> Void
     let alpnProtocols: [String]
@@ -122,6 +125,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         self.inboundDatagrams = dgS
         self.inboundDatagramCont = dgC
         self.fd = fd
+        self.gate = DescriptorGate(fd)
         let flags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
 
@@ -285,6 +289,9 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         ackTimer.cancel()
         lossTimer.cancel()
         for packet in goodbye { try? transmit(packet) }
+        // From here no send or receive reaches the number; the read source's cancel handler (or the
+        // branch below) releases it only afterwards.
+        _ = gate.seal()
         let cancelSource = cancelReadSource.withLock { s -> (@Sendable () -> Void)? in
             let existing = s
             s = nil

@@ -8,6 +8,7 @@
 
 #if canImport(Darwin)
     internal import Darwin
+    internal import HTTPCore
 
     extension POSIXKqueueConnection {
         /// Sends `head`, `body`, and `tail` via 3-entry `writev(2)` scatter-gather with zero

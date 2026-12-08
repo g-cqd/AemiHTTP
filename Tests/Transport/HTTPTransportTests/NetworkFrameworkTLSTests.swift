@@ -26,6 +26,40 @@ struct NetworkFrameworkTLSTests {
         _ = try NetworkFrameworkTLS.identity(pkcs12: tls.pkcs12, passphrase: tls.passphrase)
     }
 
+    /// CWE-312: an import must not persist the server's private key.
+    ///
+    /// `SecPKCS12Import` without `kSecImportToMemoryOnly` writes the identity into the login
+    /// keychain. The certificate was deleted afterwards, but the private key stayed: every listener
+    /// start persisted a server private key the process never asked to store, and each import cost
+    /// synchronous `securityd` round trips that stalled parallel listener starts.
+    @Test("importing an identity leaves no private key in the keychain")
+    func importPersistsNoPrivateKey() throws {
+        let tls = try SharedDevTLSIdentity.value()
+        let identity = try NetworkFrameworkTLS.identity(
+            pkcs12: tls.pkcs12,
+            passphrase: tls.passphrase
+        )
+        let secIdentity = try #require(sec_identity_copy_ref(identity)?.takeRetainedValue())
+        var key: SecKey?
+        try #require(unsafe SecIdentityCopyPrivateKey(secIdentity, &key) == errSecSuccess)
+        let attributes = try #require(key.flatMap { SecKeyCopyAttributes($0) } as? [String: Any])
+        let label = try #require(
+            attributes[kSecAttrApplicationLabel as String].map { $0 as CFTypeRef })
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassKey,
+            kSecAttrApplicationLabel as String: label,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var found: CFTypeRef?
+        let status = unsafe SecItemCopyMatching(query as CFDictionary, &found)
+        // Whatever an old build left, this test leaves nothing behind.
+        _ = SecItemDelete(
+            [kSecClass as String: kSecClassKey, kSecAttrApplicationLabel as String: label]
+                as CFDictionary
+        )
+        #expect(status == errSecItemNotFound, "the import persisted the private key (\(status))")
+    }
+
     @Test("a PEM identity is rejected at start() with the documented Security limitation (G3)")
     func pemIdentityIsRejectedWithGuidance() async throws {
         // Security offers no public in-memory certificate + key → SecIdentity constructor, so the

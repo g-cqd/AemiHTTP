@@ -24,8 +24,7 @@
 
     internal import CEpoll
     internal import Glibc
-
-    extension EpollEventLoop: WritableReadiness {}
+    internal import HTTPCore
 
     extension POSIXEpollConnection {
         // The pump entry points are `internal` rather than `private` only because the file split

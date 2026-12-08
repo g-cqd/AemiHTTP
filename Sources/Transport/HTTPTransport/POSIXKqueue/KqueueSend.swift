@@ -1,19 +1,20 @@
 //
-//  POSIXKqueueConnection+Send.swift
+//  KqueueSend.swift
 //  HTTPTransport
 //
-//  The event-driven send pumps of ``POSIXKqueueConnection``: `write(2)`, `writev(2)` and Darwin
-//  `sendfile(2)`, each re-arming on writability when the socket buffer fills. Every syscall and
-//  registration goes through the connection's ``DescriptorGate`` (CWE-672); completion, re-arming and
-//  the drain loops are the shared ``SendPump``.
+//  The event-driven send steps of the kqueue-backed connections (``POSIXKqueueConnection`` and
+//  ``SwiftSystemConnection``): `write(2)`, `writev(2)` and Darwin `sendfile(2)`, each re-arming on
+//  writability when the socket buffer fills. Every syscall and registration goes through the
+//  connection's ``DescriptorGate`` (CWE-672); completion, re-arming and the drain loops are the shared
+//  ``SendPump``.
 //
 
 #if canImport(Darwin)
     internal import Darwin
+    internal import HTTPCore
 
-    extension KqueueEventLoop: WritableReadiness {}
-
-    extension POSIXKqueueConnection {
+    /// Send steps for any connection served by a ``KqueueEventLoop``.
+    enum KqueueSend {
         /// One event-driven `sendfile(2)` pump step — Darwin semantics: `-1`/`EAGAIN` with the
         /// partial count in `len`; `EINTR` likewise reports the progress made.
         static func sendFileRemaining(

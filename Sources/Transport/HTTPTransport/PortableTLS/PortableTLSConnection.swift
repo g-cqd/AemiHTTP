@@ -52,6 +52,7 @@
         internal import Glibc
     #endif
     internal import HTTPConcurrency
+    internal import HTTPCore
     internal import Synchronization
 
     /// The platform readiness loop the TLS connection rides — kqueue on Darwin, epoll on Linux. Both are
@@ -99,6 +100,9 @@
         /// Serializes the inbound direction across suspension points: one decrypter, one copy-out.
         private let receivePump = AsyncExclusion()
         private let descriptor: Int32
+        /// Every socket syscall and readiness registration goes through the gate, so none can reach
+        /// the number once ``closeDescriptor()`` released it (CWE-672; `DescriptorReuseTests`).
+        private let gate: DescriptorGate
         private let eventLoop: TLSEventLoop
         private let clientAuth: TransportTLS.ClientAuth
         private let verifyPeer: (@Sendable ([[UInt8]]) -> Bool)?
@@ -121,6 +125,7 @@
             self.peer = peer
             self.engine = Mutex(engine)
             self.descriptor = descriptor
+            self.gate = DescriptorGate(descriptor)
             self.eventLoop = eventLoop
             self.clientAuth = clientAuth
             self.verifyPeer = verifyPeer
@@ -487,6 +492,8 @@
             guard !isClosed.exchange(true, ordering: .acquiringAndReleasing) else {
                 return
             }
+            // Waits out a syscall in flight, then refuses every later one: only then may the number go.
+            _ = gate.seal()
             // Close the fd on the loop (deregisters interest + resumes any parked waiter so an in-flight
             // receive/send unblocks). The `SSL`/BIOs are freed at `deinit`, once the loop has released the
             // handler closures that retain `self`.
@@ -520,11 +527,14 @@
         private func drainCiphertext() async throws {
             try requireOutboundLease()
             while true {
-                guard !isClosed.load(ordering: .acquiring) else {
-                    throw TransportError.closed
-                }
                 do {
-                    guard try engine.withLock({ try $0.pumpOutbound(to: descriptor) }) else {
+                    let more = try gate.withOpen { fd in
+                        try engine.withLock { try $0.pumpOutbound(to: fd) }
+                    }
+                    guard let more else {
+                        throw TransportError.closed
+                    }
+                    guard more else {
                         return
                     }
                 }
@@ -543,11 +553,14 @@
         /// ``drainCiphertext()``: never touch a since-closed (possibly reused) descriptor number.
         private func fillCiphertext() async throws -> Bool {
             while true {
-                guard !isClosed.load(ordering: .acquiring) else {
-                    throw TransportError.closed
-                }
                 do {
-                    return try engine.withLock { try $0.ingestCiphertext(from: descriptor) }
+                    let filled = try gate.withOpen { fd in
+                        try engine.withLock { try $0.ingestCiphertext(from: fd) }
+                    }
+                    guard let filled else {
+                        throw TransportError.closed
+                    }
+                    return filled
                 }
                 catch is PortableTLSEngine.WouldBlock {
                     try await awaitReadable()
@@ -571,10 +584,10 @@
                 try await unsafe withUnsafeThrowingContinuation {
                     (continuation: UnsafeContinuation<Void, any Error>) in
                     let once = unsafe OnceResumer(continuation)
-                    let registered = eventLoop.waitReadable(descriptor) {
-                        once.resume(returning: ())
+                    let registered = gate.withOpen { fd in
+                        eventLoop.waitReadable(fd) { once.resume(returning: ()) }
                     }
-                    if !registered {
+                    if registered != true {
                         once.resume(throwing: TransportError.closed)
                     }
                 }
@@ -590,10 +603,10 @@
                 try await unsafe withUnsafeThrowingContinuation {
                     (continuation: UnsafeContinuation<Void, any Error>) in
                     let once = unsafe OnceResumer(continuation)
-                    let registered = eventLoop.waitWritable(descriptor) {
-                        once.resume(returning: ())
+                    let registered = gate.withOpen { fd in
+                        eventLoop.waitWritable(fd) { once.resume(returning: ()) }
                     }
-                    if !registered {
+                    if registered != true {
                         once.resume(throwing: TransportError.closed)
                     }
                 }

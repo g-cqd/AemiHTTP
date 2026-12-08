@@ -17,6 +17,8 @@ or trap.
 | No stack exhaustion | All parsers/decoders are iterative — no recursion | `Huffman.swift`, `HPACK*`, `HTTP1/*` |
 | No force-unwrap / force-cast / `try!` / `as Any` | Lint-enforced (SwiftLint `force_*`, `implicitly_unwrapped_optional`) | `.swiftlint.yml` |
 | Data-race safety | Swift 6 language mode, `Sendable` value types, `Mutex`/`Atomic`; ASan, TSan and UBSan run as **required** CI gates on macOS and Linux | `Package.swift`, `.github/workflows/ci.yml` (`sanitizers-required`, `sanitizers-linux`) |
+| No use of a released descriptor number (CWE-672 / CWE-362) | Every syscall and readiness registration on a raw descriptor runs inside `DescriptorGate.withOpen`; close seals the gate before the number is released, so a later socket that reuses it is never read or written. Covers the kqueue, epoll and swift-system connections, portable TLS, the TCP connector, and the portable QUIC client and server UDP sockets | `Sources/Core/HTTPCore/DescriptorGate.swift`; `DescriptorReuseTests`, `PortableQUICClientCreditTests.closedConnectionNeverSendsOnItsNumber` |
+| Server keys never written to the keychain (CWE-312) | PKCS#12 identities import with `kSecImportToMemoryOnly`; previously `SecPKCS12Import` persisted each server private key in the login keychain | `NetworkFrameworkTLS.identity(pkcs12:passphrase:)`; `NetworkFrameworkTLSTests.importPersistsNoPrivateKey` |
 | Unsafe-construct containment | SE-0458 strict memory safety enforced as a build error on the zero-count targets; the rest held by a counted budget that may fall but never rise, with suppressions (`@unchecked Sendable` etc.) ratcheted separately at exact equality | ADR 0009, `Package.swift` (`strictMemorySafeTargets`), `scripts/strict-memory-safety.py` |
 
 ### Request smuggling (RFC 9112)

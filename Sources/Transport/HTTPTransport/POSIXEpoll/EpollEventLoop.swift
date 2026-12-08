@@ -35,7 +35,7 @@
 
     /// An `epoll(7)` readiness multiplexer that doubles as a `TaskExecutor` so work pinned to it runs
     /// inline on the loop thread (audit R4) — the Linux mirror of ``KqueueEventLoop``.
-    final class EpollEventLoop: Sendable, TaskExecutor {
+    final class EpollEventLoop: Sendable, TaskExecutor, WritableReadiness {
         private let epfd: Int32
         /// An `eventfd` registered for `EPOLLIN`, written to wake a blocked `epoll_wait` from off-loop.
         private let wakeFD: Int32
@@ -492,5 +492,4 @@
             }
         }
     }
-
 #endif

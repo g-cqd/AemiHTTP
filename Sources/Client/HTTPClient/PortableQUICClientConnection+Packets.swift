@@ -18,22 +18,26 @@ extension PortableQUICClientConnection {
 
     func startReadSource() {
         let sockFD = fd
+        let gate = self.gate
         let cont = inboundDatagramCont
         let ioQueue = DispatchQueue(label: "aemi.quic.client.udp", qos: .userInitiated)
         let source = DispatchSource.makeReadSource(fileDescriptor: sockFD, queue: ioQueue)
         source.setEventHandler {
             var buf = [UInt8](repeating: 0, count: 65_536)
             while true {
-                let n = buf.withUnsafeMutableBytes { raw -> Int in
-                    guard let base = raw.baseAddress else {
-                        return -1
-                    }
-                    #if canImport(Darwin)
-                        return unsafe Darwin.recv(sockFD, base, raw.count, 0)
-                    #else
-                        return unsafe Glibc.recv(sockFD, base, raw.count, 0)
-                    #endif
-                }
+                let n =
+                    gate.withOpen { fd in
+                        buf.withUnsafeMutableBytes { raw -> Int in
+                            guard let base = raw.baseAddress else {
+                                return -1
+                            }
+                            #if canImport(Darwin)
+                                return unsafe Darwin.recv(fd, base, raw.count, 0)
+                            #else
+                                return unsafe Glibc.recv(fd, base, raw.count, 0)
+                            #endif
+                        }
+                    } ?? -1
                 guard n > 0 else { break }
                 cont.yield(Array(buf.prefix(n)))
             }

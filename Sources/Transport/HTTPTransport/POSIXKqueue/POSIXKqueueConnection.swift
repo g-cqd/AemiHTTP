@@ -15,6 +15,7 @@
 //
 
 internal import Darwin
+internal import HTTPCore
 internal import Synchronization
 
 /// A ``TransportConnection`` whose readiness is multiplexed by a ``KqueueEventLoop``.
@@ -307,7 +308,7 @@ public final class POSIXKqueueConnection: TransportConnection {
                 guard unsafe claimSend(continuation, once) else {
                     return
                 }
-                Self.writeRemaining(
+                KqueueSend.writeRemaining(
                     bytes: bytes,
                     offset: 0,
                     gate: gate,
@@ -337,7 +338,7 @@ public final class POSIXKqueueConnection: TransportConnection {
                 guard unsafe claimSend(continuation, once) else {
                     return
                 }
-                Self.writevRemaining(
+                KqueueSend.writevRemaining(
                     head: head,
                     body: body,
                     offset: 0,
@@ -402,7 +403,7 @@ public final class POSIXKqueueConnection: TransportConnection {
                 guard unsafe claimSend(continuation, once) else {
                     return
                 }
-                Self.sendFileRemaining(
+                KqueueSend.sendFileRemaining(
                     file: file,
                     offset: offset,
                     remaining: length,

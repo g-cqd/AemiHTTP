@@ -27,7 +27,7 @@ internal import Synchronization
 
 /// A readiness multiplexer over `kqueue`/`kevent` that doubles as a `TaskExecutor` so work pinned to it
 /// runs inline on the loop thread (audit R4).
-final class KqueueEventLoop: Sendable, TaskExecutor {
+final class KqueueEventLoop: Sendable, TaskExecutor, WritableReadiness {
     /// Disambiguates the Darwin `kevent` *struct* from the `kevent()` *function* (same C name).
     private typealias KEvent = kevent
 

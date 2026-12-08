@@ -16,6 +16,7 @@
 //
 
 internal import HTTPConcurrency
+internal import HTTPCore
 internal import Synchronization
 
 #if canImport(Darwin)
@@ -237,27 +238,34 @@ public enum TCPClientConnector {
     }
 
     /// Parks until `fd` is writable (the connect settled), then reads its `SO_ERROR`.
+    ///
+    /// Cancellation closes `fd` through the loop. The gate makes that close and the `SO_ERROR` read
+    /// mutually exclusive, so a cancel landing between the wake-up and the read can never leave this
+    /// reading, or returning, a descriptor number the kernel has already reused (CWE-672).
     private static func waitConnected(_ fd: Int32, on loop: Loop) async throws {
-        let closed = Atomic<Bool>(false)
-        try await withTaskCancellationHandler {
+        let gate = DescriptorGate(fd)
+        await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 if !loop.waitWritable(fd, { continuation.resume() }) {
                     continuation.resume()
                 }
             }
-            if closed.load(ordering: .acquiring) {
-                throw CancellationError()
-            }
         } onCancel: {
-            if !closed.exchange(true, ordering: .acquiringAndReleasing) {
+            if gate.seal() {
                 loop.closeDescriptor(fd)
             }
         }
-        var socketError: Int32 = 0
-        var length = socklen_t(MemoryLayout<Int32>.size)
-        let read = unsafe getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length)
-        guard read == 0, socketError == 0 else {
-            if !closed.exchange(true, ordering: .acquiringAndReleasing) {
+        let socketError = gate.withOpen { fd -> Int32 in
+            var socketError: Int32 = 0
+            var length = socklen_t(MemoryLayout<Int32>.size)
+            let read = unsafe getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length)
+            return read == 0 ? socketError : errno
+        }
+        guard let socketError else {
+            throw CancellationError()  // the cancel handler closed it
+        }
+        guard socketError == 0 else {
+            if gate.seal() {
                 loop.closeDescriptor(fd)
             }
             throw TransportError.ioFailed("connect() failed (SO_ERROR \(socketError))")

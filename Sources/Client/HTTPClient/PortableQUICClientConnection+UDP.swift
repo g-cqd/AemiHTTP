@@ -108,15 +108,20 @@ extension PortableQUICClientConnection {
     }
 
     func transmit(_ bytes: [UInt8]) throws {
-        let sent = bytes.withUnsafeBytes { raw -> Int in
-            guard let base = raw.baseAddress else {
-                return 0
+        let sent = gate.withOpen { fd in
+            bytes.withUnsafeBytes { raw -> Int in
+                guard let base = raw.baseAddress else {
+                    return 0
+                }
+                #if canImport(Darwin)
+                    return unsafe Darwin.send(fd, base, raw.count, 0)
+                #else
+                    return unsafe Glibc.send(fd, base, raw.count, 0)
+                #endif
             }
-            #if canImport(Darwin)
-                return unsafe Darwin.send(fd, base, raw.count, 0)
-            #else
-                return unsafe Glibc.send(fd, base, raw.count, 0)
-            #endif
+        }
+        guard let sent else {
+            throw TransportError.closed
         }
         if sent < 0 {
             throw TransportError.ioFailed("UDP send failed (errno \(errno))")

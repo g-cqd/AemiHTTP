@@ -8,6 +8,8 @@
 //  re-arm runs through the connection's ``DescriptorGate`` (CWE-672).
 //
 
+internal import HTTPCore
+
 #if canImport(Darwin)
     internal import Darwin
 #elseif canImport(Glibc)

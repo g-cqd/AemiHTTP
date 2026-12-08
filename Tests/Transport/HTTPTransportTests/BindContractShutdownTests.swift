@@ -80,16 +80,26 @@ struct BindContractShutdownTests {
         )
         // `-1` distinguishes "the completion never ran" from "it ran and the rebind failed".
         let rebind = Mutex<Int32>(-1)
+        let descriptorStillValid = Mutex(false)
         await withCheckedContinuation { (closed: CheckedContinuation<Void, Never>) in
             loop.closeDescriptor(listener.descriptor) {
                 // On the loop thread, synchronously after `close(2)`: nothing can interleave, so this
                 // observation is the ordering itself rather than evidence about it.
                 rebind.withLock { $0 = Self.rebindErrno(port: listener.port) }
+                descriptorStillValid.withLock { $0 = fcntl(listener.descriptor, F_GETFD) != -1 }
                 closed.resume()
             }
         }
         let outcome = rebind.withLock(\.self)
-        #expect(outcome == 0, "the completion ran before close(2): rebind errno \(outcome)")
+        let stillValid = descriptorStillValid.withLock(\.self)
+        // Before close(2) both signals say "open": the port is bound and the number is valid. After
+        // it, parallel tests can take the freed port (an ephemeral bind or connect) or the freed
+        // number, but each such race corrupts only one signal; requiring both keeps the check exact.
+        #expect(outcome != -1, "the close completion never ran")
+        #expect(
+            outcome == 0 || !stillValid,
+            "the completion ran before close(2): rebind errno \(outcome), descriptor still valid"
+        )
     }
 
     // MARK: - Invariant 2 — shutdown() is suspended, not merely fast
@@ -215,12 +225,31 @@ struct BindContractShutdownTests {
     func shutdownIsIdempotentAndStillReleasesThePort(_ backbone: TransportBackbone) async throws {
         // One configured port across every cycle: if any of the overlapping shutdowns resolved before
         // the close, or double-closed a descriptor another cycle had reused, the next bind fails.
-        let port = try BindContractSubject.unusedPort(BindContractSubject.streamSocketType)
-        for cycle in 0 ..< 3 {
+        var port = try BindContractSubject.unusedPort(BindContractSubject.streamSocketType)
+        var cycle = 0
+        var portsTakenByOthers = 0
+        while cycle < 3 {
             let transport = try TransportFactory.make(
                 TransportConfiguration(host: "127.0.0.1", port: port, backbone: backbone)
             )
-            let stream = try await transport.start()
+            let stream: AsyncStream<any TransportConnection>
+            do {
+                stream = try await transport.start()
+            }
+            catch TransportError.bindFailed(let reason)
+            where reason.hasSuffix("errno \(EADDRINUSE)") {
+                // Between cycles the port is free, and a parallel test's ephemeral bind or connect
+                // may take it. Only a listener of this process still holding it is the regression.
+                #expect(
+                    !BindContractSubject.processListens(on: port),
+                    "\(backbone) cycle \(cycle): the previous listener still holds port \(port)"
+                )
+                portsTakenByOthers += 1
+                try #require(
+                    portsTakenByOthers < 5, "port taken by others \(portsTakenByOthers) times")
+                port = try BindContractSubject.unusedPort(BindContractSubject.streamSocketType)
+                continue
+            }
             #expect(
                 transport.boundPort == port,
                 "\(backbone) cycle \(cycle) bound \(transport.boundPort), not \(port)"
@@ -235,6 +264,7 @@ struct BindContractShutdownTests {
             withExtendedLifetime(stream) {
                 // Held until the listener is down.
             }
+            cycle += 1
         }
     }
 
