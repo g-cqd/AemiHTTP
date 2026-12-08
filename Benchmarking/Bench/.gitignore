@@ -21,3 +21,6 @@ cowboy/_build/
 .tools/
 # Erlang VM crash dumps.
 erl_crash.dump
+
+# loadgen binary built by loadgen/plateau.sh
+loadgen/.bin/

@@ -217,6 +217,15 @@ RATE=2000 SERVERS="ours nginx rust" ./Benchmarking/Bench/run.sh         # open l
   queueing delay is not hidden by coordinated omission.
 - **Quiet box.** Absolute RPS is contention-sensitive. The harness records and grades this rather
   than asking you to remember; a run stamped `NOT-decision-grade` is directional only.
-- **Per-client cap.** Our default `maxConnectionsPerClient` (20) is a single-IP DoS guard that a
+- **Per-client cap.** Our default `maxConnectionsPerClient` (64) is a single-IP DoS guard that a
   loopback test trips, so `run.sh` launches us with `HTTPD_MAX_CONN=1000000` and `HTTPD_QUIET=1` (no
   access-log print, which no reference server performs either).
+- **One generator process can be the limit.** Measured 2026-12-08 on an 8-core arm64 Mac, HTTP/1.1
+  over the kqueue backbone at 64 keep-alive connections: one generator process reported 48k req/s;
+  the same connections split over 2–4 processes sustained 77–81k (eight processes then compete with
+  the server for cores and the total falls). At 16 connections two `oha` processes did not add up at
+  all (42k in total, against 51k for one). Over HTTP/3 the server was the limit: adding processes did not raise the total. A
+  number is server-bound only once adding generator processes stops raising it —
+  `loadgen/plateau.sh <url> <h1|h3> <connections>` runs that check with `loadgen`, a closed-loop
+  generator (Go, quic-go for HTTP/3) that also reports its own CPU use.
+
