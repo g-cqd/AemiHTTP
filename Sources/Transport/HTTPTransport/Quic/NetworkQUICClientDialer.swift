@@ -48,11 +48,13 @@
                 quicOptions
             }
             try await Self.ready(connection)
-            return ModernQUICConnection(
+            let quicConnection = ModernQUICConnection(
                 connection: connection,
                 peer: TransportAddress(host: host, port: port),
                 negotiatedApplicationProtocol: alpnProtocols.first
             )
+            quicConnection.startServing()
+            return quicConnection
         }
 
         /// Starts `connection` and waits for its handshake: ready, or the failure that ended it.

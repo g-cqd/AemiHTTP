@@ -52,14 +52,24 @@ final class ModernQUICConnection: QUICConnection, @unchecked Sendable {
         // No teardown beyond ARC.
     }
 
+    /// Starts pumping inbound peer streams in the background, returning the owning task.
+    ///
+    /// Client-dialed connections call this immediately after handshake completion so server control
+    /// and QPACK unidirectional streams are delivered and ``close(errorCode:)`` tears down the
+    /// connection cleanly.
+    @discardableResult
+    func startServing() -> Task<Void, Never> {
+        let task = taskProvider.task(role: .observation) { await self.runInbound() }
+        inboundTask.withLock { $0 = task }
+        return task
+    }
+
     /// Serves the connection for its lifetime, feeding inbound peer streams into the AsyncStream.
     ///
     /// Blocks until the connection closes (peer-driven) or ``close(errorCode:)`` cancels the inbound
     /// task.
     func serve() async {
-        let task = taskProvider.task(role: .observation) { await self.runInbound() }
-        inboundTask.withLock { $0 = task }
-        await task.value
+        await startServing().value
     }
 
     func inboundStreams() -> AsyncStream<any QUICStream> {
@@ -67,9 +77,15 @@ final class ModernQUICConnection: QUICConnection, @unchecked Sendable {
     }
 
     func openStream(direction: QUICStreamDirection) async throws -> any QUICStream {
-        let networkStream = try await connection.openStream(
-            directionality: direction == .unidirectional ? .unidirectional : .bidirectional
-        )
+        let networkStream: Network.QUIC.Stream<Network.QUICStream>
+        do {
+            networkStream = try await connection.openStream(
+                directionality: direction == .unidirectional ? .unidirectional : .bidirectional
+            )
+        }
+        catch {
+            throw TransportError.quicIOFailure(error)
+        }
         return ModernQUICStream(stream: networkStream) {
             // no-op: a locally-opened stream has no close hook
         }

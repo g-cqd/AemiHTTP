@@ -303,4 +303,112 @@ struct HTTP3ClientDriverTests {
         #expect(
             released == nil, "a closed driver is not kept alive by its peer's open control stream")
     }
+
+    private final class FailingStreamQUIC: QUICConnection, Sendable {
+        let peer = TransportAddress(host: "127.0.0.1", port: 443)
+        let negotiatedApplicationProtocol: String? = "h3"
+        let failOnOpen: Bool
+        private let inbound: AsyncStream<any QUICStream>
+        private let inboundCont: AsyncStream<any QUICStream>.Continuation
+
+        init(failOnOpen: Bool) {
+            self.failOnOpen = failOnOpen
+            (inbound, inboundCont) = AsyncStream<any QUICStream>.makeStream()
+        }
+
+        deinit {
+            // Test helper connection.
+        }
+
+        func inboundStreams() -> AsyncStream<any QUICStream> { inbound }
+
+        func openStream(direction: QUICStreamDirection) async throws -> any QUICStream {
+            if direction == .bidirectional, failOnOpen {
+                throw TransportError.closed
+            }
+            return FailingQUICStream(
+                id: QUICStreamID(direction == .bidirectional ? 0 : 2),
+                direction: direction,
+                failOnReceive: direction == .bidirectional && !failOnOpen
+            )
+        }
+
+        func close(errorCode _: UInt64) async { inboundCont.finish() }
+    }
+
+    private final class FailingQUICStream: QUICStream, Sendable {
+        let id: QUICStreamID
+        let direction: QUICStreamDirection
+        let failOnReceive: Bool
+
+        init(id: QUICStreamID, direction: QUICStreamDirection, failOnReceive: Bool) {
+            self.id = id
+            self.direction = direction
+            self.failOnReceive = failOnReceive
+        }
+
+        deinit {
+            // Test helper stream.
+        }
+
+        func receive() async throws -> (bytes: [UInt8], fin: Bool)? {
+            if failOnReceive {
+                throw TransportError.ioFailed("QUIC: ENOTCONN")
+            }
+            return nil
+        }
+
+        func send(_: [UInt8], fin _: Bool) async {
+            // No-op test helper.
+        }
+
+        func reset(errorCode _: UInt64) {
+            // No-op test helper.
+        }
+    }
+
+    @Test(
+        "transport error opening a QUIC request stream maps to connectionClosed and closes driver"
+    )
+    func openStreamTransportErrorClosesDriver() async throws {
+        let origin = try HTTPOrigin(scheme: "https", authority: "example.com:443")
+        let driver = HTTP3ClientDriver(
+            origin: origin,
+            quic: FailingStreamQUIC(failOnOpen: true),
+            limits: HTTPLimits()
+        )
+        try await driver.start()
+        let request = HTTPRequest(
+            method: .get,
+            scheme: "https",
+            authority: "example.com",
+            path: "/"
+        )
+        await #expect(throws: HTTPClientError.connectionClosed) {
+            _ = try await driver.startStream(request: request, body: .empty)
+        }
+        #expect(!driver.canOpenStreamFast)
+        await driver.close()
+    }
+
+    @Test("transport error reading a QUIC request stream maps to connectionClosed")
+    func receiveTransportErrorMapsToConnectionClosed() async throws {
+        let origin = try HTTPOrigin(scheme: "https", authority: "example.com:443")
+        let driver = HTTP3ClientDriver(
+            origin: origin,
+            quic: FailingStreamQUIC(failOnOpen: false),
+            limits: HTTPLimits()
+        )
+        try await driver.start()
+        let request = HTTPRequest(
+            method: .get,
+            scheme: "https",
+            authority: "example.com",
+            path: "/"
+        )
+        await #expect(throws: HTTPClientError.connectionClosed) {
+            _ = try await driver.startStream(request: request, body: .empty)
+        }
+        await driver.close()
+    }
 }

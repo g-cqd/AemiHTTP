@@ -41,14 +41,25 @@ final class ModernQUICStream: QUICStream, @unchecked Sendable {
         if finished.withLock(\.self) {
             return nil
         }
-        let message = try await stream.receive(atLeast: 1, atMost: 65_535)
-        let fin = message.metadata.endOfStream
-        if fin { finished.withLock { $0 = true } }
-        return ([UInt8](message.content), fin)
+        do {
+            let message = try await stream.receive(atLeast: 1, atMost: 65_535)
+            let fin = message.metadata.endOfStream
+            if fin { finished.withLock { $0 = true } }
+            return ([UInt8](message.content), fin)
+        }
+        catch {
+            finished.withLock { $0 = true }
+            throw TransportError.quicIOFailure(error)
+        }
     }
 
     func send(_ bytes: [UInt8], fin: Bool) async throws {
-        try await stream.send(Data(bytes), endOfStream: fin)
+        do {
+            try await stream.send(Data(bytes), endOfStream: fin)
+        }
+        catch {
+            throw TransportError.quicIOFailure(error)
+        }
     }
 
     func reset(errorCode: UInt64) {

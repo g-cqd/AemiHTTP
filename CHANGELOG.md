@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3 (2026-12-08)
+
+### Fixed
+- `NetworkQUICClientDialer`: start inbound peer stream pumping (`ModernQUICConnection.startServing()`) on
+  client-dialed QUIC connections so server HTTP/3 control/QPACK/GOAWAY streams are received and `close(errorCode:)`
+  tears down the connection cleanly.
+- `ModernQUICConnection`, `ModernQUICStream`, and `HTTP3ClientDriver`: map Network.framework QUIC errors (including
+  `NWError.posix(.ENOTCONN)`) into `TransportError.closed` / `HTTPClientError.connectionClosed` and mark failed drivers
+  closed so pooled HTTP/3 connections never leak raw `NWError` values or remain stuck in the pool.
+
 ## 0.1.2 (2026-12-08)
 
 ### Changed

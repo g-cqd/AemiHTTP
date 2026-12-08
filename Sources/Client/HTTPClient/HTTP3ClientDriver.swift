@@ -97,7 +97,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         guard !isClosed, engine.canOpenStream else {
             throw HTTPClientError.connectionClosed
         }
-        let quicStream = try await quic.openStream(direction: .bidirectional)
+        let quicStream = try await performTransport {
+            try await quic.openStream(direction: .bidirectional)
+        }
         let streamID = quicStream.id
         let channel = PullChunkChannel()
         streams[streamID] = StreamState(
@@ -121,7 +123,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
                     streamID: streamID, request: request, body: [], endStream: false
                 )
         }
-        try await drainActions()
+        try await performTransport {
+            try await drainActions()
+        }
 
         // Pump this stream's response bytes concurrently.
         Task { [weak self] in
@@ -251,9 +255,8 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
                 }
             }
             catch {
-                failAllStreams(with: error)
-                isClosed = true
-                syncFastFlags()
+                let mapped = Self.mapTransportError(error)
+                handleTransportFailure(mapped)
                 await quic.close(errorCode: HTTP3ErrorCode.h3GeneralProtocolError.rawValue)
                 return
             }
@@ -279,10 +282,11 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
                 }
             }
             catch {
+                let mapped = Self.mapTransportError(error)
                 if let state = streams.removeValue(forKey: sid) {
                     syncFastFlags()
-                    state.headContinuation?.resume(throwing: error)
-                    state.channel.finish(throwing: error)
+                    state.headContinuation?.resume(throwing: mapped)
+                    state.channel.finish(throwing: mapped)
                 }
                 return
             }
@@ -328,9 +332,34 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
     }
 
     private func handleTransportClosed() {
+        handleTransportFailure(HTTPClientError.connectionClosed)
+    }
+
+    private func performTransport<T>(_ work: () async throws -> T) async throws -> T {
+        do {
+            return try await work()
+        }
+        catch {
+            let mapped = Self.mapTransportError(error)
+            handleTransportFailure(mapped)
+            throw mapped
+        }
+    }
+
+    private func handleTransportFailure(_ error: any Error) {
         isClosed = true
         syncFastFlags()
-        failAllStreams(with: HTTPClientError.connectionClosed)
+        failAllStreams(with: error)
+    }
+
+    private static func mapTransportError(_ error: any Error) -> any Error {
+        if error is CancellationError || error is HTTPClientError {
+            return error
+        }
+        if error is HTTP3Error {
+            return HTTPClientError.malformedResponse("HTTP/3 protocol error: \(error)")
+        }
+        return HTTPClientError.connectionClosed
     }
 
     private func failAllStreams(with error: any Error) {

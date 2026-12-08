@@ -36,6 +36,23 @@ extension TransportError {
         return .bindFailed("cannot bind \(context): \(error)")
     }
 
+    /// Maps a Network.framework QUIC stream or connection I/O error to a ``TransportError`` so
+    /// raw `NWError` values never escape the transport abstraction.
+    static func quicIOFailure(_ error: any Error) -> any Error {
+        if error is CancellationError || error is TransportError {
+            return error
+        }
+        if let nwError = error as? NWError, case .posix(let code) = nwError {
+            switch code {
+                case .ENOTCONN, .ECANCELED, .ECONNRESET, .EPIPE, .ESHUTDOWN:
+                    return Self.closed
+                default:
+                    break
+            }
+        }
+        return Self.ioFailed("QUIC: \(error)")
+    }
+
     /// Whether a POSIX code reported by a listener means the bind can never succeed as configured.
     private static func isUnrecoverableBindError(_ code: POSIXErrorCode) -> Bool {
         switch code {
