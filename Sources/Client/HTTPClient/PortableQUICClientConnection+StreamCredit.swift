@@ -110,6 +110,7 @@ extension PortableQUICClientConnection.CoreState {
             retrySourceConnectionID: acceptedRetrySourceConnectionID
         )
         peerTransportParameters = params
+        recovery.adoptPeerMaxAckDelay(.milliseconds(Int64(params.maxAckDelayMs)))
         let maximum = QUICPeerStreamCredit.maximumCount
         peerBidiStreams.raise(to: min(params.initialMaxStreamsBidi, maximum))
         peerUniStreams.raise(to: min(params.initialMaxStreamsUni, maximum))

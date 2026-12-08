@@ -32,8 +32,9 @@ public struct QUICLossRecovery: Sendable {
     public private(set) var minRTT: Duration?
     /// Consecutive Probe Timeout expirations since last acknowledged data.
     public private(set) var ptoCount: Int = 0
-    /// Peer's advertised `max_ack_delay`.
-    public let maxAckDelay: Duration
+    /// The peer's advertised `max_ack_delay` once its transport parameters arrive; 25 ms (the
+    /// RFC 9000 §18.2 default) until then.
+    public private(set) var maxAckDelay: Duration
 
     /// Minimum congestion window (`2 * maxDatagramSize`).
     public let minimumWindow: Int
@@ -62,6 +63,12 @@ public struct QUICLossRecovery: Sendable {
         let minW = 2 * Self.maxDatagramSize
         self.minimumWindow = minW
         self.congestionWindow = min(10 * Self.maxDatagramSize, max(14_720, minW))
+    }
+
+    /// Adopts the max_ack_delay the peer advertised (RFC 9000 §18.2): the probe timeout and the RTT
+    /// adjustment account for how long *the peer* may delay its ACKs (RFC 9002 §5.3, §6.2.1).
+    public mutating func adoptPeerMaxAckDelay(_ delay: Duration) {
+        maxAckDelay = delay
     }
 
     /// Whether the NewReno congestion window allows sending `bytes` right now (RFC 9002 §7).

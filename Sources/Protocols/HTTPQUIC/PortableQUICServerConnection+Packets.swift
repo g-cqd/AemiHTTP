@@ -93,5 +93,6 @@ extension PortableQUICServerConnection.CoreState {
         let params = try QUICTransportParameters.decode(encoded, sentBy: .client)
         try params.authenticateClient(initialSourceConnectionID: peerConnectionID)
         peerTransportParameters = params
+        recovery.adoptPeerMaxAckDelay(.milliseconds(Int64(params.maxAckDelayMs)))
     }
 }

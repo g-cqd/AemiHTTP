@@ -97,10 +97,11 @@ CVE references name the published vulnerability class each row defends against (
 | Reassembly bounded without silent loss: CRYPTO ≤ 128 KiB / 32 ranges → CRYPTO_BUFFER_EXCEEDED; STREAM ≤ window / 128 ranges → INTERNAL_ERROR | RFC 9000 §7.5; CVE-2026-10740, CVE-2026-25800 class | `QUICByteReassembler`; `QUICByteReassemblerLimitTests`, `QUICReceiveHardeningTests` |
 | Anti-amplification: ≤ 3× received bytes to an unvalidated address, every received byte counted | RFC 9000 §8.1; CVE-2026-35191 class | `QUICAmplificationLimit`; `PortableQUICServerAmplificationTests` |
 | Every handshake flight and HANDSHAKE_DONE is tracked by loss recovery and resent on the probe timeout, in each space with data in flight | RFC 9002 §6.2; RFC 9001 §4.9 | `PortableQUICSendState.sealCryptoFlights`, `QUICLossRecovery.onLossDetectionTimeout`; `PortableQUICHandshakeLossTests` |
-| Idle timeout and handshake deadline discard abandoned sessions | RFC 9000 §10.1; CVE-2026-88878 class | `QUICIdleTimer`; `PortableQUICEndToEndTests.idleSessionsExpire` |
+| Idle timeout (at least three probe timeouts) and handshake deadline discard abandoned sessions | RFC 9000 §10.1 | `QUICIdleTimer`; `QUICIdleTimerTests`, `PortableQUICEndToEndTests.idleSessionsExpire` |
+| HTTP/3 request streams have read deadlines, so a slow or silent peer cannot hold a request open | CVE-2026-88878 class (read timeouts not applied to the HTTP/3 request path) | `HTTP3StreamDeadlines`; `HTTPServerHTTP3DeadlineTests` |
 | ACK-only packets are not retained by loss recovery | CVE-2026-63075 class | `PortableQUICSendState.sealControlPacket` |
 | Client verifies the IP literal it dialed against the certificate's IP SANs | CWE-295; CVE-2025-4947 class | `PortableQUICEndToEndTests.ipLiteralMustMatchCertificate` |
-| Session and CID maps resist hash flooding (per-process seeded SipHash) | CWE-407; CVE-2025-24947, CVE-2025-29908 class | Swift `Dictionary` |
+| The portable server's session map resists hash flooding: keyed by the peer address (`PeerKey`, synthesized `Hashable`), hashed by Swift's `Hasher`, which is seeded randomly per process, so colliding keys cannot be precomputed. Setting `SWIFT_DETERMINISTIC_HASHING` disables the seeding; never set it in production | CWE-407; CVE-2025-24947, CVE-2025-29908 class (unseeded connection-ID tables) | `PortableQUICServerTransport.State.sessions` |
 
 ### Audit-driven hardening (2026-06-22)
 Traced in `docs/audit/2026-06-22-standards-and-improvements-audit.md`:

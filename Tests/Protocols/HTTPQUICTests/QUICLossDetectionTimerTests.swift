@@ -178,4 +178,15 @@ struct QUICLossDetectionTimerTests {
             ]
         )
     }
+
+    @Test(
+        "The 1-RTT probe timeout and RTT adjustment use the peer's max_ack_delay (RFC 9002 §6.2.1)")
+    func peerMaxAckDelayIsUsed() {
+        var recovery = QUICLossRecovery()
+        let before = recovery.ptoDuration(for: .application)
+        recovery.adoptPeerMaxAckDelay(.milliseconds(100))
+        #expect(recovery.maxAckDelay == .milliseconds(100))
+        #expect(recovery.ptoDuration(for: .application) == before + .milliseconds(75))
+        #expect(recovery.ptoDuration(for: .handshake) == before - .milliseconds(25))
+    }
 }
