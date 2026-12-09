@@ -46,9 +46,9 @@ extension HTTP2ClientConnection {
                     .protocolError, "PUSH_PROMISE received despite SETTINGS_ENABLE_PUSH=0"
                 )
             case .priority:
-                break
+                try chargeControlFrame()
             default:
-                break
+                try chargeControlFrame()
         }
     }
 
@@ -62,8 +62,10 @@ extension HTTP2ClientConnection {
             guard payload.isEmpty else {
                 throw .connection(.frameSizeError, "SETTINGS ACK with non-empty payload")
             }
+            try chargeControlFrame()
             return
         }
+        try chargeControlFrame()
         let previousInitialWindow = peerSettings.initialWindowSize
         try payload.withUnsafeBytes { raw -> Result<Void, HTTP2Error> in
             Result { () throws(HTTP2Error) in try peerSettings.apply(unsafe raw.bytes) }
@@ -157,6 +159,9 @@ extension HTTP2ClientConnection {
 
         if stream.receivedFinalHeaders {
             // Trailing headers (RFC 9113 §8.1): must carry END_STREAM and no pseudo-headers
+            guard endStream else {
+                throw .stream(streamID, .protocolError, "trailers without END_STREAM")
+            }
             var trailers = HTTPFields()
             for field in decoded {
                 guard !field.name.hasPrefix(":") else {
@@ -238,18 +243,10 @@ extension HTTP2ClientConnection {
                 connectionReceiveUnacked = 0
             }
         }
-        var start = 0
-        var end = payload.count
-        if header.flags.contains(.padded) {
-            guard let padLen = payload.first else {
-                throw .connection(.protocolError, "PADDED DATA missing pad length")
-            }
-            start = 1
-            end -= Int(padLen)
-            guard end >= start else {
-                throw .connection(.protocolError, "DATA padding exceeds payload")
-            }
-        }
+        let (start, end) = try Self.dataBounds(
+            payload: payload,
+            padded: header.flags.contains(.padded)
+        )
         guard var stream = streams[header.streamID] else {
             return
         }
@@ -257,6 +254,10 @@ extension HTTP2ClientConnection {
             events.append(
                 .responseData(streamID: header.streamID, bytes: Array(payload[start ..< end]))
             )
+        }
+        else if !header.flags.contains(.endStream) {
+            // RFC 9113 §6.1 / CVE-2019-9518: empty non-END_STREAM DATA frames are a flood vector.
+            try chargeControlFrame()
         }
         if wireLen > 0, !header.flags.contains(.endStream) {
             stream.receiveUnacked += wireLen
@@ -279,6 +280,24 @@ extension HTTP2ClientConnection {
         else {
             streams[header.streamID] = stream
         }
+    }
+
+    /// Returns the unpadded slice bounds of a DATA payload, or throws PROTOCOL_ERROR on bad padding.
+    private static func dataBounds(
+        payload: [UInt8],
+        padded: Bool
+    ) throws(HTTP2Error) -> (start: Int, end: Int) {
+        guard padded else {
+            return (0, payload.count)
+        }
+        guard let padLen = payload.first else {
+            throw .connection(.protocolError, "PADDED DATA missing pad length")
+        }
+        let end = payload.count - Int(padLen)
+        guard end >= 1 else {
+            throw .connection(.protocolError, "DATA padding exceeds payload")
+        }
+        return (1, end)
     }
 
     mutating func handleWindowUpdate(

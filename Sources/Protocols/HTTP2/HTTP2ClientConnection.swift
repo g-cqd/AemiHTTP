@@ -12,6 +12,7 @@
 
 internal import AemiKernel
 internal import HPACK
+internal import HTTPConcurrency
 public import HTTPCore
 
 /// A sans-I/O HTTP/2 client connection (RFC 9113): open streams, feed inbound octets, drain outbound
@@ -65,6 +66,9 @@ public struct HTTP2ClientConnection {
     var sawServerSettings: Bool = false
     var receivedGoAway: Bool = false
     var closed: Bool = false
+    let maxControlFramesPerInterval: Int
+    var controlFrameBudget: Int = 0
+    var budgetWindow: RollingWindow
 
     static let connectionReceiveTargetWindow = 4 * 1_024 * 1_024
     static let streamReceiveTargetWindow = 1 * 1_024 * 1_024
@@ -93,6 +97,11 @@ public struct HTTP2ClientConnection {
         initial.initialWindowSize = Self.streamReceiveTargetWindow
         initial.maxFrameSize = 16_384
         self.localSettings = initial
+        self.maxControlFramesPerInterval = limits.maxControlFramesPerInterval
+        self.budgetWindow = RollingWindow(
+            start: LiveMonotonicClock.now(),
+            interval: limits.streamResetInterval.monotonicNanoseconds
+        )
         self.decoder = HTTP2FrameDecoder(maxFrameSize: initial.maxFrameSize)
         self.hpackEncoder = HPACKEncoder(maxDynamicTableSize: 4_096)
         self.hpackDecoder = HPACKDecoder(maxDynamicTableSize: 4_096, limits: limits)

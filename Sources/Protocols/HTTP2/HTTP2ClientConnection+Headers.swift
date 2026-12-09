@@ -1,5 +1,6 @@
 internal import AemiKernel
 internal import HPACK
+internal import HTTPConcurrency
 internal import HTTPCore
 
 extension HTTP2ClientConnection {
@@ -7,8 +8,21 @@ extension HTTP2ClientConnection {
         guard header.streamID == .connection, payload.count == 8 else {
             throw .connection(.frameSizeError, "PING must be 8 octets on stream 0")
         }
+        try chargeControlFrame()
         if !header.flags.contains(.ack) {
             payload.withUnsafeBytes { raw in writer.writePingAck(unsafe raw.bytes) }
+        }
+    }
+
+    /// Charges one cheap control-plane frame (PING, SETTINGS, PRIORITY, unknown, empty DATA)
+    /// against the client's rolling flood budget (CVE-2019-9512/9513/9515/9518).
+    mutating func chargeControlFrame() throws(HTTP2Error) {
+        if budgetWindow.rolledOver(at: LiveMonotonicClock.now()) {
+            controlFrameBudget = 0
+        }
+        controlFrameBudget += 1
+        guard controlFrameBudget <= maxControlFramesPerInterval else {
+            throw .connection(.enhanceYourCalm, "excessive server control-plane frames")
         }
     }
 
