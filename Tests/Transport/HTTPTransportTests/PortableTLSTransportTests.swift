@@ -34,69 +34,25 @@
             "the transport accepts a libssl client, negotiates ALPN h2, and round-trips bytes",
             .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)))
         func transportAcceptsHandshakesAndEchoes() async throws {
-            let transport = try Self.startedTransport()
-            let connections = try await transport.start()
-            let port = transport.boundPort
-            #expect(port != 0)
+            let outcome = try await Self.roundTrip(payload: [UInt8]("ping".utf8))
+            #expect(outcome.received == [UInt8]("ping".utf8))
+            #expect(outcome.echoed == [UInt8]("ping".utf8))
+            #expect(outcome.alpn == "h2")
+        }
 
-            let serverALPN = Mutex<String?>(nil)
-            let server = Task { () -> Bool in
-                var iterator = connections.makeAsyncIterator()
-                guard let connection = await iterator.next() else {
-                    return false
-                }
-                serverALPN.withLock { $0 = connection.negotiatedApplicationProtocol }
-                let received = try? await connection.receive(maxLength: 64)
-                if let received {
-                    try? await connection.send(received)
-                }
-                await connection.close()
-                return received == [UInt8]("ping".utf8)
-            }
-
-            let echoed = AsyncEventProbe<[UInt8]>()
-            DispatchQueue.global()
-                .async {
-                    let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
-                    guard descriptor >= 0,
-                        let context = SSL_CTX_new(TLS_client_method())
-                    else {
-                        return
-                    }
-                    defer { SSL_CTX_free(context) }
-                    SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
-                    _ = CHTTPBoringSSLShims_set_client_alpn(context)
-                    guard let ssl = SSL_new(context) else {
-                        _ = close(descriptor)
-                        return
-                    }
-                    defer {
-                        SSL_free(ssl)
-                        _ = close(descriptor)
-                    }
-                    SSL_set_fd(ssl, descriptor)
-                    guard SSL_connect(ssl) == 1 else {
-                        return
-                    }
-                    let ping = [UInt8]("ping".utf8)
-                    _ = ping.withUnsafeBytes {
-                        SSL_write(ssl, $0.baseAddress, Int32($0.count))
-                    }
-                    var buffer = [UInt8](repeating: 0, count: 64)
-                    let count = buffer.withUnsafeMutableBytes {
-                        SSL_read(ssl, $0.baseAddress, Int32($0.count))
-                    }
-                    if count > 0 {
-                        buffer.removeLast(buffer.count - Int(count))
-                        echoed.record(buffer)
-                    }
-                }
-
-            let echoes = try await echoed.wait(forAtLeast: 1)
-            #expect(echoes.first == [UInt8]("ping".utf8))
-            #expect(await server.value)
-            #expect(serverALPN.withLock(\.self) == "h2")
-            await transport.shutdown()
+        @Test(
+            "an accepted connection stays open after its handshake deadline task is cancelled",
+            .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)))
+        func connectionSurvivesCancelledHandshakeDeadline() async throws {
+            // Pause after SSL_connect so the cancelled handshake-deadline task runs before the
+            // client writes; swallowing CancellationError would close the socket during the pause.
+            let payload = [UInt8]("after-pause".utf8)
+            let outcome = try await Self.roundTrip(
+                payload: payload,
+                pauseAfterConnectMicroseconds: 150_000
+            )
+            #expect(outcome.received == payload)
+            #expect(outcome.echoed == payload)
         }
 
         @Test(
@@ -157,6 +113,78 @@
         }
 
         // MARK: - Helpers
+
+        /// Starts a transport, connects a libssl client, optionally pauses after `SSL_connect`,
+        /// sends `payload` and returns what the server received, what echoed back, and ALPN.
+        private static func roundTrip(
+            payload: [UInt8],
+            pauseAfterConnectMicroseconds: useconds_t = 0
+        ) async throws -> (received: [UInt8]?, echoed: [UInt8]?, alpn: String?) {
+            let transport = try startedTransport()
+            let connections = try await transport.start()
+            let port = transport.boundPort
+            #expect(port != 0)
+
+            let serverALPN = Mutex<String?>(nil)
+            let server = Task { () -> [UInt8]? in
+                var iterator = connections.makeAsyncIterator()
+                guard let connection = await iterator.next() else {
+                    return nil
+                }
+                serverALPN.withLock { $0 = connection.negotiatedApplicationProtocol }
+                let received = try? await connection.receive(maxLength: 64)
+                if let received {
+                    try? await connection.send(received)
+                }
+                await connection.close()
+                return received
+            }
+
+            let echoed = AsyncEventProbe<[UInt8]>()
+            DispatchQueue.global()
+                .async {
+                    let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
+                    guard descriptor >= 0,
+                        let context = SSL_CTX_new(TLS_client_method())
+                    else {
+                        echoed.record([])
+                        return
+                    }
+                    defer { SSL_CTX_free(context) }
+                    SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
+                    _ = CHTTPBoringSSLShims_set_client_alpn(context)
+                    guard let ssl = SSL_new(context) else {
+                        _ = close(descriptor)
+                        echoed.record([])
+                        return
+                    }
+                    defer {
+                        SSL_free(ssl)
+                        _ = close(descriptor)
+                    }
+                    SSL_set_fd(ssl, descriptor)
+                    guard SSL_connect(ssl) == 1 else {
+                        echoed.record([])
+                        return
+                    }
+                    if pauseAfterConnectMicroseconds > 0 {
+                        usleep(pauseAfterConnectMicroseconds)
+                    }
+                    _ = payload.withUnsafeBytes {
+                        SSL_write(ssl, $0.baseAddress, Int32($0.count))
+                    }
+                    var buffer = [UInt8](repeating: 0, count: 64)
+                    let count = buffer.withUnsafeMutableBytes {
+                        SSL_read(ssl, $0.baseAddress, Int32($0.count))
+                    }
+                    echoed.record(count > 0 ? Array(buffer.prefix(Int(count))) : [])
+                }
+
+            let received = await server.value
+            let reply = try await echoed.wait(forAtLeast: 1).first
+            await transport.shutdown()
+            return (received, reply, serverALPN.withLock(\.self))
+        }
 
         /// A `PortableTLSTransport` on an ephemeral port with a fresh dev identity (ALPN h2 / http1.1).
         private static func startedTransport() throws -> PortableTLSTransport {

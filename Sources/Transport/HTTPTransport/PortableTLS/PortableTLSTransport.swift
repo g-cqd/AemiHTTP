@@ -429,8 +429,16 @@
             provider.task {
                 await withTaskExecutorPreference(loop) {
                     let deadlineTask = provider.task {
-                        try? await Task.sleep(for: handshakeTimeout)
-                        await connection.close()
+                        do {
+                            try await Task.sleep(for: handshakeTimeout)
+                            guard !Task.isCancelled else {
+                                return
+                            }
+                            await connection.close()
+                        }
+                        catch {
+                            // Cancelled once the handshake finished; never close an accepted socket.
+                        }
                     }
                     do {
                         try await connection.performHandshake()
