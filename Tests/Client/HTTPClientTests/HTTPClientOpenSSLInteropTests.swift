@@ -11,7 +11,8 @@
 internal import Foundation
 internal import HTTPCore
 internal import HTTPTLS
-
+// swift-format sorts case-sensitively, SwiftLint does not; they disagree on this pair.
+// swiftlint:disable:next sorted_imports
 internal import HTTPTestSupport
 import Testing
 
@@ -37,6 +38,7 @@ struct HTTPClientOpenSSLInteropTests {
             [
                 "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
                 "-keyout", key, "-out", certificate, "-days", "1", "-subj", "/CN=localhost",
+                "-addext", "basicConstraints=critical,CA:TRUE",
                 "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
                 "-addext", "extendedKeyUsage=serverAuth"
             ],

@@ -88,12 +88,13 @@ public enum DevTLSIdentity {
             let key = directory.appendingPathComponent("key.pem").path
             let certificate = directory.appendingPathComponent("cert.pem").path
             try run(
-                ["req", "-x509"] + algorithm.opensslArguments + [
-                    "-sha256", "-nodes",
-                    "-keyout", key, "-out", certificate, "-days", "365",
-                    "-subj", "/CN=\(commonName)",
-                    "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"
-                ]
+                selfSignedReqArguments(
+                    key: algorithm,
+                    keyPath: key,
+                    certificatePath: certificate,
+                    commonName: commonName,
+                    extensions: ["subjectAltName=DNS:localhost,IP:127.0.0.1"]
+                )
             )
             return (
                 certificatePEM: try text(atPath: certificate),
@@ -115,12 +116,15 @@ public enum DevTLSIdentity {
             let leafKey = directory.appendingPathComponent("leaf-key.pem").path
             let request = directory.appendingPathComponent("leaf.csr").path
             let leafCertificate = directory.appendingPathComponent("leaf-cert.pem").path
-            try run([
-                "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
-                "-keyout", authorityKey, "-out", authorityCertificate, "-days", "365",
-                "-subj", "/CN=Dev HTTP CA",
-                "-addext", "basicConstraints=critical,CA:TRUE"
-            ])
+            try run(
+                selfSignedReqArguments(
+                    key: .rsa2048,
+                    keyPath: authorityKey,
+                    certificatePath: authorityCertificate,
+                    commonName: "Dev HTTP CA",
+                    extensions: []
+                )
+            )
             try run([
                 "req", "-new", "-newkey", "rsa:2048", "-sha256", "-nodes",
                 "-keyout", leafKey, "-out", request, "-subj", "/CN=\(leafCommonName)"
@@ -135,6 +139,30 @@ public enum DevTLSIdentity {
                 leaf: try derCertificate(atPath: leafCertificate)
             )
         }
+    }
+
+    /// Builds `openssl req -x509` arguments for a self-signed dev trust anchor.
+    ///
+    /// Always sets `basicConstraints=critical,CA:TRUE`: LibreSSL omits BasicConstraints unless
+    /// requested, and `RFC5280Policy` requires a self-signed trust anchor to be marked as a CA.
+    private static func selfSignedReqArguments(
+        key algorithm: KeyAlgorithm,
+        keyPath: String,
+        certificatePath: String,
+        commonName: String,
+        extensions: [String]
+    ) -> [String] {
+        var arguments =
+            ["req", "-x509"] + algorithm.opensslArguments + [
+                "-sha256", "-nodes",
+                "-keyout", keyPath, "-out", certificatePath, "-days", "365",
+                "-subj", "/CN=\(commonName)",
+                "-addext", "basicConstraints=critical,CA:TRUE"
+            ]
+        for entry in extensions {
+            arguments += ["-addext", entry]
+        }
+        return arguments
     }
 
     /// Runs `body` with a fresh scratch directory, removing it afterwards.
@@ -187,14 +215,19 @@ public enum DevTLSIdentity {
         let certificate = directory.appendingPathComponent("cert.pem").path
         let bundle = directory.appendingPathComponent("identity.p12").path
 
-        try run([
-            "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
-            "-keyout", key, "-out", certificate, "-days", "365",
-            "-subj", "/CN=\(commonName)",
-            "-addext", "subjectAltName=\(names),IP:127.0.0.1",
-            // Apple's TLS server policy refuses a certificate without serverAuth (macOS 10.15+).
-            "-addext", "extendedKeyUsage=serverAuth"
-        ])
+        try run(
+            selfSignedReqArguments(
+                key: .rsa2048,
+                keyPath: key,
+                certificatePath: certificate,
+                commonName: commonName,
+                extensions: [
+                    "subjectAltName=\(names),IP:127.0.0.1",
+                    // Apple's TLS server policy refuses a certificate without serverAuth (macOS 10.15+).
+                    "extendedKeyUsage=serverAuth"
+                ]
+            )
+        )
         // OpenSSL 3 defaults to AES-256 PKCS#12, which older `SecPKCS12Import` rejects; `-legacy`
         // restores the SHA1/3DES form it reads. LibreSSL (no `-legacy` flag) already emits that form.
         var export = [
