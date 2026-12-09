@@ -13,6 +13,7 @@
 //
 
 import Foundation
+import HTTPTestSupport
 import Network
 import Synchronization
 
@@ -46,6 +47,8 @@ final class QUICApplicationCloseProbe: @unchecked Sendable {
         /// The QUIC metadata captured at `.ready`, kept in case the failed connection stops
         /// vending metadata after teardown.
         var metadata: NWProtocolQUIC.Metadata?
+        /// Last observed connection state, for timeout diagnostics.
+        var lastState = "setup"
     }
 
     /// Creates a probe that will dial `127.0.0.1:port` offering ALPN `h3` (RFC 9114 §3.1).
@@ -73,22 +76,29 @@ final class QUICApplicationCloseProbe: @unchecked Sendable {
         connection.stateUpdateHandler = { [weak self] state in
             self?.handle(state)
         }
-        connection.start(queue: queue)
-        expire(after: seconds, "QUIC handshake") { current in
-            defer { current.ready = nil }
-            return current.ready
-        }
         try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<Void, any Error>) in
-            let resumeNow: Bool = waiters.withLock { current in
-                guard !current.isReady else {
-                    return true
+            let outcome: Int = waiters.withLock { current in
+                if current.isReady {
+                    return 1
+                }
+                if current.isClosed {
+                    return -1
                 }
                 current.ready = continuation
-                return false
+                return 0
             }
-            if resumeNow {
-                continuation.resume()
+            switch outcome {
+                case 1:
+                    continuation.resume()
+                case -1:
+                    continuation.resume(throwing: Failure.closedBeforeReady)
+                default:
+                    connection.start(queue: queue)
+                    expire(after: seconds, "QUIC handshake") { current in
+                        defer { current.ready = nil }
+                        return current.ready
+                    }
             }
         }
     }
@@ -150,6 +160,7 @@ final class QUICApplicationCloseProbe: @unchecked Sendable {
     // MARK: - Internals
 
     private func handle(_ state: NWConnection.State) {
+        waiters.withLock { $0.lastState = "\(state)" }
         switch state {
             case .ready:
                 let ready = waiters.withLock { current -> CheckedContinuation<Void, any Error>? in
@@ -185,11 +196,22 @@ final class QUICApplicationCloseProbe: @unchecked Sendable {
         _ event: String,
         _ take: @escaping @Sendable (inout Waiters) -> Waiter
     ) {
-        queue.asyncAfter(deadline: .now() + .seconds(seconds)) { [weak self] in
-            guard let waiter = self?.waiters.withLock({ take(&$0) }) else {
+        let budget = TestLivenessBudget.scaled(.seconds(seconds))
+        let delay = DispatchTimeInterval.nanoseconds(
+            Int(
+                min(
+                    Int64(Int.max),
+                    budget.components.seconds * 1_000_000_000
+                        + budget.components.attoseconds / 1_000_000_000
+                )
+            )
+        )
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else {
                 return
             }
-            waiter.resume(throwing: Failure.timedOut(event))
+            let (waiter, state) = waiters.withLock { (take(&$0), $0.lastState) }
+            waiter?.resume(throwing: Failure.timedOut("\(event) (state: \(state))"))
         }
     }
 }
