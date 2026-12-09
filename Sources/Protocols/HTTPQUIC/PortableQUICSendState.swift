@@ -192,34 +192,87 @@ extension PortableQUICSendState {
         return ack(for: space)
     }
 
-    /// Seals the queued stream data the congestion window and the peer's credit allow now.
+    /// Seals the queued stream data the congestion window, peer credit, and RFC 9002 §7.7 pacer
+    /// allow now, coalescing consecutive small STREAM frames into a single 1-RTT packet up to
+    /// ``QUICSendQueue/defaultChunkSize`` bytes of payload.
     ///
-    /// RFC 9002 §7 and RFC 9000 §4.1: one packet per chunk; the first also carries pending credit
-    /// frames and the ACK owed. What does not fit stays queued for the next ACK or credit grant.
-    mutating func sealQueuedStreamData() throws -> [[UInt8]] {
+    /// Any pending credit frames and ACK owed ride the first packet. Each packet fits 1,280 bytes.
+    /// When the pacer defers remaining queued data, `nextPacing` is the instant to flush again.
+    mutating func sealQueuedStreamData(
+        at now: ContinuousClock.Instant = .now
+    ) throws -> (packets: [[UInt8]], nextPacing: ContinuousClock.Instant?) {
         guard !closed, let protector = applicationSend else {
             throw TransportError.closed
         }
-        let window = max(0, transport.recovery.congestionWindow - transport.recovery.bytesInFlight)
+        guard !transport.sendQueue.isEmpty else {
+            return ([], nil)
+        }
+        let cwnd = transport.recovery.congestionWindow
+        let cwndRoom = max(0, cwnd - transport.recovery.bytesInFlight)
+        guard cwndRoom > 0 else {
+            return ([], nil)
+        }
+        let rtt = transport.recovery.smoothedRTT
+        let paced = transport.pacer.budget(cwnd: cwnd, smoothedRTT: rtt, at: now)
+        let window = min(cwndRoom, paced.allowance)
+        guard window > 0 else {
+            return ([], paced.nextSend)
+        }
+
+        let chunks = transport.sendQueue.take(window: window)
         var packets: [[UInt8]] = []
-        for chunk in transport.sendQueue.take(window: window) {
+        var currentFrames: [QUICFrame] = []
+        var currentBytes = 0
+        var controlAttached = false
+
+        func flushPacket() throws {
+            guard !currentFrames.isEmpty else {
+                return
+            }
+            if !controlAttached {
+                controlAttached = true
+                currentFrames += transport.ledger.takeControlFrames()
+                if let ack = takeAck(for: .application) { currentFrames.append(ack) }
+            }
+            let sealed = try sealApplication(
+                currentFrames,
+                tracking: currentFrames,
+                protector: protector
+            )
+            transport.pacer.recordSent(sealed.count, cwnd: cwnd, smoothedRTT: rtt, at: now)
+            packets.append(sealed)
+            currentFrames.removeAll(keepingCapacity: true)
+            currentBytes = 0
+        }
+
+        // Conservative per-STREAM-frame header overhead (1 type + up to 8 id + 8 offset + 2 len).
+        let streamFrameOverhead = 19
+        let maxCoalescedPayload = QUICSendQueue.defaultChunkSize
+
+        for chunk in chunks {
             transport.streamSendOffset[chunk.stream] = chunk.offset + UInt64(chunk.data.count)
-            var frames: [QUICFrame] = [
+            let frameSize = streamFrameOverhead + chunk.data.count
+            if !currentFrames.isEmpty, currentBytes + frameSize > maxCoalescedPayload {
+                try flushPacket()
+            }
+            currentFrames.append(
                 .stream(
                     id: chunk.stream.rawValue,
                     offset: chunk.offset,
                     fin: chunk.fin,
                     data: chunk.data
                 )
-            ]
+            )
+            currentBytes += frameSize
             if chunk.fin { finishSending(chunk.stream) }
-            if packets.isEmpty {
-                frames += transport.ledger.takeControlFrames()
-                if let ack = takeAck(for: .application) { frames.append(ack) }
-            }
-            packets.append(try sealApplication(frames, tracking: frames, protector: protector))
         }
-        return packets
+        try flushPacket()
+
+        var nextPacing: ContinuousClock.Instant?
+        if !transport.sendQueue.isEmpty, transport.recovery.bytesInFlight < cwnd {
+            nextPacing = transport.pacer.budget(cwnd: cwnd, smoothedRTT: rtt, at: now).nextSend
+        }
+        return (packets, nextPacing)
     }
 
     /// Tracks the channel of stream `sid` and grants it the peer's initial send credit.

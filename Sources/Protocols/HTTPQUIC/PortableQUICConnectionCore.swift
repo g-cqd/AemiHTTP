@@ -68,9 +68,10 @@ extension PortableQUICConnectionCore {
     ///
     /// Runs after every write, ACK and credit grant: whatever opened room is what releases data.
     public func flushQueuedStreamData() throws {
-        let packets = try withSendState { st in try st.sealQueuedStreamData() }
+        let (packets, nextPacing) = try withSendState { st in try st.sealQueuedStreamData() }
         for packet in packets { try transmit(packet) }
         if !packets.isEmpty { scheduleLossDetection() }
+        if let nextPacing { timers.pacing.arm(at: nextPacing) }
     }
 
     /// Resets the sending side of stream `sid` with `errorCode`.
@@ -94,6 +95,9 @@ extension PortableQUICConnectionCore {
         }
         timers.loss.start { [weak self] in
             self?.handleLossDetectionTimeout()
+        }
+        timers.pacing.start { [weak self] in
+            try? self?.flushQueuedStreamData()
         }
     }
 

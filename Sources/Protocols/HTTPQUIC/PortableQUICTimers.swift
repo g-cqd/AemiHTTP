@@ -14,6 +14,8 @@ public final class PortableQUICTimers: Sendable {
     public let ack = QUICDeadlineTimer()
     /// Runs loss detection at its deadline.
     public let loss = QUICDeadlineTimer()
+    /// Flushes paced stream data at the pacer's next release instant (RFC 9002 §7.7).
+    public let pacing = QUICDeadlineTimer()
     /// The task that discards the connection at its idle deadline.
     private let idle = Mutex<Task<Void, Never>?>(nil)
 
@@ -35,6 +37,7 @@ public final class PortableQUICTimers: Sendable {
         idle.withLock { $0?.cancel() }
         ack.cancel()
         loss.cancel()
+        pacing.cancel()
     }
 
     deinit {

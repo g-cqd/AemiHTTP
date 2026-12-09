@@ -22,6 +22,8 @@ public struct PortableQUICTransportState: Sendable {
     public var receivedPackets: [QUICPacketSpace: QUICReceivedPackets] = [:]
     /// Stream data waiting for the congestion window and the peer's credit (RFC 9002 §7).
     public var sendQueue = QUICSendQueue(chunkSize: QUICSendQueue.defaultChunkSize)
+    /// Token-bucket pacer for large congestion-window bursts (RFC 9002 §7.7).
+    public var pacer = QUICPacer()
     /// The peer's transport parameters, once the handshake delivered them.
     public var peerTransportParameters: QUICTransportParameters? = nil
     /// Whether each space owes the peer an ACK.
