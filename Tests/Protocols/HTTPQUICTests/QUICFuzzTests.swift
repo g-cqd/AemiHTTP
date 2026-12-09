@@ -22,33 +22,42 @@ struct QUICFuzzTests {
     static let scid = Array(repeating: UInt8(0x22), count: 8)
 
     /// One of every frame type, so mutation reaches each decoder branch (RFC 9000 §19).
-    static let everyFrame: [QUICFrame] = [
-        .padding(count: 3),
-        .ping,
-        .ack(largest: 90, delay: 7, firstRange: 2, extraRanges: [QUICACKRange(gap: 1, length: 3)]),
-        .resetStream(streamID: 4, errorCode: 0x10C, finalSize: 1_000),
-        .stopSending(streamID: 8, errorCode: 0x10C),
-        .crypto(offset: 64, data: Array(repeating: 0x16, count: 24)),
-        .newToken(Array(repeating: 0x7A, count: 16)),
-        .stream(id: 0, offset: 1_200, fin: true, data: Array("fuzz".utf8)),
-        .maxData(1 << 20),
-        .maxStreamData(streamID: 0, maximum: 1 << 18),
-        .maxStreams(bidirectional: true, maximum: 100),
-        .dataBlocked(1 << 20),
-        .streamDataBlocked(streamID: 0, limit: 4_096),
-        .streamsBlocked(bidirectional: false, limit: 3),
-        .newConnectionID(
-            sequence: 1,
-            retirePriorTo: 0,
-            id: Array(repeating: 0x33, count: 8),
-            resetToken: Array(repeating: 0x44, count: 16)
-        ),
-        .retireConnectionID(0),
-        .pathChallenge(Array(repeating: 0x55, count: 8)),
-        .pathResponse(Array(repeating: 0x66, count: 8)),
-        .connectionClose(isApplication: false, errorCode: 0x0A, frameType: 0x08, reason: "fuzz"),
-        .handshakeDone
-    ]
+    static func everyFrame() -> [QUICFrame] {
+        [
+            .padding(count: 3),
+            .ping,
+            .ack(
+                largest: 90, delay: 7, firstRange: 2, extraRanges: [QUICACKRange(gap: 1, length: 3)]
+            ),
+            .resetStream(streamID: 4, errorCode: 0x10C, finalSize: 1_000),
+            .stopSending(streamID: 8, errorCode: 0x10C),
+            .crypto(offset: 64, data: Array(repeating: 0x16, count: 24)),
+            .newToken(Array(repeating: 0x7A, count: 16)),
+            .stream(id: 0, offset: 1_200, fin: true, data: Array("fuzz".utf8)),
+            .maxData(1 << 20),
+            .maxStreamData(streamID: 0, maximum: 1 << 18),
+            .maxStreams(bidirectional: true, maximum: 100),
+            .dataBlocked(1 << 20),
+            .streamDataBlocked(streamID: 0, limit: 4_096),
+            .streamsBlocked(bidirectional: false, limit: 3),
+            .newConnectionID(
+                sequence: 1,
+                retirePriorTo: 0,
+                id: Array(repeating: 0x33, count: 8),
+                resetToken: Array(repeating: 0x44, count: 16)
+            ),
+            .retireConnectionID(0),
+            .pathChallenge(Array(repeating: 0x55, count: 8)),
+            .pathResponse(Array(repeating: 0x66, count: 8)),
+            .connectionClose(
+                isApplication: false,
+                errorCode: 0x0A,
+                frameType: 0x08,
+                reason: "fuzz"
+            ),
+            .handshakeDone
+        ]
+    }
 
     private static func encoded(_ frames: [QUICFrame]) -> [UInt8] {
         var bytes: [UInt8] = []
@@ -106,7 +115,7 @@ struct QUICFuzzTests {
 
     @Test("the frame decoder tolerates mutations of every frame type")
     func frames() {
-        fuzz("quic.frames.mutated", corpus: Self.encoded(Self.everyFrame)) {
+        fuzz("quic.frames.mutated", corpus: Self.encoded(Self.everyFrame())) {
             _ = try? QUICFrame.decodeAll($0)
         }
     }
@@ -123,7 +132,7 @@ struct QUICFuzzTests {
         let sealed = try QUICPacketCodec.encodeShortHeader(
             dcid: Self.dcid,
             packetNumber: 6,
-            frames: Self.everyFrame,
+            frames: Self.everyFrame(),
             protector: keys.client
         )
         fuzz("quic.datagram.short", corpus: sealed, exercise: Self.decodeDatagram)
@@ -138,7 +147,7 @@ struct QUICFuzzTests {
     func sealedMutatedFrames() {
         let keys = QUICPacketProtection.initialProtectors(destinationConnectionID: Self.dcid)
         var sealed = 0
-        fuzz("quic.datagram.sealed-mutated-frames", corpus: Self.encoded(Self.everyFrame)) {
+        fuzz("quic.datagram.sealed-mutated-frames", corpus: Self.encoded(Self.everyFrame())) {
             payload in
             guard
                 let datagram = try? QUICPacketCodec.encodeShortHeader(

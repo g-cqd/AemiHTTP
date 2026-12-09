@@ -33,6 +33,8 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
     private var streams: [QUICStreamID: StreamState] = [:]
     private var inboundTask: Task<Void, Never>?
     private var isClosed = false
+    /// Whether ``close()`` has already torn down ``inboundTask`` and the underlying QUIC session.
+    private var tornDown = false
     private let fastCanOpen = Atomic<Bool>(true)
     private let fastActiveCount = Atomic<Int>(0)
 
@@ -191,17 +193,21 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
 
     /// Sends graceful `GOAWAY` and closes the QUIC connection (`H3_NO_ERROR`).
     func close() async {
-        guard !isClosed else {
+        guard !tornDown else {
             return
         }
+        tornDown = true
+        let wasAlreadyClosed = isClosed
         isClosed = true
         syncFastFlags()
         let inbound = inboundTask
         inboundTask = nil
         inbound?.cancel()
-        engine.beginShutdown()
-        try? await drainActions()
-        failAllStreams(with: HTTPClientError.connectionClosed)
+        if !wasAlreadyClosed {
+            engine.beginShutdown()
+            try? await drainActions()
+            failAllStreams(with: HTTPClientError.connectionClosed)
+        }
         await quic.close(errorCode: HTTP3ErrorCode.h3NoError.rawValue)
         await inbound?.value
     }
@@ -352,6 +358,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
     private func handleTransportFailure(_ error: any Error) {
         isClosed = true
         syncFastFlags()
+        inboundTask?.cancel()
         failAllStreams(with: error)
     }
 

@@ -310,6 +310,7 @@ struct HTTP3ClientDriverTests {
         let failOnOpen: Bool
         private let inbound: AsyncStream<any QUICStream>
         private let inboundCont: AsyncStream<any QUICStream>.Continuation
+        let closed = Mutex(false)
 
         init(failOnOpen: Bool) {
             self.failOnOpen = failOnOpen
@@ -333,7 +334,10 @@ struct HTTP3ClientDriverTests {
             )
         }
 
-        func close(errorCode _: UInt64) async { inboundCont.finish() }
+        func close(errorCode _: UInt64) async {
+            closed.withLock { $0 = true }
+            inboundCont.finish()
+        }
     }
 
     private final class FailingQUICStream: QUICStream, Sendable {
@@ -372,9 +376,10 @@ struct HTTP3ClientDriverTests {
     )
     func openStreamTransportErrorClosesDriver() async throws {
         let origin = try HTTPOrigin(scheme: "https", authority: "example.com:443")
+        let quic = FailingStreamQUIC(failOnOpen: true)
         let driver = HTTP3ClientDriver(
             origin: origin,
-            quic: FailingStreamQUIC(failOnOpen: true),
+            quic: quic,
             limits: HTTPLimits()
         )
         try await driver.start()
@@ -389,6 +394,11 @@ struct HTTP3ClientDriverTests {
         }
         #expect(!driver.canOpenStreamFast)
         await driver.close()
+        let quicClosed = quic.closed.withLock(\.self)
+        #expect(
+            quicClosed,
+            "driver.close() must close QUIC and tear down inboundTask after a transport failure"
+        )
     }
 
     @Test("transport error reading a QUIC request stream maps to connectionClosed")
