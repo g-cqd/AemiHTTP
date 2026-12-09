@@ -43,15 +43,27 @@ public struct QPACKEncoder {
     /// How many entries reference each live absolute index across all unacknowledged sections — an entry
     /// with a non-zero count MUST NOT be evicted (RFC 9204 §2.1.3).
     var referenceCounts: [Int: Int] = [:]
+    /// Default cap on unacknowledged dynamic-table field sections retained across all streams.
+    ///
+    /// Guards against a peer that advertises dynamic-table capacity and never sends Section
+    /// Acknowledgments or Stream Cancellations while opening unbounded streams (CVE-2026-100660 /
+    /// CWE-770): once reached, further sections encode statically (`RIC = 0`) until acknowledgments
+    /// free slots.
+    public static let defaultMaxOutstandingSections = 1_024
+
     /// Per-stream FIFO of unacknowledged sections; Section Acknowledgment retires the oldest (§4.4.1).
     var outstandingSections: [UInt64: [OutstandingSection]] = [:]
+    /// Total unacknowledged sections across all streams in ``outstandingSections``.
+    public internal(set) var outstandingSectionCount = 0
+    /// Maximum unacknowledged dynamic sections tracked before falling back to static encoding.
+    public let maxOutstandingSections: Int
     /// The peer's `SETTINGS_QPACK_BLOCKED_STREAMS` — the cap on streams that may be blocked at once
     /// (RFC 9204 §2.1.2); 0 disables blocking (the encoder then references only known-received entries).
     var peerBlockedStreams = 0
 
     /// Creates a static-only encoder.
-    public init() {
-        // The static-only encoder holds no live dynamic-table state (capacity 0).
+    public init(maxOutstandingSections: Int = defaultMaxOutstandingSections) {
+        self.maxOutstandingSections = max(0, maxOutstandingSections)
     }
 
     /// Whether the dynamic table is enabled (the peer advertised a non-zero capacity).

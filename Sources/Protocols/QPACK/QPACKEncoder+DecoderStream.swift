@@ -55,6 +55,7 @@ extension QPACKEncoder {
             throw .decoderStreamError("Section Acknowledgment with no outstanding section")
         }
         release(sections.removeFirst().references)
+        outstandingSectionCount -= 1
         outstandingSections[streamID] = sections.isEmpty ? nil : sections
         reader = probe
         return true
@@ -69,6 +70,7 @@ extension QPACKEncoder {
             return false
         }
         if let sections = outstandingSections.removeValue(forKey: streamID) {
+            outstandingSectionCount -= sections.count
             for section in sections {
                 release(section.references)
             }

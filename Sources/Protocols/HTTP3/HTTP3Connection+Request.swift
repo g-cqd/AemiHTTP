@@ -98,7 +98,9 @@ extension HTTP3Connection {
             case .settings, .goAway, .maxPushID, .cancelPush, .pushPromise:
                 throw .connection(.h3FrameUnexpected, "a control frame on a request stream")
             default:
-                break  // unknown / grease frame types are ignored (RFC 9114 §9)
+                // Unknown / GREASE frame types are ignored (RFC 9114 §9), but charging them stops
+                // an unbounded request-stream CPU flood (mirrors the control-stream guard).
+                try chargeControlFrame()
         }
     }
 

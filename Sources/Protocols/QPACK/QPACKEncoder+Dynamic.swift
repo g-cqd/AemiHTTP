@@ -31,26 +31,37 @@ extension QPACKEncoder {
             encoderStream += QPACKInstructions.setDynamicTableCapacity(capacity)
             pendingCapacity = nil
         }
-        // Pass 1 — insert repeated fields (eviction-aware), building the encoder stream.
-        for field in fields {
-            considerInsert(field, into: &encoderStream)
+        // CVE-2026-100660 (CWE-770): once the peer leaves `maxOutstandingSections` sections
+        // unacknowledged, stop emitting dynamic references (encode statically with RIC = 0, which
+        // requires no Section Acknowledgment per RFC 9204 §4.4.1) so encoder state stays bounded.
+        let mayReferenceDynamic = outstandingSectionCount < maxOutstandingSections
+        if mayReferenceDynamic {
+            // Pass 1 — insert repeated fields (eviction-aware), building the encoder stream.
+            for field in fields {
+                considerInsert(field, into: &encoderStream)
+            }
         }
         // Pass 2 — encode representations against a now-fixed Base = insert count.
         let base = table.insertCount
-        let mayBlock = mayBlockStream(streamID)
+        let mayBlock = mayReferenceDynamic && mayBlockStream(streamID)
         var representations: [UInt8] = []
         representations.reserveCapacity(
             fields.reduce(0) { $0 + $1.name.utf8.count + $1.value.utf8.count + 2 }
         )
         var referenced: [Int] = []
         for field in fields {
-            encodeFieldDynamic(
-                field,
-                base: base,
-                mayBlock: mayBlock,
-                into: &representations,
-                referenced: &referenced
-            )
+            if mayReferenceDynamic {
+                encodeFieldDynamic(
+                    field,
+                    base: base,
+                    mayBlock: mayBlock,
+                    into: &representations,
+                    referenced: &referenced
+                )
+            }
+            else {
+                encode(field, into: &representations)
+            }
         }
         let requiredInsertCount = (referenced.max() ?? -1) + 1
         var section: [UInt8] = []
@@ -188,6 +199,7 @@ extension QPACKEncoder {
             references: references
         )
         outstandingSections[streamID, default: []].append(section)
+        outstandingSectionCount += 1
         for absolute in references {
             referenceCounts[absolute, default: 0] += 1
         }
