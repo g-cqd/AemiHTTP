@@ -12,6 +12,7 @@
 //
 
 internal import HTTP2
+internal import HTTPCore
 
 /// A wakeup for the HTTP/2 merged-mailbox consumer (see ``HTTPServer/serveHTTP2(_:deadline:initialBytes:)``).
 enum HTTP2Wakeup: Sendable {
@@ -59,6 +60,12 @@ enum HTTP2Wakeup: Sendable {
     /// Byte-progress based rather than clock based: the sweeper task only decides *when* to look, and a
     /// test can drive this wakeup by hand for a fully deterministic result.
     case sweepStalls
+
+    /// A proxied WebSocket-over-HTTP/2 tunnel opened upstream; emit the RFC 8441 200 OK HEADERS.
+    case tunnelAccepted(HTTP2StreamID, HTTPResponse)
+
+    /// A proxied WebSocket-over-HTTP/2 tunnel was rejected or failed upstream; send error and retire.
+    case tunnelRejected(HTTP2StreamID, ServerResponse)
 
     /// A tunnel pump produced bytes to relay as tunnel DATA (RFC 8441 §5).
     case tunnelOutbound(HTTP2StreamID, [UInt8])

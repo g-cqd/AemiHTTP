@@ -19,13 +19,19 @@ extension HTTP2Connection {
     /// path's permessage-deflate acceptance (RFC 7692 §5.1 over RFC 9220).
     public mutating func acceptTunnel(
         _ streamID: HTTP2StreamID,
-        secWebSocketExtensions: String? = nil
+        secWebSocketExtensions: String? = nil,
+        secWebSocketProtocol: String? = nil
     ) throws(HTTP2Error) {
         guard var record = streams[streamID], record.isTunnel else {
             throw .connection(.internalError, "acceptTunnel for a non-tunnel stream")
         }
         try record.stream.sendHeaders(endStream: false)
         var fields = [HPACKField(name: ":status", value: "200")]
+        if let secWebSocketProtocol {
+            fields.append(
+                HPACKField(name: "sec-websocket-protocol", value: secWebSocketProtocol)
+            )
+        }
         if let secWebSocketExtensions {
             fields.append(
                 HPACKField(name: "sec-websocket-extensions", value: secWebSocketExtensions)

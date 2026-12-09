@@ -103,25 +103,15 @@ extension HTTPServer where C.Duration == Duration {
         // `shouldUpgrade` takes a `SanitizedRequest`; the raw-request overload it resolves to here
         // sanitizes on the way in, so the strip holds on this path even though `request` above has
         // already been through it. Belt and braces by construction rather than by ordering (R5-SEC1).
-        if Self.isWebSocketUpgrade(request),
-            let matched = plan.snapshot.resolver?
-                .match(method: request.method, path: request.path, isUpgrade: true),
-            let handler = matched.route.webSocketHandler,
-            handler.shouldUpgrade(request)
-        {
-            guard await flushPendingOutput(&pendingOutput, on: connection, deadline: deadline)
-            else {
-                return false
-            }
-            await serveWebSocket(
-                connection,
-                deadline: deadline,
-                request: request,
-                handler: handler,
-                hub: matched.route.webSocketHub,
-                topic: matched.route.webSocketTopic,
-                carryover: Array(buffer[start...])
-            )
+        if await tryHandleHTTP1WebSocket(
+            connection,
+            deadline: deadline,
+            request: request,
+            context: context,
+            plan: plan,
+            pendingOutput: &pendingOutput,
+            carryover: Array(buffer[start...])
+        ) {
             return false
         }
         // Seam 1 of 6 (audit CR-F7): the handler runs under this server's ``HandlerExecutionPolicy``.

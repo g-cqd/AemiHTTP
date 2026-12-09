@@ -33,14 +33,14 @@ public struct ReverseProxyResponder: HTTPResponder {
         case fixed(String)
     }
 
-    private let pool: UpstreamPoolState
-    private let balancing: LoadBalancerPolicy
-    private let client: HTTPClient
+    let pool: UpstreamPoolState
+    let balancing: LoadBalancerPolicy
+    let client: HTTPClient
     private let hostPolicy: HostPolicy
     private let stripPathPrefix: String?
-    private let proxyPseudonym: String
+    let proxyPseudonym: String
     private let trustedProxies: IPPrefixSet
-    private let dialRetryDuration: Duration
+    let dialRetryDuration: Duration
     private let taskProvider: any TaskProvider
 
     /// Creates a reverse proxy targeting `upstreams` with configurable load balancing and passive
@@ -169,16 +169,7 @@ public struct ReverseProxyResponder: HTTPResponder {
             let outbound = buildOutboundRequest(from: request, upstream: upstream, context: context)
             let outboundBody = makeOutboundBody(from: body, request: request)
 
-            let released = Atomic<Bool>(false)
-            let poolRef = pool
-            let releaseOnce: @Sendable (Bool) -> Void = { failed in
-                if released.compareExchange(
-                    expected: false, desired: true, ordering: .acquiringAndReleasing
-                )
-                .exchanged {
-                    poolRef.release(upstream, failed: failed)
-                }
-            }
+            let releaseOnce = makeReleaseOnce(for: upstream)
             do {
                 return try await forwardStreaming(
                     outbound,
@@ -211,7 +202,23 @@ public struct ReverseProxyResponder: HTTPResponder {
         return request.headerFields[.transferEncoding] != nil
     }
 
-    private static func isRetryableDialError(_ error: any Error, allowReset: Bool) -> Bool {
+    /// Returns an idempotent closure that releases `upstream` back to `pool` at most once.
+    func makeReleaseOnce(for upstream: ProxyUpstream) -> @Sendable (Bool) -> Void {
+        let released = Atomic<Bool>(false)
+        let poolRef = pool
+        return { failed in
+            if released.compareExchange(
+                expected: false,
+                desired: true,
+                ordering: .acquiringAndReleasing
+            )
+            .exchanged {
+                poolRef.release(upstream, failed: failed)
+            }
+        }
+    }
+
+    static func isRetryableDialError(_ error: any Error, allowReset: Bool) -> Bool {
         guard let clientError = error as? HTTPClientError else {
             return false
         }
@@ -226,7 +233,7 @@ public struct ReverseProxyResponder: HTTPResponder {
     }
 
     /// Builds an error response stamped with RFC 9209 `Proxy-Status`.
-    private func proxyError(_ status: HTTPStatus, reason: String) -> ServerResponse {
+    func proxyError(_ status: HTTPStatus, reason: String) -> ServerResponse {
         var fields = HTTPFields()
         if let proxyStatus = HTTPFieldName("proxy-status") {
             _ = fields.setValue("\(proxyPseudonym); error=\(reason)", for: proxyStatus)
@@ -234,14 +241,14 @@ public struct ReverseProxyResponder: HTTPResponder {
         return ServerResponse(HTTPResponse(status: status, headerFields: fields))
     }
 
-    private func hasForwardingLoop(_ fields: HTTPFields) -> Bool {
+    func hasForwardingLoop(_ fields: HTTPFields) -> Bool {
         for value in fields.values(for: .via) where value.contains(proxyPseudonym) {
             return true
         }
         return false
     }
 
-    private func buildOutboundRequest(
+    func buildOutboundRequest(
         from request: HTTPRequest,
         upstream: ProxyUpstream,
         context: RequestContext

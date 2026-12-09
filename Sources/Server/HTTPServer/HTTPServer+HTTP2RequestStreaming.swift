@@ -85,7 +85,12 @@ extension HTTPServer {
             case .streamReset(let streamID, _):
                 await resetHTTP2Stream(streamID, state: &state)
             case .extendedConnect, .tunnelData, .tunnelClosed:
-                await handleHTTP2Tunnel(event, state: &state, into: continuation)
+                await handleHTTP2Tunnel(
+                    event,
+                    connection: connection,
+                    state: &state,
+                    into: continuation
+                )
         }
     }
 

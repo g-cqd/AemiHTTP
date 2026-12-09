@@ -21,7 +21,7 @@ public import HTTPServer
 
 /// Static-first edge responder with per-prefix dedicated upstreams, `Accept`-header content-negotiated
 /// proxy routes, direct-proxy prefixes, and proxy-on-miss fallback.
-public struct StaticOrProxyResponder: HTTPResponder {
+public struct StaticOrProxyResponder: WebSocketTunnelResponder {
     /// Routes a path prefix (or exact path, including `"/"` for root-only when `exact: true`) to a
     /// dedicated ``ReverseProxyResponder`` before static lookup.
     public struct PrefixRoute: Sendable {
@@ -133,6 +133,25 @@ public struct StaticOrProxyResponder: HTTPResponder {
             return await notFoundPage.respond(to: request, body: body, context: context)
         }
         return staticResponse
+    }
+
+    /// Always supports WebSocket tunneling through the matched route or fallback proxy.
+    public var supportsWebSocketTunneling: Bool { true }
+
+    /// Routes an incoming WebSocket upgrade through `pathRoutes`, `acceptRoutes`,
+    /// `alwaysProxyPrefixes`, or the fallback `proxy`.
+    public func openWebSocketTunnel(
+        for request: HTTPRequest,
+        context: RequestContext,
+        isExtendedConnect: Bool
+    ) async -> WebSocketTunnelOutcome {
+        let pathOnly = Self.pathOnly(request.path)
+        let target = matchExplicitRoute(for: request, pathOnly: pathOnly) ?? proxy
+        return await target.openWebSocketTunnel(
+            for: request,
+            context: context,
+            isExtendedConnect: isExtendedConnect
+        )
     }
 
     private func matchExplicitRoute(

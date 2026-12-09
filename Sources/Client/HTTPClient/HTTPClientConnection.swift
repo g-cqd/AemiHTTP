@@ -392,6 +392,17 @@ actor HTTPClientConnection {
         return false
     }
 
+    /// Reads the next raw plaintext chunk from an upgraded connection (`nil` at EOF).
+    func readRawChunk() async throws -> [UInt8]? {
+        if !plaintext.isEmpty {
+            return drainPlaintext()
+        }
+        guard try await readMore() else {
+            return nil
+        }
+        return drainPlaintext()
+    }
+
     /// Hands off all buffered plaintext octets (used when upgrading a fresh TLS connection to HTTP/2).
     func drainPlaintext() -> [UInt8] {
         var out: [UInt8] = []

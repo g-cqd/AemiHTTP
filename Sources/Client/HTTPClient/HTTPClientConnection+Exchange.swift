@@ -97,7 +97,7 @@ extension HTTPClientConnection {
         }
     }
 
-    private func readBody(
+    func readBody(
         _ framing: ResponseBodyFraming, limits: HTTPLimits
     ) async throws -> [UInt8] {
         switch framing {

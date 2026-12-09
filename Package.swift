@@ -540,6 +540,7 @@ let package = Package(
             name: "HTTPProxy",
             dependencies: [
                 "HTTPCore", "HTTPConcurrency", "HTTPServer", "HTTPClient", "HTTPTransport",
+                "WebSocket",
                 .product(name: "AemiProcess", package: "Aemi")
             ],
             path: "Sources/HTTPProxy"
@@ -548,7 +549,7 @@ let package = Package(
             name: "HTTPProxyTests",
             dependencies: [
                 "HTTPProxy", "HTTPServer", "HTTPClient", "HTTPCore", "HTTPConcurrency",
-                "HTTPTransport", "HTTPTLS", "HTTPTestSupport",
+                "HTTPTransport", "HTTPTLS", "HTTPTestSupport", "WebSocket", "HTTP2", "HPACK",
                 .product(name: "AemiProcess", package: "Aemi")
             ],
             path: "Tests/Server/HTTPProxyTests"

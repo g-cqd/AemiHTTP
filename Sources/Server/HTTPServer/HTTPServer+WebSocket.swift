@@ -319,6 +319,7 @@ extension HTTPServer {
     /// silently (audit finding 6).
     func handleHTTP2Tunnel(
         _ event: HTTP2Connection.Event,
+        connection: (any TransportConnection)? = nil,
         state: inout HTTP2ConnectionState,
         into continuation: any HTTP2WakeupSink
     ) async {
@@ -328,6 +329,34 @@ extension HTTPServer {
                 // ``resolveHTTP2Tunnel(_:protocol:following:)`` (audit R5-SEC1b).
                 let plan = state.plans.plan(for: streamID)
                 switch resolveHTTP2Tunnel(request, protocol: proto, following: plan) {
+                    case .failure(.noRoute):
+                        if proto == "websocket",
+                            let tunnelResponder = plan?.snapshot.tunnelResponder,
+                            tunnelResponder.supportsWebSocketTunneling
+                        {
+                            let (sanitized, context): (HTTPRequest, RequestContext) =
+                                if let connection {
+                                    RequestContext.ingress(
+                                        request,
+                                        over: connection,
+                                        matching: nil
+                                    )
+                                }
+                                else {
+                                    (request, RequestContext())
+                                }
+                            startHTTP2ProxyTunnel(
+                                streamID,
+                                request: sanitized,
+                                context: context,
+                                tunnelResponder: tunnelResponder,
+                                state: &state,
+                                into: continuation
+                            )
+                        }
+                        else {
+                            await refuseHTTP2Tunnel(streamID, .noRoute, state: &state)
+                        }
                     case .failure(let refusal):
                         await refuseHTTP2Tunnel(streamID, refusal, state: &state)
                     case .success(let handler):
@@ -451,10 +480,11 @@ extension HTTPServer {
         // Consumption-gated, exactly like a streaming-route body (audit F2): the peer may run at most
         // one `streamReceiveWindow` ahead of this tunnel's handler, and the window re-opens only as the
         // pump reports what it has processed.
-        let channel = makeHTTP2GatedChannel()
-        let signal = HTTP2ConsumptionSignal { continuation.enqueue(.consumed(streamID)) }
-        state.consumption[streamID] = signal
-        state.webSockets[streamID] = HTTP2WebSocketTunnel(channel: channel, signal: signal)
+        let (channel, signal) = registerHTTP2TunnelChannel(
+            streamID,
+            state: &state,
+            into: continuation
+        )
         // As on the request paths: an unstructured task so a peer RST_STREAM can stop a pump parked
         // inside the route's handler — somewhere abandoning the channel cannot reach (audit F6) — and
         // ``HTTP2StreamTasks/shutdown()`` owns the join (R5-P0d).

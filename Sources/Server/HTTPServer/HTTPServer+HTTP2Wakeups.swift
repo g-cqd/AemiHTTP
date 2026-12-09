@@ -106,6 +106,24 @@ extension HTTPServer {
                     sendDeadline: sendDeadline,
                     flushNow: flushNow
                 )
+            case .tunnelAccepted(let streamID, let response):
+                await applyTunnelAccepted(
+                    streamID,
+                    response: response,
+                    state: &state,
+                    connection: connection,
+                    sendDeadline: sendDeadline,
+                    flushNow: flushNow
+                )
+            case .tunnelRejected(let streamID, let response):
+                await applyTunnelRejected(
+                    streamID,
+                    response: response,
+                    state: &state,
+                    connection: connection,
+                    sendDeadline: sendDeadline,
+                    flushNow: flushNow
+                )
             case .tunnelOutbound(let streamID, let bytes):
                 await applyTunnelOutbound(
                     streamID,
@@ -384,6 +402,49 @@ extension HTTPServer {
             flushNow: flushNow,
             fatal: fatal
         )
+    }
+
+    private func applyTunnelAccepted(
+        _ streamID: HTTP2StreamID,
+        response: HTTPResponse,
+        state: inout HTTP2ConnectionState,
+        connection: any TransportConnection,
+        sendDeadline: IdleDeadline,
+        flushNow: Bool
+    ) async -> Bool {
+        let extensions = response.headerFields[.secWebSocketExtensions]
+        let subprotocol = HTTPFieldName("sec-websocket-protocol")
+            .flatMap { response.headerFields[$0] }
+        try? state.engine.acceptTunnel(
+            streamID,
+            secWebSocketExtensions: extensions,
+            secWebSocketProtocol: subprotocol
+        )
+        if flushNow {
+            return await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline)
+        }
+        return false
+    }
+
+    private func applyTunnelRejected(
+        _ streamID: HTTP2StreamID,
+        response: ServerResponse,
+        state: inout HTTP2ConnectionState,
+        connection: any TransportConnection,
+        sendDeadline: IdleDeadline,
+        flushNow: Bool
+    ) async -> Bool {
+        state.tasks.release(streamID)
+        state.webSockets.removeValue(forKey: streamID)
+        state.retire(streamID)
+        try? state.engine.respond(to: streamID, response.head, body: response.body)
+        await endHTTP2Stream(streamID, resettingWith: .noError, state: &state)
+        if flushNow || state.isDrained {
+            if await flushHTTP2(&state.engine, to: connection, deadline: sendDeadline) {
+                return true
+            }
+        }
+        return state.isDrained
     }
 
     private func applyTunnelOutbound(

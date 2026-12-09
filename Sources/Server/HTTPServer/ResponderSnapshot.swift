@@ -32,8 +32,12 @@ struct ResponderSnapshot: Sendable {
     /// The downcast happens here, at reload time, not per read.
     let resolver: (any RouteResolver)?
 
-    /// Whether this generation declares any WebSocket route — drives the Extended CONNECT
-    /// advertisement (RFC 8441 §3 / RFC 9220), which is settled once per connection at its preface.
+    /// Optional WebSocket byte-tunnel responder (unwrapped through middleware pipelines) for
+    /// reverse-proxy WebSocket tunneling (ADR 0020).
+    let tunnelResponder: (any WebSocketTunnelResponder)?
+
+    /// Whether this generation declares any WebSocket route or supports WebSocket tunneling —
+    /// drives the Extended CONNECT advertisement (RFC 8441 §3 / RFC 9220).
     let hasWebSocketRoutes: Bool
 
     /// A monotonic counter identifying this generation, incremented by every reload.
@@ -47,7 +51,12 @@ struct ResponderSnapshot: Sendable {
         self.responder = responder
         let resolver = responder as? (any RouteResolver)
         self.resolver = resolver
-        self.hasWebSocketRoutes = resolver?.hasWebSocketRoutes ?? false
+        let unwrapped =
+            (responder as? any PipelineIntrospectable)?.compiledPipeline.terminal ?? responder
+        let tunnel = unwrapped as? (any WebSocketTunnelResponder)
+        self.tunnelResponder = tunnel
+        self.hasWebSocketRoutes =
+            (resolver?.hasWebSocketRoutes ?? false) || (tunnel?.supportsWebSocketTunneling ?? false)
         self.generation = generation
     }
 }
