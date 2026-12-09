@@ -11,10 +11,7 @@
 //  Gated `#if canImport(CHTTPBoringSSLShims)` — runs only in the opt-in portable build (`HTTP_PORTABLE_TLS`).
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -143,41 +140,22 @@
             let echoed = AsyncEventProbe<[UInt8]>()
             DispatchQueue.global()
                 .async {
-                    let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
-                    guard descriptor >= 0,
-                        let context = SSL_CTX_new(TLS_client_method())
-                    else {
+                    let descriptor = PortableTLSLoopback.connectLoopback(port: port)
+                    guard descriptor >= 0 else {
                         echoed.record([])
                         return
                     }
-                    defer { SSL_CTX_free(context) }
-                    SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
-                    _ = CHTTPBoringSSLShims_set_client_alpn(context)
-                    guard let ssl = SSL_new(context) else {
-                        _ = close(descriptor)
-                        echoed.record([])
-                        return
-                    }
-                    defer {
-                        SSL_free(ssl)
-                        _ = close(descriptor)
-                    }
-                    SSL_set_fd(ssl, descriptor)
-                    guard SSL_connect(ssl) == 1 else {
+                    defer { _ = close(descriptor) }
+                    let client = PortableTLSLoopback.makeClient(descriptor: descriptor)
+                    guard client.connect() else {
                         echoed.record([])
                         return
                     }
                     if pauseAfterConnectMicroseconds > 0 {
                         usleep(pauseAfterConnectMicroseconds)
                     }
-                    _ = payload.withUnsafeBytes {
-                        SSL_write(ssl, $0.baseAddress, Int32($0.count))
-                    }
-                    var buffer = [UInt8](repeating: 0, count: 64)
-                    let count = buffer.withUnsafeMutableBytes {
-                        SSL_read(ssl, $0.baseAddress, Int32($0.count))
-                    }
-                    echoed.record(count > 0 ? Array(buffer.prefix(Int(count))) : [])
+                    _ = client.write(payload)
+                    echoed.record(client.read(upTo: 64))
                 }
 
             let received = await server.value

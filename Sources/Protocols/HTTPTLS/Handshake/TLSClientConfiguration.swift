@@ -42,6 +42,9 @@ public struct TLSClientConfiguration: Sendable {
     /// algorithms not yet parsed by `swift-certificates` (such as ML-DSA) can supply a custom
     /// ``TLSClientChainValidator`` here.
     public var serverChainValidator: (any TLSClientChainValidator)?
+    /// Optional client certificate + signing key presented when the server sends a
+    /// CertificateRequest (RFC 8446 §4.3.2 / §4.4.2 / §4.4.3 mutual TLS).
+    public var clientIdentity: (any TLSSynchronousIdentityProvider)?
     /// Appendix D.4 middlebox-compatibility mode: send an unprotected `change_cipher_spec`
     /// after `ClientHello1` and wrap `legacy_session_id` in 32 random octets.
     public var middleboxCompatibilityMode = true

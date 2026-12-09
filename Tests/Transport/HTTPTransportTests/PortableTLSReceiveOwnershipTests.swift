@@ -25,10 +25,7 @@
 //  shared resource) over CWE-367 (time-of-check time-of-use).
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -247,7 +244,7 @@
             private let loop: TLSEventLoop
             private let serverContext: PortableTLSServerContext
             private let clientDescriptor: Int32
-            private let client: (ssl: OpaquePointer, context: OpaquePointer)
+            private let client: PortableTLSLoopback.Client
             /// Joins the background client before ``tearDown()`` frees the `SSL` it is still using.
             private let finished = DispatchSemaphore(value: 0)
             private var startedClient = false
@@ -265,7 +262,7 @@
                     descriptor: pair.server,
                     loop: loop
                 )
-                client = try PortableTLSLoopback.makeClient(descriptor: pair.client)
+                client = PortableTLSLoopback.makeClient(descriptor: pair.client)
             }
 
             deinit {
@@ -284,32 +281,25 @@
                 pauseMicros: UInt32 = 0
             ) {
                 startedClient = true
-                // `SSL` access is confined to this one background closure, which is what makes the
-                // non-Sendable `OpaquePointer` safe to hand it — `nonisolated(unsafe)` states that.
-                nonisolated(unsafe) let ssl = client.ssl
+                let peer = client
                 let done = finished
                 DispatchQueue.global(qos: .userInitiated)
                     .async {
                         defer { done.signal() }
-                        guard SSL_connect(ssl) == 1 else {
+                        guard peer.connect() else {
                             return
                         }
                         var offset = 0
                         while offset < bytes.count {
                             let end = min(offset + max(1, pieceOctets), bytes.count)
-                            let piece = Array(bytes[offset ..< end])
-                            _ = piece.withUnsafeBytes {
-                                SSL_write(ssl, $0.baseAddress, Int32($0.count))
-                            }
+                            _ = peer.write(Array(bytes[offset ..< end]))
                             offset = end
                             if pauseMicros > 0 {
                                 usleep(pauseMicros)
                             }
                         }
                         if thenClose {
-                            // RFC 8446 §6.1: close_notify is what turns the server's next `SSL_read`
-                            // into a clean end of stream rather than an abrupt transport error.
-                            _ = SSL_shutdown(ssl)
+                            peer.shutdown()
                         }
                     }
             }
@@ -322,8 +312,6 @@
                     // long ago or the connection is already torn down under it.
                     _ = finished.wait(timeout: .now() + .seconds(10))
                 }
-                SSL_free(client.ssl)
-                SSL_CTX_free(client.context)
                 _ = close(clientDescriptor)
                 serverContext.release()
                 loop.stop()

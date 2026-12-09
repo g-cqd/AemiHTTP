@@ -12,10 +12,7 @@
 //  Gated `#if canImport(CHTTPBoringSSLShims)` — runs only in the opt-in portable build (`HTTP_PORTABLE_TLS`).
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -60,38 +57,24 @@
                 serverContext, descriptor: serverDescriptor, loop: loop
             )
 
-            // Client side: a raw libssl peer that handshakes, sends "ping", and records the echo it reads.
-            let clientContext = try #require(
-                SSL_CTX_new(TLS_client_method()))
-            // Trust the dev self-signed leaf (test only).
-            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
-            #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
-            // `SSL` access is confined to the single background closure below, so the non-Sendable
-            // `OpaquePointer` is safe to hand it — `nonisolated(unsafe)` states that invariant.
-            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
-            SSL_set_fd(clientSSL, clientDescriptor)
+            // Client side: an HTTPTLS peer that handshakes, sends "ping", and records the echo it reads.
+            let client = PortableTLSLoopback.makeClient(descriptor: clientDescriptor)
             let echoed = AsyncEventProbe<[UInt8]>()
+            let clientDone = AsyncEventProbe<Void>()
             DispatchQueue.global()
                 .async {
-                    guard SSL_connect(clientSSL) == 1 else {
+                    defer { clientDone.record(()) }
+                    guard client.connect() else {
                         return
                     }
                     let ping = [UInt8]("ping".utf8)
-                    _ = ping.withUnsafeBytes {
-                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
-                    }
-                    var buffer = [UInt8](repeating: 0, count: 64)
-                    let count = buffer.withUnsafeMutableBytes {
-                        SSL_read(clientSSL, $0.baseAddress, Int32($0.count))
-                    }
-                    if count > 0 {
-                        buffer.removeLast(buffer.count - Int(count))
-                        echoed.record(buffer)
+                    _ = client.write(ping)
+                    let reply = client.read(upTo: 64)
+                    if !reply.isEmpty {
+                        echoed.record(reply)
                     }
                 }
             defer {
-                SSL_free(clientSSL)
-                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 
@@ -105,6 +88,7 @@
             #expect(echoes.first == [UInt8]("ping".utf8))
             #expect(connection.isSecure)
             await connection.close()
+            _ = try? await clientDone.wait(forAtLeast: 1)
         }
 
         @Test(
@@ -137,21 +121,15 @@
             )
 
             // Client side: handshake, then go silent — the server's next receive parks indefinitely.
-            let clientContext = try #require(
-                SSL_CTX_new(TLS_client_method()))
-            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
-            #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
-            // `SSL` access is confined to the single background closure below (see the echo test).
-            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
-            SSL_set_fd(clientSSL, clientDescriptor)
+            let client = PortableTLSLoopback.makeClient(descriptor: clientDescriptor)
+            let clientDone = AsyncEventProbe<Void>()
             DispatchQueue.global()
                 .async {
-                    _ = SSL_connect(clientSSL)
+                    defer { clientDone.record(()) }
+                    _ = client.connect()
                     // Say nothing: the point is a receive parked behind an idle peer.
                 }
             defer {
-                SSL_free(clientSSL)
-                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 
@@ -175,6 +153,7 @@
             _ = try await unblocked.wait(forAtLeast: 1)
             await joiner.value
             await connection.close()
+            _ = try? await clientDone.wait(forAtLeast: 1)
         }
     }
 

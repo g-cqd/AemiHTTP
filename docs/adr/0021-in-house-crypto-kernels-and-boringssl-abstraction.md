@@ -18,9 +18,10 @@
 2. **Adopt `AemiMLKEM` and `AemiAEAD` directly in `HTTPTLS` and `HTTPQUIC`:**
    - `TLSKeyExchange` runs `ML-KEM-768` unconditionally on macOS 15+ and Linux through `AemiMLKEM`.
    - `TLSRecordProtector` and `QUICPacketProtection` run all TLS 1.3 and QUIC AEAD plus QUIC header protection through pre-expanded `AemiAEAD` keys; `_CryptoExtras` is removed from `HTTPQUIC`.
-3. **Isolate remaining BoringSSL usage:**
-   - The legacy OpenSSL/BoringSSL transport shim (`CHTTPBoringSSLShims`, `OpenSSLTLS.swift`, `BoringSSLServerContext.swift`, `BoringSSLChainValidator.swift`) remains strictly quarantined behind `HTTP_PORTABLE_TLS` / `PortableTLS` and is not imported by `HTTPTLS` or `HTTPQUIC`.
-   - Remaining `swift-crypto` touchpoints in `HTTPTLS` are limited to SHA-2/HKDF, classical ECDHE/ECDSA/Ed25519, and opt-in RSA (`HTTPTLSRSA`), forming the explicit seam for complete BoringSSL retirement.
+3. **Retire `Vendor/CHTTPBoringSSL` (`16 MB`) completely:**
+   - Removed `Vendor/CHTTPBoringSSL`, `scripts/vendor-boringssl.sh`, the legacy `HTTP_BORINGSSL_TLS` engine, and all five BoringSSL shim files (`OpenSSLTLS.swift`, `BoringSSLServerContext.swift`, `BoringSSLChainValidator.swift`, `PortableTLSEngine.swift`, `TLSFailureEvidence.swift`).
+   - Replaced `BoringSSLChainValidator` with `X509ChainValidator` backed by `HTTPTLS.TLSX509ChainValidator` (`swift-certificates`), added RFC 8446 §4.4.2/§4.4.3 client-certificate mTLS support (`clientIdentity`) to `HTTPTLS.TLSClientConnection`, and migrated all `PortableTLS` transport suites to run directly against `HTTPTLS`.
+   - Remaining `swift-crypto` touchpoints in `HTTPTLS` are limited to SHA-2/HKDF, classical ECDHE/ECDSA/Ed25519, and opt-in RSA (`HTTPTLSRSA`).
 4. **Formal proofs and differential testing:**
    - `Aemi/Scripts/prove-crypto-kernels.py` proves 7 algebraic, SIMD-equivalence, overflow-freedom, and constant-time invariants via Z3 SMT (`UNSAT`) and GF(2)-bilinear basis completeness over all 2^256 GHASH pairs.
    - `docs/formal/tls13_handshake_proof.py` proves 8 inductive and bit-vector RFC 8446 invariants for `TLSServerHandshakeState`, `TLSClientHandshakeState`, and `TLSRecordProtector` via Z3 SMT.

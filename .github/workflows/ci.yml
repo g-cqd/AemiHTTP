@@ -161,7 +161,7 @@ jobs:
   # ---------------------------------------------------------------------------
   # Optional-feature manifest paths the DEFAULT graph never compiles, so a regression in them is
   # otherwise invisible until a downstream first opts in: the portable libssl-over-POSIX TLS backbone
-  # (HTTP_PORTABLE_TLS — C++ interop + the vendored BoringSSL build). It is the most fragile manifest
+  # (HTTP_PORTABLE_TLS — pure-Swift HTTPTLS portable engine). It is the most fragile manifest
   # branch; build it under warnings-as-errors so a manifest or shim break is caught here. (The TLS
   # backbone has no CI lane at all. Running the gated suites is a follow-up.)
   # ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup · Install Swift
         uses: ./.github/actions/swift
-      - name: Build — portable libssl TLS (HTTP_PORTABLE_TLS)
+      - name: Build — portable HTTPTLS (HTTP_PORTABLE_TLS)
         env:
           HTTP_PORTABLE_TLS: "1"
         run: swift build --scratch-path "$SCRATCH/opt-tls"

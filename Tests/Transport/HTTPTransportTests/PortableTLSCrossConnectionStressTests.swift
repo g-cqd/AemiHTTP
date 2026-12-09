@@ -29,10 +29,7 @@
 //  Gated `#if canImport(CHTTPBoringSSLShims)` — the opt-in portable build (`HTTP_PORTABLE_TLS`).
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -212,41 +209,16 @@
             /// `certificate_required` alert (§4.4.2.4). A failed `connect(2)` never spoke TLS at all
             /// and counts for nothing.
             private static func oneCertificatelessHandshake(port: UInt16) -> Bool {
-                let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
+                let descriptor = PortableTLSLoopback.connectLoopback(port: port)
                 guard descriptor >= 0 else {
                     return false
                 }
                 defer { _ = close(descriptor) }
-                // Bound the alert wait: on rejection the alert arrives in microseconds; the timeout
-                // only matters if the server misbehaves by accepting, which the read then exposes.
-                var patience = timeval(tv_sec: 2, tv_usec: 0)
-                _ = setsockopt(
-                    descriptor,
-                    SOL_SOCKET,
-                    SO_RCVTIMEO,
-                    &patience,
-                    socklen_t(MemoryLayout<timeval>.size)
-                )
-                guard let context = SSL_CTX_new(TLS_client_method())
-                else {
-                    return false
-                }
-                defer { SSL_CTX_free(context) }
-                SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
-                _ = CHTTPBoringSSLShims_set_client_alpn(context)
-                guard let ssl = SSL_new(context) else {
-                    return false
-                }
-                defer { SSL_free(ssl) }
-                SSL_set_fd(ssl, descriptor)
-                guard SSL_connect(ssl) == 1 else {
+                let client = PortableTLSLoopback.makeClient(descriptor: descriptor)
+                guard client.connect() else {
                     return true  // refused before the client even finished its flight
                 }
-                var probe: UInt8 = 0
-                let outcome = withUnsafeMutableBytes(of: &probe) { raw in
-                    SSL_read(ssl, raw.baseAddress, 1)
-                }
-                return outcome <= 0  // the alert; app data would mean the server accepted
+                return client.read(upTo: 1).isEmpty  // alert/EOF; app data would mean accepted
             }
 
             /// Stops the client relays and joins them; safe to call more than once.
@@ -276,7 +248,7 @@
             private let loop: TLSEventLoop
             private let serverContext: PortableTLSServerContext
             private let clientDescriptor: Int32
-            private let client: (ssl: OpaquePointer, context: OpaquePointer)
+            private let client: PortableTLSLoopback.Client
             private let finished = DispatchSemaphore(value: 0)
             private var startedClient = false
 
@@ -293,7 +265,7 @@
                     descriptor: pair.server,
                     loop: loop
                 )
-                client = try PortableTLSLoopback.makeClient(descriptor: pair.client)
+                client = PortableTLSLoopback.makeClient(descriptor: pair.client)
             }
 
             deinit {
@@ -303,27 +275,24 @@
             /// Handshakes on a background thread, dribbles `bytes`, then sends close_notify.
             func startClient(writing bytes: [UInt8], pieceOctets: Int, pauseMicros: UInt32) {
                 startedClient = true
-                nonisolated(unsafe) let ssl = client.ssl
+                let peer = client
                 let done = finished
                 DispatchQueue.global(qos: .userInitiated)
                     .async {
                         defer { done.signal() }
-                        guard SSL_connect(ssl) == 1 else {
+                        guard peer.connect() else {
                             return
                         }
                         var offset = 0
                         while offset < bytes.count {
                             let end = min(offset + max(1, pieceOctets), bytes.count)
-                            let piece = Array(bytes[offset ..< end])
-                            _ = piece.withUnsafeBytes {
-                                SSL_write(ssl, $0.baseAddress, Int32($0.count))
-                            }
+                            _ = peer.write(Array(bytes[offset ..< end]))
                             offset = end
                             if pauseMicros > 0 {
                                 usleep(pauseMicros)
                             }
                         }
-                        _ = SSL_shutdown(ssl)
+                        peer.shutdown()
                     }
             }
 
@@ -332,8 +301,6 @@
                 if startedClient {
                     _ = finished.wait(timeout: .now() + .seconds(10))
                 }
-                SSL_free(client.ssl)
-                SSL_CTX_free(client.context)
                 _ = close(clientDescriptor)
                 serverContext.release()
                 loop.stop()

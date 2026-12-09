@@ -47,6 +47,8 @@ public struct TLSClientConnection: Sendable {
         (suite: TLSCipherSuite, client: SymmetricKey, server: SymmetricKey)?
     var usedHelloRetry = false
     var serverRequestedClientCertificate = false
+    /// The server's presented certificate chain, leaf first, DER-encoded.
+    public var peerCertificateChainDER: [[UInt8]] { serverCertificateChain }
     var serverCertificateChain: [[UInt8]] = []
     var serverHandshakeSecret: SymmetricKey?
     var clientHandshakeSecret: SymmetricKey?

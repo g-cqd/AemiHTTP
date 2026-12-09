@@ -12,10 +12,9 @@
 //  Gated `#if canImport(CHTTPBoringSSLShims)` — runs only in the opt-in portable build (`HTTP_PORTABLE_TLS`).
 //
 
-#if canImport(CHTTPBoringSSLShims)
+#if HTTP_PORTABLE_TLS_SWIFT
 
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+    import HTTPTLS
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -58,7 +57,7 @@
             "a verifyPeer pin rejects a disallowed certificate under required auth",
             .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)))
         func requiredHonorsVerifyPeerRejection() async throws {
-            let identity = try DevTLSIdentity.selfSigned(commonName: "portable-unpinned")
+            let identity = try PortableTLSLoopback.devTLS(commonName: "portable-unpinned")
             let transport = try Self.transport(clientAuth: .required) { _ in false }
             try await Self.expectNoConnection(from: transport, identity: identity)
         }
@@ -129,7 +128,7 @@
             "a verifyPeer pin rejects a disallowed certificate under optional auth",
             .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)))
         func optionalHonorsVerifyPeerRejection() async throws {
-            let identity = try DevTLSIdentity.selfSigned(commonName: "portable-optional-unpinned")
+            let identity = try PortableTLSLoopback.devTLS(commonName: "portable-optional-unpinned")
             let transport = try Self.transport(clientAuth: .optional) { _ in false }
             try await Self.expectNoConnection(from: transport, identity: identity)
         }
@@ -160,7 +159,7 @@
             commonName: String,
             verifyPeer: (@Sendable ([[UInt8]]) -> Bool)? = nil
         ) async throws {
-            let clientIdentity = try DevTLSIdentity.selfSigned(commonName: commonName)
+            let clientIdentity = try PortableTLSLoopback.devTLS(commonName: commonName)
             let transport = try transport(clientAuth: clientAuth, verifyPeer: verifyPeer)
             let connections = try await transport.start()
             let port = transport.boundPort
@@ -217,36 +216,22 @@
         private static func connect(port: UInt16, identity: TransportTLS?) {
             DispatchQueue.global()
                 .async {
-                    let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
-                    guard descriptor >= 0,
-                        let context = SSL_CTX_new(TLS_client_method())
-                    else {
+                    let descriptor = PortableTLSLoopback.connectLoopback(port: port)
+                    guard descriptor >= 0 else {
                         return
                     }
-                    defer { SSL_CTX_free(context) }
-                    // Trust the dev self-signed server certificate (test only).
-                    SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
-                    _ = CHTTPBoringSSLShims_set_client_alpn(context)
-                    if let identity {
-                        _ = identity.pkcs12.withUnsafeBufferPointer { buffer in
-                            CHTTPBoringSSLShims_use_pkcs12(
-                                context,
-                                buffer.baseAddress,
-                                Int32(buffer.count),
-                                identity.passphrase
-                            )
-                        }
+                    defer { _ = close(descriptor) }
+                    var clientIdentity: (any TLSSynchronousIdentityProvider)?
+                    if let pem = identity?.pemIdentity {
+                        clientIdentity = try? PortableTLSLoopback.makeClientIdentity(
+                            certificatePEM: pem.certificateChainPEM,
+                            privateKeyPEM: pem.privateKeyPEM
+                        )
                     }
-                    guard let ssl = SSL_new(context) else {
-                        _ = close(descriptor)
-                        return
-                    }
-                    defer {
-                        SSL_free(ssl)
-                        _ = close(descriptor)
-                    }
-                    SSL_set_fd(ssl, descriptor)
-                    _ = SSL_connect(ssl)
+                    let client = PortableTLSLoopback.makeClient(
+                        descriptor: descriptor, clientIdentity: clientIdentity
+                    )
+                    _ = client.connect()
                     // Hold the connection briefly so the server captures the subject before teardown.
                     usleep(200_000)
                 }

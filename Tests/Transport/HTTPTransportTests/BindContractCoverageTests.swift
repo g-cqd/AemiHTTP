@@ -70,7 +70,7 @@ struct BindContractCoverageTests {
         }
         #if canImport(Glibc)
             #expect(BindContractBackbone.posixEpoll.platformSkipReason == nil)
-            #if canImport(CHTTPBoringSSLShims)
+            #if HTTP_PORTABLE_TLS_SWIFT
                 // Linux, portable build: epoll and portableTLS run; the six Darwin columns skip.
                 #expect(
                     skipped.count == 6,
@@ -87,7 +87,7 @@ struct BindContractCoverageTests {
             #endif
         #else
             #expect(BindContractBackbone.posixEpoll.platformSkipReason != nil)
-            #if canImport(CHTTPBoringSSLShims)
+            #if HTTP_PORTABLE_TLS_SWIFT
                 // macOS, portable build: every column but epoll runs, portableTLS included.
                 #expect(
                     skipped.count == 1,

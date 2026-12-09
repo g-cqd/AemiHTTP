@@ -19,7 +19,7 @@ import Testing
 // leg builds with the shims and runs these; the default Linux legs correctly skip them.
 // On the HTTPTLS-engined portable build (HTTP_PORTABLE_TLS) the library's BoringSSL half is
 // absent, so off-Darwin (no Security) the seam itself is compiled out — mirror that exactly.
-#if canImport(Security) || (canImport(CHTTPBoringSSLShims) && !HTTP_PORTABLE_TLS_SWIFT)
+#if canImport(Security) || HTTP_PORTABLE_TLS_SWIFT
 
     @Suite("G3 — trust-roots verifyPeer seam (RFC 5280 §6 path validation)")
     struct TrustRootsValidatorTests {

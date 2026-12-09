@@ -44,7 +44,7 @@
 //  via BSD kqueue / Linux epoll.
 //
 
-#if canImport(CHTTPBoringSSLShims) || HTTP_PORTABLE_TLS_SWIFT
+#if HTTP_PORTABLE_TLS_SWIFT
 
     #if canImport(Darwin)
         internal import Darwin

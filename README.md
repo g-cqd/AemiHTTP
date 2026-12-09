@@ -62,7 +62,7 @@ Reset CVE-2023-44487, CONTINUATION flood CVE-2024-27316, request smuggling, deco
 | Platform | HTTP/1.1 | HTTP/2 | WebSocket | HTTP/3 | TLS | Compression (out) |
 |---|:--:|:--:|:--:|:--:|---|---|
 | macOS 15+ / iOS 18+ | ✅ | ✅ | ✅ | ✅ | Network.framework / `HTTPTLS` | br · zstd · gzip |
-| Linux (glibc · x86-64 / arm64) | ✅ | ✅ | ✅ | ✅ | `HTTPTLS` / BoringSSL† | zstd · gzip · br† |
+| Linux (glibc · x86-64 / arm64) | ✅ | ✅ | ✅ | ✅ | `HTTPTLS` (`AemiMLKEM` + `AemiAEAD`) | zstd · gzip · br† |
 
 The sans-I/O engines (h1/h2/h3, HPACK/QPACK, WebSocket) are pure Swift and identical on every platform;
 only the I/O floor differs — Network.framework / kqueue on Apple, an `epoll` backbone on Linux. The full

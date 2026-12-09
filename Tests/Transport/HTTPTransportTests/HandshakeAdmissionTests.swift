@@ -9,14 +9,14 @@
 //  though nothing has been yielded to the server. Charging after the handshake (or, as before, inside
 //  the server's serve task) would leave that peer entirely unaccounted for.
 //
-//  Gated `#if canImport(CHTTPBoringSSLShims)` — runs only in the opt-in portable build
+//  Gated `#if HTTP_PORTABLE_TLS_SWIFT` — runs only in the opt-in portable build
 //  (`HTTP_PORTABLE_TLS`).
 //
 //  Standards: TLS 1.3 (RFC 8446) over TCP (RFC 9293); a resource-exhaustion defense in the spirit of
 //  RFC 9110 §15.5.30 (429) — CWE-770, CWE-400.
 //
 
-#if canImport(CHTTPBoringSSLShims)
+#if HTTP_PORTABLE_TLS_SWIFT
 
     #if canImport(Darwin)
         internal import Darwin

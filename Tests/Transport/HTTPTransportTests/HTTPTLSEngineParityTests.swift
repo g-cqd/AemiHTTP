@@ -21,7 +21,6 @@
 
 #if HTTP_PORTABLE_TLS_SWIFT
 
-    internal import CHTTPBoringSSL
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -153,19 +152,16 @@
             )
             #expect(connection.receiveScratchBytes == 0)
 
-            let client = try PortableTLSLoopback.makeClient(descriptor: pair.client)
+            let client = PortableTLSLoopback.makeClient(descriptor: pair.client)
             let head = Array("GET / HTTP/1.1\r\nHost: example.test\r\n\r\n".utf8)
             let finished = AsyncEventProbe<Void>()
-            nonisolated(unsafe) let clientSSL = client.ssl
             DispatchQueue.global()
                 .async {
                     defer { finished.record(()) }
-                    guard SSL_connect(clientSSL) == 1 else {
+                    guard client.connect() else {
                         return
                     }
-                    _ = head.withUnsafeBytes {
-                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
-                    }
+                    _ = client.write(head)
                 }
             try await connection.performHandshake()
             var buffer: [UInt8] = []
@@ -183,8 +179,6 @@
             #expect(connection.ciphertextScratchBytes < 16_384)
             await connection.close()
             _ = try await finished.wait(forAtLeast: 1)
-            SSL_free(client.ssl)
-            SSL_CTX_free(client.context)
             _ = close(pair.client)
         }
     }

@@ -20,10 +20,7 @@
 //  a shared resource); CWE-663 (reentrant use of a non-reentrant `SSL`).
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -80,17 +77,8 @@
             // A pattern rather than a constant fill: a splice that happens to preserve the length is
             // still detectable, which a run of identical octets would hide.
             let payload = (0 ..< Self.payloadOctets).map { UInt8(($0 &* 31 &+ 7) & 0xFF) }
-            let clientContext = try #require(
-                SSL_CTX_new(TLS_client_method()))
-            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
-            #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
-            // `SSL` access is confined to the single background closure below, so the non-Sendable
-            // `OpaquePointer` is safe to hand it — `nonisolated(unsafe)` states that invariant.
-            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
-            SSL_set_fd(clientSSL, clientDescriptor)
+            let client = PortableTLSLoopback.makeClient(descriptor: clientDescriptor)
             defer {
-                SSL_free(clientSSL)
-                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 
@@ -99,18 +87,12 @@
             let probe = (0 ..< Self.probeOctets).map { UInt8(($0 &* 13 &+ 3) & 0xFF) }
             DispatchQueue.global()
                 .async {
-                    guard SSL_connect(clientSSL) == 1 else {
+                    guard client.connect() else {
                         return
                     }
-                    // Stay silent long enough for the server's send to fill the socket and park with
-                    // ciphertext staged. The wait sequences a SETUP step, not an assertion: the parks
-                    // themselves are forced by the shrunk buffers, so a slower host waits longer and
-                    // still observes the same interleaving.
                     usleep(300_000)
-                    _ = probe.withUnsafeBytes {
-                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
-                    }
-                    readBack.record(Self.drain(clientSSL, upTo: want))
+                    _ = client.write(probe)
+                    readBack.record(client.drain(upTo: want))
                 }
 
             try await connection.performHandshake()
@@ -152,24 +134,16 @@
                 loop: loop
             )
 
-            let clientContext = try #require(
-                SSL_CTX_new(TLS_client_method()))
-            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
-            #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
-            // Confined to the background closure below, as in the test above.
-            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
-            SSL_set_fd(clientSSL, clientDescriptor)
+            let client = PortableTLSLoopback.makeClient(descriptor: clientDescriptor)
             let probe = Array("interleave".utf8)
             let echoed = AsyncEventProbe<[UInt8]>()
             DispatchQueue.global()
                 .async {
-                    guard SSL_connect(clientSSL) == 1 else {
+                    guard client.connect() else {
                         return echoed.record([])
                     }
-                    _ = probe.withUnsafeBytes {
-                        SSL_write(clientSSL, $0.baseAddress, Int32($0.count))
-                    }
-                    echoed.record(Self.drain(clientSSL, upTo: probe.count))
+                    _ = client.write(probe)
+                    echoed.record(client.drain(upTo: probe.count))
                 }
 
             try await connection.performHandshake()
@@ -186,8 +160,6 @@
             let echoes = try await echoed.wait(forAtLeast: 1)
             #expect(echoes.first == probe)
             await connection.close()
-            SSL_free(clientSSL)
-            SSL_CTX_free(clientContext)
             _ = close(clientDescriptor)
         }
 
@@ -209,32 +181,19 @@
                 loop: loop
             )
 
-            let clientContext = try #require(
-                SSL_CTX_new(TLS_client_method()))
-            SSL_CTX_set_verify(clientContext, SSL_VERIFY_NONE, nil)
-            #expect(CHTTPBoringSSLShims_set_client_alpn(clientContext) == 0)
-            nonisolated(unsafe) let clientSSL = try #require(SSL_new(clientContext))
-            SSL_set_fd(clientSSL, clientDescriptor)
+            let client = PortableTLSLoopback.makeClient(descriptor: clientDescriptor)
             defer {
-                SSL_free(clientSSL)
-                SSL_CTX_free(clientContext)
                 _ = close(clientDescriptor)
             }
 
-            // Every byte value occurs equally often. Concurrent reads may complete in any order, so
-            // compare multisets; a scratch overwrite appears as one duplicated value and one missing
-            // value without relying on task scheduling order.
             let payload = (0 ..< 8_192).map(UInt8.init(truncatingIfNeeded:))
             let written = AsyncEventProbe<Int>()
             DispatchQueue.global(qos: .userInitiated)
                 .async {
-                    guard SSL_connect(clientSSL) == 1 else {
+                    guard client.connect() else {
                         return written.record(-1)
                     }
-                    let count = payload.withUnsafeBytes {
-                        Int(SSL_write(clientSSL, $0.baseAddress, Int32($0.count)))
-                    }
-                    written.record(count)
+                    written.record(client.write(payload))
                 }
 
             try await connection.performHandshake()
@@ -277,12 +236,6 @@
             loop: TLSEventLoop
         ) throws -> PortableTLSConnection {
             try PortableTLSLoopback.makeConnection(context, descriptor: descriptor, loop: loop)
-        }
-
-        /// Reads up to `limit` plaintext octets from a blocking client `SSL`, stopping early on any
-        /// non-positive result — which is how a corrupted record stream surfaces here.
-        private static func drain(_ ssl: OpaquePointer, upTo limit: Int) -> [UInt8] {
-            PortableTLSLoopback.drain(ssl, upTo: limit)
         }
 
         private static func histogram(_ bytes: [UInt8]) -> [Int] {

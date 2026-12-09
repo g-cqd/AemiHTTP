@@ -29,10 +29,7 @@
 //  proper synchronization).
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -194,7 +191,7 @@
             private let loop: TLSEventLoop
             private let serverContext: PortableTLSServerContext
             private let clientDescriptor: Int32
-            private let peer: (ssl: OpaquePointer, context: OpaquePointer)
+            private let peer: PortableTLSLoopback.Client
             private let bodyURL: URL
             /// Held closed until the test has established the contended state it asserts on.
             private let release = DispatchSemaphore(value: 0)
@@ -215,7 +212,7 @@
                     descriptor: pair.server,
                     loop: loop
                 )
-                peer = try PortableTLSLoopback.makeClient(descriptor: pair.client)
+                peer = PortableTLSLoopback.makeClient(descriptor: pair.client)
                 let name = "portable-tls-sendfile-\(UInt32.random(in: 0 ... .max))"
                 bodyURL = FileManager.default.temporaryDirectory.appendingPathComponent(name)
                 try Data(body).write(to: bodyURL)
@@ -237,20 +234,18 @@
             /// held when the test looks.
             func startPeer(expecting octets: Int) {
                 startedPeer = true
-                // `SSL` access is confined to this one background closure, which is what makes the
-                // non-Sendable `OpaquePointer` safe to hand it — `nonisolated(unsafe)` states that.
-                nonisolated(unsafe) let ssl = peer.ssl
+                let client = peer
                 let gate = release
                 let done = finished
                 let sink = delivered
                 DispatchQueue.global(qos: .userInitiated)
                     .async {
                         defer { done.signal() }
-                        guard SSL_connect(ssl) == 1 else {
+                        guard client.connect() else {
                             return sink.record([])
                         }
                         gate.wait()
-                        sink.record(PortableTLSLoopback.drain(ssl, upTo: octets))
+                        sink.record(client.drain(upTo: octets))
                     }
             }
 
@@ -272,8 +267,6 @@
                     _ = close(bodyDescriptor)
                 }
                 try? FileManager.default.removeItem(at: bodyURL)
-                SSL_free(peer.ssl)
-                SSL_CTX_free(peer.context)
                 _ = close(clientDescriptor)
                 serverContext.release()
                 loop.stop()

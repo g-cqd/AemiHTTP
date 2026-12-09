@@ -92,10 +92,10 @@ enum BindContractBackbone: String, Sendable, CaseIterable, CustomTestStringConve
     /// is what tells a reader of one run which parts it did not see.
     var platformSkipReason: String? {
         if self == .portableTLS {
-            #if canImport(CHTTPBoringSSLShims)
+            #if HTTP_PORTABLE_TLS_SWIFT
                 return nil  // the trait is on; this column runs, on macOS and Linux alike
             #else
-                return "PortableTLS is `#if canImport(CHTTPBoringSSLShims)`; this column runs only "
+                return "PortableTLS is `#if HTTP_PORTABLE_TLS_SWIFT`; this column runs only "
                     + "in the opt-in portable build (HTTP_PORTABLE_TLS=1), on both platforms"
             #endif
         }

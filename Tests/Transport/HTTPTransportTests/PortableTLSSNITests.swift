@@ -11,10 +11,7 @@
 //  Gated `#if canImport(CHTTPBoringSSLShims)` — runs only in the opt-in portable build (`HTTP_PORTABLE_TLS`).
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -91,31 +88,18 @@
         }
 
         private static func handshakeLeafCN(port: UInt16, serverName: String?) -> String? {
-            let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
-            guard descriptor >= 0,
-                let context = SSL_CTX_new(TLS_client_method())
-            else {
+            let descriptor = PortableTLSLoopback.connectLoopback(port: port)
+            guard descriptor >= 0 else {
                 return nil
             }
-            defer { SSL_CTX_free(context) }
-            SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
-            guard let ssl = SSL_new(context) else {
-                _ = close(descriptor)
+            defer { _ = close(descriptor) }
+            let client = PortableTLSLoopback.makeClient(
+                descriptor: descriptor, serverName: serverName
+            )
+            guard client.connect() else {
                 return nil
             }
-            defer {
-                SSL_free(ssl)
-                _ = close(descriptor)
-            }
-            SSL_set_fd(ssl, descriptor)
-            if let serverName {
-                serverName.withCString { CHTTPBoringSSLShims_set_sni(ssl, $0) }
-            }
-            guard SSL_connect(ssl) == 1 else {
-                return nil
-            }
-            // The server leaf the SNI selection handed this client (the oracle's own reading).
-            return PortableTLSLoopback.peerSubject(of: ssl)
+            return client.peerSubject()
         }
     }
 

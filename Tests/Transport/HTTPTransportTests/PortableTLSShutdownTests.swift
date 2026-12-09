@@ -32,10 +32,7 @@
 //  (improper resource shutdown or release).
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -143,23 +140,13 @@
         /// second `SO_RCVTIMEO`/`SO_SNDTIMEO` (POSIX.1-2017), so a listener that never answers fails
         /// the cycle rather than parking a cooperative-pool thread for the suite's lifetime.
         private static func handshake(port: UInt16) -> Bool {
-            let descriptor = CHTTPBoringSSLShims_connect_loopback(port)
+            let descriptor = PortableTLSLoopback.connectLoopback(port: port)
             guard descriptor >= 0 else {
                 return false
             }
             defer { _ = close(descriptor) }
-            var deadline = timeval(tv_sec: 5, tv_usec: 0)
-            let size = socklen_t(MemoryLayout<timeval>.size)
-            _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &deadline, size)
-            _ = setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &deadline, size)
-            guard let client = try? PortableTLSLoopback.makeClient(descriptor: descriptor) else {
-                return false
-            }
-            defer {
-                SSL_free(client.ssl)
-                SSL_CTX_free(client.context)
-            }
-            return SSL_connect(client.ssl) == 1
+            let client = PortableTLSLoopback.makeClient(descriptor: descriptor)
+            return client.connect()
         }
     }
 

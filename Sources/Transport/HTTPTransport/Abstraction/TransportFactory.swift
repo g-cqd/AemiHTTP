@@ -111,7 +111,7 @@ public enum TransportFactory {
         _ configuration: TransportConfiguration,
         taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
-        #if canImport(CHTTPBoringSSLShims) || HTTP_PORTABLE_TLS_SWIFT
+        #if HTTP_PORTABLE_TLS_SWIFT
             return PortableTLSTransport(configuration: configuration, taskProvider: taskProvider)
         #else
             throw .unsupported(

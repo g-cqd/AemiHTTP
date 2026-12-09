@@ -8,7 +8,7 @@
 //  connection ALPN and peer subject so scenarios can assert the server-side view too.
 //
 
-#if canImport(CHTTPBoringSSLShims) || HTTP_PORTABLE_TLS_SWIFT
+#if HTTP_PORTABLE_TLS_SWIFT
 
     #if canImport(Darwin)
         internal import Darwin

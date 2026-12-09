@@ -18,7 +18,7 @@
 //  §4.6.3 KeyUpdate; ALPN (RFC 7301); SNI (RFC 6066 §3).
 //
 
-#if canImport(CHTTPBoringSSLShims) || HTTP_PORTABLE_TLS_SWIFT
+#if HTTP_PORTABLE_TLS_SWIFT
 
     #if canImport(Darwin)
         internal import Darwin

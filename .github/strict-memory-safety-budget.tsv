@@ -25,6 +25,6 @@ HTTPClient	0	1
 HTTPQUIC	0	2
 HTTPServer	0	3
 HTTPTestSupport	0	2
-HTTPTransport	0	10
+HTTPTransport	0	8
 HTTPZstd	0	4
 ah	0	1

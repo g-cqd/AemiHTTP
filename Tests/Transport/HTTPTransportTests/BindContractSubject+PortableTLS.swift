@@ -17,10 +17,7 @@
 //  IPv4 RFC 791 / IPv6 RFC 4291 literals.
 //
 
-#if canImport(CHTTPBoringSSLShims)
-
-    internal import CHTTPBoringSSL
-    internal import CHTTPBoringSSLShims
+#if HTTP_PORTABLE_TLS_SWIFT
     #if canImport(Darwin)
         internal import Darwin
     #elseif canImport(Glibc)
@@ -62,24 +59,15 @@
             }
             defer { _ = close(descriptor) }
             setDeadline(descriptor)
-            guard let client = try? PortableTLSLoopback.makeClient(descriptor: descriptor) else {
-                return false
-            }
-            defer {
-                SSL_free(client.ssl)
-                SSL_CTX_free(client.context)
-            }
-            guard SSL_connect(client.ssl) == 1 else {
+            let client = PortableTLSLoopback.makeClient(descriptor: descriptor)
+            guard client.connect() else {
                 return false
             }
             let payload = [UInt8]("ping".utf8)
-            let wrote = payload.withUnsafeBytes { raw in
-                SSL_write(client.ssl, raw.baseAddress, Int32(raw.count))
-            }
-            guard wrote == Int32(payload.count) else {
+            guard client.write(payload) == payload.count else {
                 return false
             }
-            let echoed = PortableTLSLoopback.drain(client.ssl, upTo: payload.count)
+            let echoed = client.drain(upTo: payload.count)
             return echoed == payload
         }
     }

@@ -134,7 +134,8 @@ extension TLSClientConnection {
             serverName: configuration.serverName,
             resumed: resumed,
             usedHelloRetry: usedHelloRetry,
-            clientCertificateChainDER: [],
+            clientCertificateChainDER: serverRequestedClientCertificate
+                ? (configuration.clientIdentity?.certificateChainDER ?? []) : [],
             peerRecordSizeLimit: peerRecordSizeLimit
         )
         negotiated = parameters
@@ -152,9 +153,35 @@ extension TLSClientConnection {
     ) throws(TLSHandshakeError) {
         var flight: [UInt8] = []
         if serverRequestedClientCertificate {
-            let empty = TLSCertificateCodec.certificate(chainDER: [])
-            transcript?.append(empty)
-            flight.append(contentsOf: empty)
+            if let identity = configuration.clientIdentity {
+                let cert = TLSCertificateCodec.certificate(chainDER: identity.certificateChainDER)
+                transcript?.append(cert)
+                flight.append(contentsOf: cert)
+                let content = TLSCertificateVerify.signedContent(
+                    context: TLSCertificateVerify.clientContext,
+                    transcriptHash: transcript?.currentHash ?? []
+                )
+                let signature: TLSSignature
+                do {
+                    signature = try identity.signatureSynchronously(
+                        over: content, algorithms: configuration.signatureSchemes
+                    )
+                }
+                catch {
+                    throw .internalError("client CertificateVerify signing failed: \(error)")
+                }
+                let verify = TLSCertificateVerify(
+                    scheme: signature.scheme, signature: signature.bytes
+                )
+                .encoded()
+                transcript?.append(verify)
+                flight.append(contentsOf: verify)
+            }
+            else {
+                let empty = TLSCertificateCodec.certificate(chainDER: [])
+                transcript?.append(empty)
+                flight.append(contentsOf: empty)
+            }
         }
         let verifyData = ladder.finishedVerifyData(
             trafficSecret: clientSecret,

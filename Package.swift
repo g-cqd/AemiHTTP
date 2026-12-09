@@ -598,37 +598,14 @@ for target in package.targets where !nonSwiftTargets.contains(target.name) {
 }
 
 let httpTLSPortableEngine = Context.environment["HTTP_PORTABLE_TLS"] != nil
-let boringSSLPortableEngine = Context.environment["HTTP_BORINGSSL_TLS"] != nil
 
-if httpTLSPortableEngine, boringSSLPortableEngine {
-    fatalError(
-        "HTTP_PORTABLE_TLS (HTTPTLS engine) and HTTP_BORINGSSL_TLS (legacy A/B engine) are "
-            + "mutually exclusive - set exactly one."
-    )
-}
 if httpTLSPortableEngine {
-    for target in package.targets where target.name == "HTTPTransport" {
-        target.dependencies.append("HTTPTLSRSA")
-        target.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))
-    }
     for target in package.targets
     where ["HTTPTransport", "HTTPTransportTests"].contains(target.name) {
         target.swiftSettings =
             (target.swiftSettings ?? []) + [.define("HTTP_PORTABLE_TLS_SWIFT")]
         target.dependencies.append("HTTPTLS")
-    }
-}
-if httpTLSPortableEngine || boringSSLPortableEngine {
-    package.dependencies.append(.package(path: "Vendor/CHTTPBoringSSL"))
-    let boringSSLConsumers =
-        boringSSLPortableEngine
-        ? ["HTTPTransport", "HTTPTransportTests"] : ["HTTPTransportTests"]
-    for target in package.targets where boringSSLConsumers.contains(target.name) {
-        target.dependencies.append(
-            .product(name: "CHTTPBoringSSL", package: "CHTTPBoringSSL")
-        )
-        target.dependencies.append(
-            .product(name: "CHTTPBoringSSLShims", package: "CHTTPBoringSSL")
-        )
+        target.dependencies.append("HTTPTLSRSA")
+        target.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))
     }
 }

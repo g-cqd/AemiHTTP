@@ -92,7 +92,7 @@ struct UnleasedTransportConnectionTests {
         #if canImport(Glibc)
             conformers.append(audit(POSIXEpollConnection.self, leasesADirection: true))
         #endif
-        #if canImport(CHTTPBoringSSLShims)
+        #if HTTP_PORTABLE_TLS_SWIFT
             conformers.append(audit(PortableTLSConnection.self, leasesADirection: true))
         #endif
         return conformers
