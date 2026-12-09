@@ -84,46 +84,26 @@ public final class HTTPClient: Sendable {
         body: HTTPClientBody = .empty,
         _ handler: @Sendable (HTTPClientStreamingResponse) async throws -> T
     ) async throws -> T {
-        let origin = try HTTPOrigin(
-            scheme: request.scheme,
-            authority: request.authority ?? request.effectiveAuthority
-        )
-        let (headBytes, expectContinue) = try serializeStreamingHead(
-            try await proxied(request, origin: origin),
-            body: body,
-            origin: origin
-        )
-        let canRetryStale: Bool =
-            switch body {
-                case .empty, .bytes:
-                    request.method.isIdempotent
-                case .stream:
-                    false
-            }
-        var attempt = 0
-        while true {
-            attempt += 1
-            let acquired = try await withDeadline(configuration.connectTimeout) {
-                try await self.pool.acquire(origin)
-            }
-            do {
-                return try await dispatchStreaming(
-                    acquired: acquired,
-                    request: request,
-                    origin: origin,
-                    headBytes: headBytes,
-                    body: body,
-                    expectContinue: expectContinue,
-                    handler: handler
-                )
-            }
-            catch {
-                let stale = (error as? HTTPClientError) == .connectionClosed
-                if stale, !acquired.isFresh, canRetryStale, attempt == 1 {
-                    continue
-                }
-                throw error
-            }
+        let open = try await openResponse(request, body: body)
+        let scoped = HTTPClientStreamingResponse(
+            status: open.status,
+            headerFields: open.headerFields,
+            httpVersion: open.httpVersion,
+            tlsVersion: open.tlsVersion,
+            idleTimeout: nil
+        ) {
+            try await open.next()
+        }
+        do {
+            let result = try await handler(scoped)
+            // No-op if `handler` drained to EOF (already returned clean to pool); otherwise aborts
+            // the HTTP/1.1 connection or cancels the HTTP/2/HTTP/3 stream.
+            await open.cancel()
+            return result
+        }
+        catch {
+            await open.cancel()
+            throw error
         }
     }
 

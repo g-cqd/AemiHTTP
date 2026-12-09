@@ -54,13 +54,21 @@ public struct HTTPClientStreamingResponse: Sendable {
 
     /// Collects the remaining body into a single byte array (bounded by `maxBytes`).
     public func collect(maxBytes: Int = 64 * 1_024 * 1_024) async throws -> [UInt8] {
-        var collected: [UInt8] = []
-        while let chunk = try await next() {
-            guard collected.count <= maxBytes - chunk.count else {
-                throw HTTPClientError.responseTooLarge(limit: maxBytes)
-            }
-            collected.append(contentsOf: chunk)
-        }
-        return collected
+        try await collectStreamingBody(maxBytes: maxBytes, next: next)
     }
+}
+
+/// Drains chunks from `next` into a single byte array up to `maxBytes`.
+func collectStreamingBody(
+    maxBytes: Int,
+    next: () async throws -> [UInt8]?
+) async throws -> [UInt8] {
+    var collected: [UInt8] = []
+    while let chunk = try await next() {
+        guard collected.count <= maxBytes - chunk.count else {
+            throw HTTPClientError.responseTooLarge(limit: maxBytes)
+        }
+        collected.append(contentsOf: chunk)
+    }
+    return collected
 }
