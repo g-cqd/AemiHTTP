@@ -35,6 +35,13 @@ public struct TLSClientConfiguration: Sendable {
     /// Verifies the server's `CertificateVerify` signature (§4.4.3).
     public var certificateVerifier: any TLSCertificateSignatureVerifier =
         TLSECDSACertificateVerifier()
+    /// Optional override for server certificate-chain validation.
+    ///
+    /// When `nil` (the default), ``TLSX509ChainValidator`` validates the chain against
+    /// ``trustRootsDER`` (or pre-decoded ``TLSTrustAnchors``). Private PKIs using certificate
+    /// algorithms not yet parsed by `swift-certificates` (such as ML-DSA) can supply a custom
+    /// ``TLSClientChainValidator`` here.
+    public var serverChainValidator: (any TLSClientChainValidator)?
     /// Appendix D.4 middlebox-compatibility mode: send an unprotected `change_cipher_spec`
     /// after `ClientHello1` and wrap `legacy_session_id` in 32 random octets.
     public var middleboxCompatibilityMode = true

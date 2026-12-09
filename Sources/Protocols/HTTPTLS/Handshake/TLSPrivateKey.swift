@@ -191,7 +191,10 @@ public enum TLSPrivateKey: Sendable, TLSIdentitySigner {
             case .p521(let key):
                 [UInt8](key.publicKey.derRepresentation)
             case .ed25519(let key):
-                Self.ed25519SubjectPublicKeyInfo(key.publicKey)
+                Self.subjectPublicKeyInfo(
+                    oid: Self.ed25519OID,
+                    rawPublicKey: Array(key.publicKey.rawRepresentation)
+                )
         }
     }
 
@@ -224,18 +227,19 @@ public enum TLSPrivateKey: Sendable, TLSIdentitySigner {
         return TLSSignature(scheme: nativeScheme, bytes: bytes)
     }
 
-    /// RFC 8410 §4: `SEQUENCE { SEQUENCE { id-Ed25519 }, BIT STRING key }` — swift-crypto
-    /// exposes no SPKI serialization for Curve25519, so the 12-octet shell is built here.
-    private static func ed25519SubjectPublicKeyInfo(
-        _ key: Curve25519.Signing.PublicKey
+    /// Encodes a parameter-less `SubjectPublicKeyInfo` (`SEQUENCE { SEQUENCE { oid }, BIT STRING }`)
+    /// used by Ed25519 (RFC 8410 §4) and FIPS 204 ML-DSA (RFC 9881 §3).
+    static func subjectPublicKeyInfo(
+        oid: ASN1ObjectIdentifier,
+        rawPublicKey: [UInt8]
     ) -> [UInt8] {
         var serializer = DER.Serializer()
         do {
             try serializer.appendConstructedNode(identifier: .sequence) { spki in
                 try spki.appendConstructedNode(identifier: .sequence) { algorithm in
-                    try algorithm.serialize(ed25519OID)
+                    try algorithm.serialize(oid)
                 }
-                try spki.serialize(ASN1BitString(bytes: ArraySlice(key.rawRepresentation)))
+                try spki.serialize(ASN1BitString(bytes: ArraySlice(rawPublicKey)))
             }
         }
         catch {

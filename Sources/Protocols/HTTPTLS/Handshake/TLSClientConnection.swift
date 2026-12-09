@@ -15,7 +15,7 @@ public import Crypto
 /// A sans-I/O TLS 1.3 client connection (RFC 8446): records in, events out, one exit funnel.
 public struct TLSClientConnection: Sendable {
     let configuration: TLSClientConfiguration
-    let chainValidator: TLSX509ChainValidator
+    let chainValidator: any TLSClientChainValidator
     var record = TLSRecordLayer()
     var coalescer: TLSHandshakeCoalescer
     var clientHello1Raw: [UInt8] = []
@@ -61,10 +61,15 @@ public struct TLSClientConnection: Sendable {
     /// `resumption_master_secret` (§7.1), from which each NewSessionTicket's PSK is derived.
     var resumptionMasterSecret: SymmetricKey?
 
-    /// Creates a TLS 1.3 client connection, validating `configuration.trustRootsDER` upfront.
+    /// Creates a TLS 1.3 client connection, validating `configuration.trustRootsDER` upfront
+    /// unless `configuration.serverChainValidator` is supplied.
     public init(
         configuration: TLSClientConfiguration
     ) throws(TLSX509ChainValidator.ConfigurationError) {
+        if let custom = configuration.serverChainValidator {
+            self.init(configuration: configuration, chainValidator: custom)
+            return
+        }
         try self.init(
             configuration: configuration,
             anchors: TLSTrustAnchors(rootsDER: configuration.trustRootsDER)
@@ -72,14 +77,25 @@ public struct TLSClientConnection: Sendable {
     }
 
     /// Creates a TLS 1.3 client connection pinned to a shared, pre-decoded anchor set
-    /// (`configuration.trustRootsDER` is ignored).
+    /// (`configuration.trustRootsDER` is ignored unless `configuration.serverChainValidator` is
+    /// set).
     public init(configuration: TLSClientConfiguration, anchors: TLSTrustAnchors) {
+        let validator: any TLSClientChainValidator =
+            configuration.serverChainValidator
+            ?? TLSX509ChainValidator(
+                anchors: anchors,
+                expectedHostname: configuration.serverName,
+                requiredPurpose: .serverAuthentication
+            )
+        self.init(configuration: configuration, chainValidator: validator)
+    }
+
+    private init(
+        configuration: TLSClientConfiguration,
+        chainValidator: any TLSClientChainValidator
+    ) {
         self.configuration = configuration
-        self.chainValidator = TLSX509ChainValidator(
-            anchors: anchors,
-            expectedHostname: configuration.serverName,
-            requiredPurpose: .serverAuthentication
-        )
+        self.chainValidator = chainValidator
         self.coalescer = TLSHandshakeCoalescer(
             maximumMessageLength: configuration.maxHandshakeMessageLength
         )

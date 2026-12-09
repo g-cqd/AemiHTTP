@@ -61,6 +61,17 @@ enum DERPublicKeyLocator {
         return [UInt8](bitString.content.dropFirst())
     }
 
+    /// Extracts the DER OID content octets of `SubjectPublicKeyInfo.algorithm.algorithm`
+    /// (RFC 5280 §4.1.2.7), used to bind ML-DSA public keys to their exact parameter set.
+    static func algorithmOIDBytes(
+        inSubjectPublicKeyInfoDER spki: [UInt8]
+    ) throws(TLSHandshakeError) -> [UInt8] {
+        let outer = try read(spki[...], expecting: 0x30, "SubjectPublicKeyInfo")
+        let algorithm = try read(outer.content, expecting: 0x30, "AlgorithmIdentifier")
+        let oid = try read(algorithm.content, expecting: 0x06, "algorithm OID")
+        return [UInt8](oid.content)
+    }
+
     /// Reads the TLV at the cursor's head, requiring `tag`.
     private static func read(
         _ bytes: ArraySlice<UInt8>, expecting tag: UInt8, _ label: String

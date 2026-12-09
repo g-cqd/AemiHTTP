@@ -18,10 +18,17 @@ public struct TLSECDSACertificateVerifier: TLSCertificateSignatureVerifier {
         // Stateless — swift-crypto key objects are built per verification.
     }
 
-    /// The swift-crypto-core verifiable schemes.
+    /// The swift-crypto-core verifiable schemes (ECDSA P-256/384/521, Ed25519, plus opt-in
+    /// FIPS 204 ML-DSA-65 / ML-DSA-87 where supported by the runtime).
     public func supports(_ scheme: TLSSignatureScheme) -> Bool {
-        scheme == .ecdsaSecp256r1Sha256 || scheme == .ecdsaSecp384r1Sha384
-            || scheme == .ecdsaSecp521r1Sha512 || scheme == .ed25519
+        switch scheme {
+            case .ecdsaSecp256r1Sha256, .ecdsaSecp384r1Sha384, .ecdsaSecp521r1Sha512, .ed25519:
+                return true
+            case .mldsa65, .mldsa87:
+                return TLSSignatureScheme.isMLDSAAvailable
+            default:
+                return false
+        }
     }
 
     /// Dispatches to the scheme's swift-crypto verifier; any decoding failure is simply an
@@ -73,8 +80,56 @@ public struct TLSECDSACertificateVerifier: TLSCertificateSignatureVerifier {
                     return false
                 }
                 return key.isValidSignature(signature, for: content)
+            case .mldsa65, .mldsa87:
+                return verifyMLDSA(
+                    scheme: scheme,
+                    signature: signature,
+                    content: content,
+                    subjectPublicKeyInfoDER: subjectPublicKeyInfoDER
+                )
             default:
                 return false  // unreachable behind supports(_:) — fail closed anyway
         }
+    }
+
+    /// Verifies a pure ML-DSA-65 or ML-DSA-87 CertificateVerify signature (`draft-ietf-tls-mldsa`),
+    /// checking that the leaf SPKI's RFC 9881 algorithm OID matches `scheme`.
+    private func verifyMLDSA(
+        scheme: TLSSignatureScheme,
+        signature: [UInt8],
+        content: [UInt8],
+        subjectPublicKeyInfoDER: [UInt8]
+    ) -> Bool {
+        if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+            guard
+                let oid = try? DERPublicKeyLocator.algorithmOIDBytes(
+                    inSubjectPublicKeyInfoDER: subjectPublicKeyInfoDER
+                ),
+                let raw = try? DERPublicKeyLocator.rawSubjectPublicKey(
+                    inSubjectPublicKeyInfoDER: subjectPublicKeyInfoDER
+                )
+            else {
+                return false
+            }
+            switch scheme {
+                case .mldsa65:
+                    guard oid == TLSMLDSAPrivateKey.mldsa65OIDBytes,
+                        let key = try? MLDSA65.PublicKey(rawRepresentation: raw)
+                    else {
+                        return false
+                    }
+                    return key.isValidSignature(signature, for: content)
+                case .mldsa87:
+                    guard oid == TLSMLDSAPrivateKey.mldsa87OIDBytes,
+                        let key = try? MLDSA87.PublicKey(rawRepresentation: raw)
+                    else {
+                        return false
+                    }
+                    return key.isValidSignature(signature, for: content)
+                default:
+                    return false
+            }
+        }
+        return false
     }
 }

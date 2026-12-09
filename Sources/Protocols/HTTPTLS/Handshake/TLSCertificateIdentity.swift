@@ -31,8 +31,29 @@ public struct TLSCertificateIdentity: TLSSynchronousIdentityProvider {
         guard !certificateChainDER.isEmpty else {
             throw .emptyChain  // §4.4.2: the sender's certificate MUST come first
         }
-        let parsed = try Self.parse(certificateChainDER)
-        try Self.validateOrder(parsed)
+        let isMLDSA: Bool
+        if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+            isMLDSA = signer is TLSMLDSAPrivateKey
+        }
+        else {
+            isMLDSA = false
+        }
+        if isMLDSA {
+            // `swift-certificates` 1.x rejects RFC 9881 ML-DSA SPKI OIDs; verify DER structure
+            // for every link and exact leaf SPKI equality against the signer.
+            for (index, der) in certificateChainDER.enumerated() {
+                do {
+                    _ = try DERPublicKeyLocator.subjectPublicKeyInfo(inCertificateDER: der)
+                }
+                catch {
+                    throw .undecodableCertificate(index: index, "DER structure: \(error)")
+                }
+            }
+        }
+        else {
+            let parsed = try Self.parse(certificateChainDER)
+            try Self.validateOrder(parsed)
+        }
         try Self.validateLeafKey(leafDER: certificateChainDER[0], signer: signer)
         self.certificateChainDER = certificateChainDER
         self.signer = signer

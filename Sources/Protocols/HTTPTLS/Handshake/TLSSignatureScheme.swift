@@ -43,6 +43,30 @@ public struct TLSSignatureScheme: RawRepresentable, Sendable, Equatable, Hashabl
     public static let ed448 = Self(rawValue: 0x0808)
     /// `rsa_pss_pss_sha256(0x0809)` (§4.2.3).
     public static let rsaPssPssSha256 = Self(rawValue: 0x0809)
+    /// `mldsa44(0x0904)` (`draft-ietf-tls-mldsa`, FIPS 204 ML-DSA-44) — recognized, not in CryptoKit.
+    public static let mldsa44 = Self(rawValue: 0x0904)
+    /// `mldsa65(0x0905)` (`draft-ietf-tls-mldsa`, FIPS 204 ML-DSA-65 — opt-in for private PKIs).
+    public static let mldsa65 = Self(rawValue: 0x0905)
+    /// `mldsa87(0x0906)` (`draft-ietf-tls-mldsa`, FIPS 204 ML-DSA-87 — opt-in for private PKIs).
+    public static let mldsa87 = Self(rawValue: 0x0906)
+
+    /// Whether FIPS 204 ML-DSA (`mldsa65`, `mldsa87`) is available on this runtime
+    /// (macOS 26+ CryptoKit or Linux `swift-crypto`).
+    public static var isMLDSAAvailable: Bool {
+        #if canImport(CryptoKit)
+            if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+                return true
+            }
+            return false
+        #else
+            return true
+        #endif
+    }
+
+    /// Whether this scheme is a post-quantum FIPS 204 ML-DSA signature scheme.
+    public var isPostQuantum: Bool {
+        self == .mldsa44 || self == .mldsa65 || self == .mldsa87
+    }
 
     /// Whether RFC 8446 permits this scheme in a TLS 1.3 CertificateVerify.
     ///
