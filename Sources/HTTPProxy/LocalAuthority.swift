@@ -298,7 +298,8 @@ public struct LocalAuthority: Sendable {
             hash ^= UInt64(byte)
             hash &*= 0x0000_0100_0000_01B3
         }
-        return String(format: "leaf-%016llx", hash)
+        let hex = String(hash, radix: 16)
+        return "leaf-" + String(repeating: "0", count: max(0, 16 - hex.count)) + hex
     }
 
     private func isValidForAtLeast(seconds: Int, certificatePath: String) -> Bool {
