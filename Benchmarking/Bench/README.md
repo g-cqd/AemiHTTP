@@ -164,11 +164,21 @@ request and the same contention gate. The subjects are ours (Network.framework's
 Go with quic-go (`Benchmarking/Clients/server`) and nginx when it is built with `http_v3_module` (Homebrew's
 is). Knobs: `SERVERS`, `ROUNDS`, `DURATION` (10s), `WARMUP`, `CONNECTIONS`.
 
-Indicative, not clean (2026-12-08, Apple M3, 8 cores, macOS 27.2.1): `SERVERS="ours portable" ROUNDS=5`
-graded all 5 rounds contended (other projects' builds kept the starting load above 0.5 per core), and gave
-`portable` 35,744 req/s at 92.9 µs of server CPU per request against `ours` 6,933 req/s at 267.1 µs, with p99
-2.5 ms against 10.9 ms, at 64 connections. Paired runs with `loadgen` (quic-go) agreed on direction: in each of
-5 rounds `portable` served 3.4–3.8× the requests at 8 connections and 4.2–6.5× at 32.
+Measured clean (2026-12-08, Apple M3, 8 cores, macOS 27.2.1, `SERVERS="ours portable" ROUNDS=5`, 5/5 rounds
+graded clean, 10 s at 64 connections):
+
+| server | req/s | p50 ms | p99 ms | server CPU µs/req |
+|---|---:|---:|---:|---:|
+| `ours` (Network.framework QUIC) | 6,468 ±10% | 8.821 ±6% | 19.562 ±63% | 278.5 ±6% |
+| `portable` (in-house QUIC) | 37,309 ±10% | 1.601 ±6% | 3.042 ±60% | 91.7 ±2% |
+
+`portable` served 5.77× the requests at a third of the server CPU per request (91.7 vs 278.5 µs/req) and
+6.4× lower p99. An indicative 4-server field run (`SERVERS="portable caddy go nginx" ROUNDS=3`, 0/3 clean due
+to background load) placed `portable` (27,448 req/s, 96.7 ±1% µs/req, p99 6.23 ms) ahead of Caddy (22,787
+req/s, 110.1 µs/req, p99 11.99 ms) and close to Go/quic-go (33,783 req/s, 83.5 µs/req, p99 6.81 ms), behind
+nginx (60,532 req/s, 15.8 µs/req). On the client side (5-round medians against the same portable HTTP/3 server,
+release build), `PortableQUICClientDialer` served 8,424 req/s sequential / 20,531 req/s at c=16 against
+`NetworkQUICClientDialer`'s 4,853 / 12,505 req/s (1.64–1.74× faster).
 
 ## Scenarios
 
