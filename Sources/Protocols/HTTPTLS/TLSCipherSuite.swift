@@ -54,12 +54,14 @@ public enum TLSCipherSuite: UInt16, Sendable, Equatable, CaseIterable {
     /// ChaCha20-Poly1305's §5.5 limit exceeds the sequence-number space, so for it the hard
     /// 2^64 − 1 sequence bound (never wrapped — ``TLSRecordError/recordLimitReached``) governs
     /// and the soft limit is set just below that bound.
+    /// @fc:proof realizes smt2:tls13_record_nonce_limits!limit_gcm
+    /// @fc:proof realizes smt2:tls13_record_nonce_limits!limit_cc
     public var protectionSoftLimit: UInt64 {
         switch self {
             case .aes128GcmSha256, .aes256GcmSha384:
-                23_726_566
+                TLSRecordFormalLimits.aesGcmSoftLimit
             case .chaCha20Poly1305Sha256:
-                UInt64.max - 1
+                TLSRecordFormalLimits.chaChaSoftLimit
         }
     }
 }

@@ -1,0 +1,24 @@
+{
+  "proofs": {
+    "smt2": {
+      "paths": ["docs/formal"]
+    },
+    "require": [
+      "smt2:tls13_server_handshake",
+      "smt2:tls13_server_handshake!allowed_edge",
+      "smt2:tls13_server_handshake!term_ok",
+      "smt2:tls13_client_handshake",
+      "smt2:tls13_client_handshake!allowed_edge",
+      "smt2:tls13_client_handshake!term_ok",
+      "smt2:tls13_record_nonce_limits!limit_gcm",
+      "smt2:tls13_record_nonce_limits!limit_cc",
+      "smt2:tls13_record_nonce_limits!margin",
+      "smt2:tls13_record_nonce_limits!margin_ok",
+      "smt2:quic_nonce_and_pn_decode!max_pn",
+      "smt2:quic_nonce_and_pn_decode!decoded",
+      "smt2:quic_aead_limits_and_key_update",
+      "smt2:quic_aead_limits_and_key_update!step_seal",
+      "smt2:quic_aead_limits_and_key_update!step_fail"
+    ]
+  }
+}

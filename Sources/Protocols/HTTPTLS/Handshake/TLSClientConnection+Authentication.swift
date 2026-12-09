@@ -31,7 +31,9 @@ extension TLSClientConnection {
         }
         transcript?.append(message.raw)
         // §2.2: a resumed handshake authenticates the server by the PSK, not a certificate.
-        state = resumed ? .expectingServerFinished : .expectingServerCertificateOrRequest
+        let nextState: TLSClientHandshakeState =
+            resumed ? .expectingServerFinished : .expectingServerCertificateOrRequest
+        try advanceState(to: nextState)
     }
 
     /// §4.3.2: a CertificateRequest — this client has no certificate, so it will answer with an
@@ -48,7 +50,7 @@ extension TLSClientConnection {
         try reader.expectEnd(of: "CertificateRequest")
         serverRequestedClientCertificate = true
         transcript?.append(message.raw)
-        state = .expectingServerCertificate
+        try advanceState(to: .expectingServerCertificate)
     }
 
     mutating func processServerCertificate(
@@ -57,7 +59,7 @@ extension TLSClientConnection {
         serverCertificateChain = try TLSCertificateCodec.parseServerCertificate(message)
         try await chainValidator.requireAccepted(serverCertificateChain)  // RFC 5280 §6 + RFC 6125
         transcript?.append(message.raw)
-        state = .expectingServerCertificateVerify
+        try advanceState(to: .expectingServerCertificateVerify)
     }
 
     mutating func processServerCertificateVerify(
@@ -69,7 +71,7 @@ extension TLSClientConnection {
             chain: serverCertificateChain,
             transcript: &transcript
         )
-        state = .expectingServerFinished
+        try advanceState(to: .expectingServerFinished)
     }
 
     /// §4.4.3: the server signs under a scheme we offered, with the server context.
@@ -139,7 +141,7 @@ extension TLSClientConnection {
             peerRecordSizeLimit: peerRecordSizeLimit
         )
         negotiated = parameters
-        state = .connected
+        try advanceState(to: .connected)
         events.append(.handshakeCompleted(parameters))
     }
 

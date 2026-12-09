@@ -1,9 +1,6 @@
+; GENERATED FILE — Source of truth: docs/formal/specs/protocol_models.json
 ; Theorem QUIC-3 (Inductive / QF_LIA): RFC 9001 §6 Key Update & §6.6 AEAD Confidentiality/Integrity Limits.
-; Source: Sources/Protocols/HTTPQUIC/PortableQUICSendState.swift, PortableQUICConnectionCore+Batch.swift
-; Proves inductively for EVERY cipher suite (AES-GCM: conf=2^23, int=2^52; ChaCha20: conf=2^62, int=2^36):
-;   1. No key phase EVER encrypts more than `conf_limit` packets (`enc <= conf_limit` in every state).
-;   2. Once `failed_decrypts >= int_limit` OR `next_pn > 2^62 - 1`, the connection is terminally
-;      closed with `AEAD_LIMIT_REACHED (0x0f)` and can NEVER encrypt or accept further packets.
+; Source: Sources/Protocols/HTTPQUIC/PortableQUICSendState+Handshake.swift, QUICPacketProtection.swift
 (set-logic QF_LIA)
 
 (declare-const conf_limit Int)
@@ -37,25 +34,20 @@
 (assert (and (<= 0 ev) (<= ev 3)))
 (assert (>= k_fail 1))
 
-; Event 0: sealApplication (proactively rotates key phase if enc >= conf_limit; fails if pn > max_pn)
 (define-fun step_seal () Bool
   (ite closed
     (and (= closed2 true) (= phase2 phase) (= enc2 enc) (= pn2 pn) (= failed2 failed) (= did_encrypt false))
     (ite (> pn max_pn)
       (and (= closed2 true) (= phase2 phase) (= enc2 enc) (= pn2 pn) (= failed2 failed) (= did_encrypt false))
       (ite (>= enc conf_limit)
-        ; Auto Key Update: toggle phase, reset enc -> 1, increment pn
         (and (= closed2 false) (= phase2 (- 1 phase)) (= enc2 1) (= pn2 (+ pn 1)) (= failed2 failed) (= did_encrypt true))
-        ; Same phase: enc + 1 <= conf_limit
         (and (= closed2 false) (= phase2 phase) (= enc2 (+ enc 1)) (= pn2 (+ pn 1)) (= failed2 failed) (= did_encrypt true))))))
 
-; Event 1: peer-initiated Key Update
 (define-fun step_ku () Bool
   (ite closed
     (and (= closed2 true) (= phase2 phase) (= enc2 enc) (= pn2 pn) (= failed2 failed) (= did_encrypt false))
     (and (= closed2 false) (= phase2 (- 1 phase)) (= enc2 0) (= pn2 pn) (= failed2 failed) (= did_encrypt false))))
 
-; Event 2: decryption failure batch of size k_fail >= 1 -> closes with AEAD_LIMIT_REACHED if failed + k >= int_limit
 (define-fun step_fail () Bool
   (ite closed
     (and (= closed2 true) (= phase2 phase) (= enc2 enc) (= pn2 pn) (= failed2 failed) (= did_encrypt false))
@@ -63,7 +55,6 @@
       (and (= closed2 true) (= phase2 phase) (= enc2 enc) (= pn2 pn) (= failed2 (+ failed k_fail)) (= did_encrypt false))
       (and (= closed2 false) (= phase2 phase) (= enc2 enc) (= pn2 pn) (= failed2 (+ failed k_fail)) (= did_encrypt false)))))
 
-; Event 3: explicit close
 (define-fun step_close () Bool
   (and (= closed2 true) (= phase2 phase) (= enc2 enc) (= pn2 pn) (= failed2 failed) (= did_encrypt false)))
 
@@ -77,5 +68,11 @@
 (define-fun term_ok () Bool (=> closed (and closed2 (not did_encrypt))))
 (define-fun enc_ok  () Bool (=> did_encrypt (and (not closed) (<= enc2 conf_limit) (<= pn max_pn))))
 
+; 1. Non-vacuity witness: preconditions are satisfiable (expected: sat)
+(check-sat)
+
+; 2. Safety theorem: zero counterexamples exist (expected: unsat)
+(push 1)
 (assert (not (and base_ok step_ok term_ok enc_ok)))
 (check-sat)
+(pop 1)

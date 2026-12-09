@@ -185,7 +185,7 @@ extension TLSServerConnection {
         sentHelloRetry = true
         retryGroup = group
         sentCookie = cookie
-        state = .expectingRetriedClientHello
+        try advanceState(to: .expectingRetriedClientHello)
     }
 
     /// §4.1.2's retry contract: same suite selection, the cookie echoed exactly, early_data

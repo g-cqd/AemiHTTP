@@ -40,7 +40,8 @@ public struct TLSRecordProtector: Sendable {
 
     /// How many records before ``needsKeyUpdate`` trips — a 2^16-record margin under the §5.5
     /// hard bound so a KeyUpdate flight has room to complete.
-    static let keyUpdateMargin: UInt64 = 65_536
+    /// @fc:proof realizes smt2:tls13_record_nonce_limits!margin
+    static let keyUpdateMargin: UInt64 = TLSRecordFormalLimits.keyUpdateMargin
 
     /// The suite whose AEAD and geometry protect this direction.
     public let suite: TLSCipherSuite
@@ -87,6 +88,7 @@ public struct TLSRecordProtector: Sendable {
 
     /// Whether this direction is close enough to the §5.5 limit that the peer must be asked to
     /// rekey (Phase 3b sends KeyUpdate and calls ``ratchet()``).
+    /// @fc:proof establishes smt2:tls13_record_nonce_limits!margin_ok
     public var needsKeyUpdate: Bool {
         sequenceNumber >= suite.protectionSoftLimit - Self.keyUpdateMargin
     }

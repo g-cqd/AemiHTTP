@@ -190,6 +190,7 @@ extension PortableQUICSendState {
 
     /// Enforces RFC 9001 §6.6 confidentiality limit (triggering proactive Key Update) and RFC 9000
     /// §12.3 62-bit packet number bound before sealing a 1-RTT packet.
+    /// @fc:proof realizes smt2:quic_aead_limits_and_key_update!step_seal
     mutating func prepareApplicationSendProtector(
         _ protector: QUICPacketProtection
     ) throws(QUICProtocolError) -> QUICPacketProtection {
@@ -211,6 +212,7 @@ extension PortableQUICSendState {
 
     /// Records `count` failed 1-RTT AEAD packet authentication attempts and closes the connection
     /// with `AEAD_LIMIT_REACHED` (`0x0f`) once the RFC 9001 §6.6 integrity limit is reached.
+    /// @fc:proof realizes smt2:quic_aead_limits_and_key_update!step_fail
     public mutating func recordDecryptionFailures(
         _ count: UInt64,
         suite: TLSCipherSuite

@@ -25,7 +25,7 @@ extension TLSClientConnection {
             isConnected: state == .connected
         )
         if verdict == .peerClosed {
-            state = .closed
+            markClosed()
         }
         if let surfaced = verdict.clientEvent {
             keyUpdates.consecutivePeerUpdates = 0
@@ -106,7 +106,7 @@ extension TLSClientConnection {
             sharedSecret: shared,
             preSharedKey: preSharedKey
         )
-        state = .expectingEncryptedExtensions
+        try advanceState(to: .expectingEncryptedExtensions)
     }
 
     private mutating func validateServerHello(
@@ -161,7 +161,7 @@ extension TLSClientConnection {
         else {
             try emit(handshake: retried)
         }
-        state = .expectingRetriedServerHello
+        try advanceState(to: .expectingRetriedServerHello)
     }
 
     /// Wipes every ephemeral private key held in `offeredKeys` via `AemiKernels.secureZero`.

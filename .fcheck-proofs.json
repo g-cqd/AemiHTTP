@@ -1,0 +1,41 @@
+{
+  "declarations" : {
+    "PortableQUICSendState.prepareApplicationSendProtector(_:)|smt2:quic_aead_limits_and_key_update!step_seal" : "ad55b3e980963eb69aa41af05a8c0aca2ad35472df48dca2d8651d7ca216ff5e",
+    "PortableQUICSendState.recordDecryptionFailures(_:suite:)|smt2:quic_aead_limits_and_key_update!step_fail" : "33fb70ceaf961b5b90460ee9182e8d2315c0cd490e349b187bb52deb30346f4f",
+    "QUICFormalLimits|smt2:quic_aead_limits_and_key_update" : "5d848e959e06e0e98c37f0e1b66a470994b2740ffcd197c6c5368cdf712fb096",
+    "QUICPacketProtection.confidentialityLimit(for:)|smt2:quic_aead_limits_and_key_update" : "280bb637ac987f6580d659ed122398c70ec0a72aaba69b462c35a44decddd79d",
+    "QUICPacketProtection.decodePacketNumber(truncated:lengthBytes:largestReceived:)|smt2:quic_nonce_and_pn_decode!decoded" : "8626582de72270fdbecd7a00642fe724a8c554cf243387470c753fb462aa3aed",
+    "QUICPacketProtection.integrityLimit(for:)|smt2:quic_aead_limits_and_key_update" : "547f45649b5fb48d08c806357361bf21027a7dbf9378cec165d22051acdee7b6",
+    "QUICPacketProtection.maxPacketNumber|smt2:quic_nonce_and_pn_decode!max_pn" : "edfe0b58f88b488d69996c1b429dcacbe708eef65a87348a736332a6bd86e225",
+    "QUICTransportErrorCode.enumCaseDecl|smt2:quic_aead_limits_and_key_update" : "2ddf70a497c23bc37ab88871b674a1a36399921d0df1ae56c09900171bf8193c",
+    "TLSCipherSuite.protectionSoftLimit|smt2:tls13_record_nonce_limits!limit_cc" : "af6016ceaa18c14ef6d0334ad24d927019ac1b6284499398b6c6348379516817",
+    "TLSCipherSuite.protectionSoftLimit|smt2:tls13_record_nonce_limits!limit_gcm" : "af6016ceaa18c14ef6d0334ad24d927019ac1b6284499398b6c6348379516817",
+    "TLSClientConnection.advanceState(to:)|smt2:tls13_client_handshake!allowed_edge" : "583fd1dd61d803c70a104ff371dff3f24e1955913cabd30a453174c4594862f2",
+    "TLSClientConnection.markClosed()|smt2:tls13_client_handshake!term_ok" : "e142c5c45491a9a51b415c7a82976b1e15ed797dacc02271c15e1ec4597ad15d",
+    "TLSClientHandshakeState.canTransition(to:)|smt2:tls13_client_handshake" : "00830e8f0a849750e0babaffcc16be2a52e89fc5c7ebf139b0953fd1ce7115a3",
+    "TLSRecordProtector.keyUpdateMargin|smt2:tls13_record_nonce_limits!margin" : "828424686cdd0ad66ab6b99160dcab1d085f859f2a6a0cade49d97c2e087e94e",
+    "TLSRecordProtector.needsKeyUpdate|smt2:tls13_record_nonce_limits!margin_ok" : "603911e9843a420a1fbaef700e05ae85cf4a66cc0f68619e499733fa32128165",
+    "TLSServerConnection.advanceState(to:)|smt2:tls13_server_handshake!allowed_edge" : "45f5f4de0f5f06d4ae0e0be2a896e2fd16328a4665add15df8981b3fab75e030",
+    "TLSServerConnection.close()|smt2:tls13_server_handshake!term_ok" : "1b68b4b587259bcd9be862032c0952affd69c9376bc3f995f02c9628d2c6dc03",
+    "TLSServerConnection.fail(_:)|smt2:tls13_server_handshake!term_ok" : "fcbdefb979a046c9c74dc6c0e9285d6e4b027885160990aeba8b4803ea4555e3",
+    "TLSServerHandshakeState.canTransition(to:)|smt2:tls13_server_handshake" : "00830e8f0a849750e0babaffcc16be2a52e89fc5c7ebf139b0953fd1ce7115a3"
+  },
+  "statements" : {
+    "smt2:quic_aead_limits_and_key_update" : "8c73c0a379c26a2e2e9cdd2acd194a82b836a5fe523b856946a9e9722000b98b",
+    "smt2:quic_aead_limits_and_key_update!step_fail" : "2ca6a049eee6964fada775535dbf19c0d48de03e99b882b99b151e71b4d4ab87",
+    "smt2:quic_aead_limits_and_key_update!step_seal" : "115a187063f73379bc63196d78263ccb1eb6581854dae5282fa0fe2f98af8132",
+    "smt2:quic_nonce_and_pn_decode!decoded" : "302384044be3d5d296acaa043f88694ed4d403826b77a42f4c38bbe06bc5af9a",
+    "smt2:quic_nonce_and_pn_decode!max_pn" : "ec06bfc0026962d439ea9fe7ca247b6449bc4bbca31277831808378f1fd5e67a",
+    "smt2:tls13_client_handshake" : "71727f93ecd8722dad46a381afb994a9f040283046c60968ab4f44cfbe517ed2",
+    "smt2:tls13_client_handshake!allowed_edge" : "1bf6037a64f6da678d5f24bc903c549c776c2a66309a546cd6862e465b5e4adf",
+    "smt2:tls13_client_handshake!term_ok" : "b778d589519161bdb35e266b5595b996e1915ac37d7e189503147d953591013b",
+    "smt2:tls13_record_nonce_limits!limit_cc" : "45734baff8aae9d552e074ba5fb367c4cd1212dcd6098ba1053f0b4144c1983d",
+    "smt2:tls13_record_nonce_limits!limit_gcm" : "06bc833e2ebefd30ddb9ac5dc849ed49c8363b064b1b7fb435aafba1c6cf3557",
+    "smt2:tls13_record_nonce_limits!margin" : "8fbab2629b6b781b3bb9850d54fe79aeca442d2a9b192bb50e62a61a3233f61a",
+    "smt2:tls13_record_nonce_limits!margin_ok" : "ab0836f9b7df24ea592cf7b64d9a6beae33192ccf658f8f92092ef62595aa923",
+    "smt2:tls13_server_handshake" : "8f6b6d4c93500a2a841b6b992eca0537bab1b7107feca479daff6ee42897c06a",
+    "smt2:tls13_server_handshake!allowed_edge" : "e9895abb847e6df7abfac2b575b4677de88a968402222dcf7c6218a8a8e6c937",
+    "smt2:tls13_server_handshake!term_ok" : "87fb3890430d9477e82986986b23bf37f6f950033d6e126b2414219666438150"
+  },
+  "version" : 1
+}

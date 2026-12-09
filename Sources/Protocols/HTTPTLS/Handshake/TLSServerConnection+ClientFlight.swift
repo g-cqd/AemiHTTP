@@ -29,7 +29,7 @@ extension TLSServerConnection {
             // does, fail closed, with the verdict's §6.2 alert).
             try await validator.requireAccepted(chain)
         }
-        state = .expectingClientCertificateVerify
+        try advanceState(to: .expectingClientCertificateVerify)
     }
 
     /// The synchronous §4.4.2 Certificate intake shared by both drives (Phase 3d).
@@ -46,7 +46,8 @@ extension TLSServerConnection {
             guard configuration.clientAuthentication != .required else {
                 throw .certificateRequired  // §4.4.2.4 — abort, fail closed
             }
-            state = .expectingClientFinished  // §4.4.2: no cert ⇒ no CertificateVerify
+            // §4.4.2: no cert ⇒ no CertificateVerify
+            try advanceState(to: .expectingClientFinished)
             return nil
         }
         return chain
@@ -71,7 +72,7 @@ extension TLSServerConnection {
             chain: clientCertificateChain,
             transcript: &transcript
         )
-        state = .expectingClientFinished
+        try advanceState(to: .expectingClientFinished)
     }
 
     /// §4.4.4: the client Finished — constant-time verification, then the final §7 steps.
@@ -118,7 +119,7 @@ extension TLSServerConnection {
             peerRecordSizeLimit: peerRecordSizeLimit
         )
         negotiated = outcome
-        state = .connected
+        try advanceState(to: .connected)
         events.append(.handshakeCompleted(outcome))
     }
 }

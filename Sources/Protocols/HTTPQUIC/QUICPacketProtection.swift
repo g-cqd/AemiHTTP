@@ -57,25 +57,30 @@ public struct QUICPacketProtection: Sendable {
     }
 
     /// RFC 9000 §12.3 maximum valid QUIC packet number (`2^62 - 1`).
-    public static let maxPacketNumber: UInt64 = (1 << 62) - 1
+    /// @fc:proof realizes smt2:quic_nonce_and_pn_decode!max_pn
+    public static let maxPacketNumber: UInt64 = QUICFormalLimits.maxPacketNumber
 
     /// RFC 9001 §6.6 per-key-phase AEAD confidentiality limit (max encrypted packets before Key Update).
+    ///
+    /// @fc:proof realizes smt2:quic_aead_limits_and_key_update
     public static func confidentialityLimit(for suite: TLSCipherSuite) -> UInt64 {
         switch suite {
             case .aes128GcmSha256, .aes256GcmSha384:
-                return 1 << 23  // 8,388,608 packets (RFC 9001 §6.6)
+                return QUICFormalLimits.aesGcmConfidentialityLimit
             case .chaCha20Poly1305Sha256:
-                return 1 << 62  // RFC 9001 §6.6 (exceeds QUIC packet-number space)
+                return QUICFormalLimits.chaChaConfidentialityLimit
         }
     }
 
     /// RFC 9001 §6.6 connection-lifetime AEAD integrity limit (max failed packet decryptions).
+    ///
+    /// @fc:proof realizes smt2:quic_aead_limits_and_key_update
     public static func integrityLimit(for suite: TLSCipherSuite) -> UInt64 {
         switch suite {
             case .aes128GcmSha256, .aes256GcmSha384:
-                return 1 << 52  // RFC 9001 §6.6
+                return QUICFormalLimits.aesGcmIntegrityLimit
             case .chaCha20Poly1305Sha256:
-                return 1 << 36  // 68,719,476,736 failed packets (RFC 9001 §6.6)
+                return QUICFormalLimits.chaChaIntegrityLimit
         }
     }
 
@@ -361,6 +366,7 @@ public struct QUICPacketProtection: Sendable {
 
     /// Reconstructs the full packet number from a truncated `truncatedPN` of `pnLength` bytes (RFC 9000 Appendix
     /// A.3).
+    /// @fc:proof realizes smt2:quic_nonce_and_pn_decode!decoded
     public static func decodePacketNumber(
         truncated: UInt64,
         lengthBytes: Int,

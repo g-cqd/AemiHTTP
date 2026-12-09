@@ -144,6 +144,6 @@ extension TLSServerConnection {
                     throw .clientChainRejected(rejection)
             }
         }
-        state = .expectingClientCertificateVerify
+        try advanceState(to: .expectingClientCertificateVerify)
     }
 }

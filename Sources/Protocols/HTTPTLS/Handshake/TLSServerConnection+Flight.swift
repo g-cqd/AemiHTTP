@@ -162,7 +162,9 @@ extension TLSServerConnection {
         selectedSuite = pending.suite
         selectedGroup = pending.group
         // §A.2: WAIT_CERT when we asked for a certificate, WAIT_FINISHED otherwise.
-        state = clientAuthSchemes.isEmpty ? .expectingClientFinished : .expectingClientCertificate
+        let nextState: TLSServerHandshakeState =
+            clientAuthSchemes.isEmpty ? .expectingClientFinished : .expectingClientCertificate
+        try advanceState(to: nextState)
     }
 
     /// §7.1's first Extract: the Early Secret, PSK-fed when a redeemable identity's binder

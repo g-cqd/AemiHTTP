@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "tls13_record_limits": {
+    "aesGcmSoftLimit": 23726566,
+    "chaChaSoftLimit": 18446744073709551614,
+    "keyUpdateMargin": 65536
+  },
+  "quic_aead_limits": {
+    "maxPacketNumber": 4611686018427387903,
+    "aesGcmConfidentialityLimit": 8388608,
+    "chaChaConfidentialityLimit": 4611686018427387904,
+    "aesGcmIntegrityLimit": 4503599627370496,
+    "chaChaIntegrityLimit": 68719476736,
+    "aeadLimitReachedRawValue": 15
+  },
+  "tls13_server_handshake": {
+    "states": [
+      "expectingClientHello",
+      "expectingRetriedClientHello",
+      "expectingClientCertificate",
+      "expectingClientCertificateVerify",
+      "expectingClientFinished",
+      "connected",
+      "closed",
+      "failed"
+    ],
+    "terminalStates": ["closed", "failed"],
+    "transitions": [
+      ["expectingClientHello", "expectingRetriedClientHello"],
+      ["expectingClientHello", "expectingClientCertificate"],
+      ["expectingClientHello", "expectingClientFinished"],
+      ["expectingRetriedClientHello", "expectingClientCertificate"],
+      ["expectingRetriedClientHello", "expectingClientFinished"],
+      ["expectingClientCertificate", "expectingClientCertificateVerify"],
+      ["expectingClientCertificate", "expectingClientFinished"],
+      ["expectingClientCertificateVerify", "expectingClientFinished"],
+      ["expectingClientFinished", "connected"],
+      ["connected", "connected"],
+      ["expectingClientHello", "closed"],
+      ["expectingRetriedClientHello", "closed"],
+      ["expectingClientCertificate", "closed"],
+      ["expectingClientCertificateVerify", "closed"],
+      ["expectingClientFinished", "closed"],
+      ["connected", "closed"],
+      ["closed", "closed"],
+      ["expectingClientHello", "failed"],
+      ["expectingRetriedClientHello", "failed"],
+      ["expectingClientCertificate", "failed"],
+      ["expectingClientCertificateVerify", "failed"],
+      ["expectingClientFinished", "failed"],
+      ["connected", "failed"],
+      ["failed", "failed"]
+    ]
+  },
+  "tls13_client_handshake": {
+    "states": [
+      "idle",
+      "expectingServerHello",
+      "expectingRetriedServerHello",
+      "expectingEncryptedExtensions",
+      "expectingServerCertificateOrRequest",
+      "expectingServerCertificate",
+      "expectingServerCertificateVerify",
+      "expectingServerFinished",
+      "connected",
+      "closed"
+    ],
+    "terminalStates": ["closed"],
+    "transitions": [
+      ["idle", "expectingServerHello"],
+      ["expectingServerHello", "expectingRetriedServerHello"],
+      ["expectingServerHello", "expectingEncryptedExtensions"],
+      ["expectingRetriedServerHello", "expectingEncryptedExtensions"],
+      ["expectingEncryptedExtensions", "expectingServerCertificateOrRequest"],
+      ["expectingEncryptedExtensions", "expectingServerFinished"],
+      ["expectingServerCertificateOrRequest", "expectingServerCertificate"],
+      ["expectingServerCertificateOrRequest", "expectingServerCertificateVerify"],
+      ["expectingServerCertificate", "expectingServerCertificateVerify"],
+      ["expectingServerCertificateVerify", "expectingServerFinished"],
+      ["expectingServerFinished", "connected"],
+      ["connected", "connected"],
+      ["idle", "closed"],
+      ["expectingServerHello", "closed"],
+      ["expectingRetriedServerHello", "closed"],
+      ["expectingEncryptedExtensions", "closed"],
+      ["expectingServerCertificateOrRequest", "closed"],
+      ["expectingServerCertificate", "closed"],
+      ["expectingServerCertificateVerify", "closed"],
+      ["expectingServerFinished", "closed"],
+      ["connected", "closed"],
+      ["closed", "closed"]
+    ]
+  }
+}

@@ -39,8 +39,18 @@ public struct TLSServerConnection: Sendable {
     var transcript: TLSTranscriptHash?
     /// The §7.1 key-schedule ladder (created with the transcript).
     var schedule: TLSKeySchedule?
-    /// The machine state (§A.2).
-    public internal(set) var state: TLSServerHandshakeState = .expectingClientHello
+    /// The machine state (§A.2), mutated only through the formally verified transition funnel.
+    public private(set) var state: TLSServerHandshakeState = .expectingClientHello
+
+    /// Advances the server handshake state only along edges permitted by the generated formal
+    /// RFC 8446 §A.2 automaton (`docs/formal/tls13_server_handshake.smt2`).
+    /// @fc:proof establishes smt2:tls13_server_handshake!allowed_edge
+    mutating func advanceState(to next: TLSServerHandshakeState) throws(TLSHandshakeError) {
+        guard state.canTransition(to: next) else {
+            throw .illegalParameter("illegal TLS server handshake state transition")
+        }
+        state = next
+    }
     /// The completed handshake's outcome (nil until `.handshakeCompleted` fires).
     public internal(set) var negotiated: TLSNegotiatedParameters?
 
@@ -214,6 +224,7 @@ public struct TLSServerConnection: Sendable {
     ///
     /// Legal after the peer's own `close_notify` too (§6.1: "each party MUST send a
     /// close_notify ... before closing its write side"); a no-op once failed or already sent.
+    /// @fc:proof establishes smt2:tls13_server_handshake!term_ok
     public mutating func close() {
         if case .failed = state {
             return
@@ -233,6 +244,7 @@ public struct TLSServerConnection: Sendable {
     /// state, and hands back the typed error for the caller's throw.
     ///
     /// Idempotent — a second failure cannot re-alert or overwrite the first.
+    /// @fc:proof establishes smt2:tls13_server_handshake!term_ok
     mutating func fail(_ error: TLSHandshakeError) -> TLSHandshakeError {
         guard !state.isTerminal else {
             return error

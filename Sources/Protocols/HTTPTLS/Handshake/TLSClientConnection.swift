@@ -22,8 +22,24 @@ public struct TLSClientConnection: Sendable {
     var transcript: TLSTranscriptHash?
     var schedule: TLSKeySchedule?
 
-    /// Current client handshake state (§A.1).
-    public internal(set) var state: TLSClientHandshakeState = .idle
+    /// Current client handshake state (§A.1), mutated only through the formally verified transition funnel.
+    public private(set) var state: TLSClientHandshakeState = .idle
+
+    /// Advances the client handshake state only along edges permitted by the generated formal
+    /// RFC 8446 §A.1 automaton (`docs/formal/tls13_client_handshake.smt2`).
+    /// @fc:proof establishes smt2:tls13_client_handshake!allowed_edge
+    mutating func advanceState(to next: TLSClientHandshakeState) throws(TLSHandshakeError) {
+        guard state.canTransition(to: next) else {
+            throw .illegalParameter("illegal TLS client handshake state transition")
+        }
+        state = next
+    }
+
+    /// Transitions cleanly to `.closed` from any state (terminal absorption).
+    /// @fc:proof establishes smt2:tls13_client_handshake!term_ok
+    mutating func markClosed() {
+        state = .closed
+    }
     /// Negotiated handshake parameters once `.connected`.
     public internal(set) var negotiated: TLSNegotiatedParameters?
 
@@ -150,7 +166,7 @@ public struct TLSClientConnection: Sendable {
         else {
             try emit(handshake: hello)
         }
-        state = .expectingServerHello
+        try advanceState(to: .expectingServerHello)
     }
 
     /// Drains every queued outbound wire record.

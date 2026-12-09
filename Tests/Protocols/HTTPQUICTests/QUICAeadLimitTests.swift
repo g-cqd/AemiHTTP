@@ -111,4 +111,38 @@ struct QUICAeadLimitTests {
             #expect(code.rawValue == 0x0F)
         }
     }
+
+    @Test(
+        "Generated formal TLS 1.3 state-transition tables reject illegal shortcuts and terminal escapes"
+    )
+    func formalTLSHandshakeAutomataRejectIllegalEdges() {
+        #expect(
+            QUICTransportErrorCode.aeadLimitReached.rawValue
+                == QUICFormalLimits.aeadLimitReachedRawValue)
+
+        // Server RFC 8446 §A.2 forbidden edges
+        #expect(TLSServerHandshakeState.expectingClientHello.canTransition(to: .connected) == false)
+        #expect(
+            TLSServerHandshakeState.expectingRetriedClientHello.canTransition(
+                to: .expectingRetriedClientHello
+            ) == false
+        )
+        #expect(TLSServerHandshakeState.closed.canTransition(to: .connected) == false)
+        #expect(
+            TLSServerHandshakeState.failed(.invalidFinished).canTransition(to: .connected) == false
+        )
+        #expect(
+            TLSServerHandshakeState.expectingClientFinished.canTransition(to: .connected) == true)
+
+        // Client RFC 8446 §A.1 forbidden edges
+        #expect(TLSClientHandshakeState.idle.canTransition(to: .connected) == false)
+        #expect(
+            TLSClientHandshakeState.expectingRetriedServerHello.canTransition(
+                to: .expectingRetriedServerHello
+            ) == false
+        )
+        #expect(TLSClientHandshakeState.closed.canTransition(to: .connected) == false)
+        #expect(
+            TLSClientHandshakeState.expectingServerFinished.canTransition(to: .connected) == true)
+    }
 }
