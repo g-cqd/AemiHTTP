@@ -33,6 +33,18 @@ extension CLIOptions {
                 let val = try requireValue(args, after: index, flag: "--balance")
                 proxy.balancing = val == "rr" ? .roundRobin : .powerOfTwoChoices
                 return 2
+            case "--resolve":
+                let raw = try requireValue(args, after: index, flag: "--resolve")
+                guard let eq = raw.firstIndex(of: "=") else {
+                    throw ParseError.message("--resolve requires host[:port]=address")
+                }
+                let key = String(raw[..<eq])
+                let address = String(raw[raw.index(after: eq)...])
+                guard !key.isEmpty, !address.isEmpty else {
+                    throw ParseError.message("--resolve requires host[:port]=address")
+                }
+                proxy.resolveOverrides[key] = address
+                return 2
             default:
                 return nil
         }

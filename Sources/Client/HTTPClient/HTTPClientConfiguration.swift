@@ -42,6 +42,42 @@ public struct HTTPClientConfiguration: Sendable {
     /// (SSRF / DNS-rebinding defense — CWE-918). `nil` allows any resolved IP; set e.g.
     /// `{ !IPPrefixSet.nonGloballyRoutable.contains($0) }` for untrusted URLs.
     public var connectAddressFilter: (@Sendable (IPAddress) -> Bool)?
+    /// Static connect-address overrides (`--resolve`-style) mapping `"host:port"` (checked first,
+    /// ASCII case-insensitive) or `"host"` to an IP literal or dial target.
+    ///
+    /// Dials the mapped address while keeping the logical hostname for TLS SNI, certificate SAN
+    /// verification, the HTTP `Host` header, and TLS session cache keys — useful for shadow
+    /// proxies where `/etc/hosts` redirects the public hostname locally.
+    public var resolveOverrides: [String: String] = [:]
+
+    /// Resolves the dial host for `host:port` using `overrides`, falling back to `host`.
+    public static func resolveConnectHost(
+        host: String,
+        port: UInt16,
+        overrides: [String: String]
+    ) -> String {
+        guard !overrides.isEmpty else {
+            return host
+        }
+        let lowerHost = host.lowercased()
+        let hostPort = "\(lowerHost):\(port)"
+        if let exact = overrides[hostPort] {
+            return exact
+        }
+        if let wildcard = overrides[lowerHost] {
+            return wildcard
+        }
+        for (key, value) in overrides {
+            let lowered = key.lowercased()
+            if lowered == hostPort {
+                return value
+            }
+        }
+        for (key, value) in overrides where key.lowercased() == lowerHost {
+            return value
+        }
+        return host
+    }
     /// How each origin's connections reach it: directly (the default) or through a proxy.
     ///
     /// HTTP/3 does not go through a proxy: an origin with one uses HTTP/2 or HTTP/1.1. With a

@@ -41,7 +41,8 @@ extension HTTPConnectionPool {
         let dialer = PortableQUICClientDialer(
             trustAnchors: trustAnchors(),
             addressFilter: configuration.connectAddressFilter,
-            postQuantumOnly: configuration.postQuantumOnly
+            postQuantumOnly: configuration.postQuantumOnly,
+            resolveOverrides: configuration.resolveOverrides
         )
         return (dialer, true)
     }

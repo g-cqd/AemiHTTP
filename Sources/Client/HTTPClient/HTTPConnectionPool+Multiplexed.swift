@@ -49,12 +49,18 @@ extension HTTPConnectionPool {
     ) async throws -> (HTTPClientConnection, fresh: Bool, promotedH2: HTTP2ClientDriver?) {
         do {
             let offers = (allowH2Promotion && origin.isSecure) ? alpnOffers : ["http/1.1"]
+            let dialHost = HTTPClientConfiguration.resolveConnectHost(
+                host: origin.host,
+                port: origin.port,
+                overrides: configuration.resolveOverrides
+            )
             let connection = try await HTTPClientConnection.open(
                 origin: origin,
                 tls: HTTPClientTLSSettings(configuration, sessionCache: tlsSessionCache),
                 alpnProtocols: offers,
                 addressFilter: configuration.connectAddressFilter,
-                proxy: try await router.route(for: origin)
+                proxy: try await router.route(for: origin),
+                connectHost: dialHost
             )
             if allowH2Promotion, await connection.negotiatedALPN == "h2" {
                 let driver = HTTP2ClientDriver(

@@ -121,7 +121,8 @@ enum AHCLI {
             balancing: config.balancing,
             hostPolicy: hostPolicy,
             stripPathPrefix: config.stripPrefix,
-            trustedProxies: trusted
+            trustedProxies: trusted,
+            resolveOverrides: config.resolveOverrides
         )
         let pathRoutes = config.pathRoutes.map { spec in
             StaticOrProxyResponder.PrefixRoute(
@@ -131,7 +132,8 @@ enum AHCLI {
                     upstreams: spec.upstreams,
                     balancing: config.balancing,
                     hostPolicy: hostPolicy,
-                    trustedProxies: trusted
+                    trustedProxies: trusted,
+                    resolveOverrides: config.resolveOverrides
                 )
             )
         }
@@ -143,7 +145,8 @@ enum AHCLI {
                     upstreams: spec.upstreams,
                     balancing: config.balancing,
                     hostPolicy: hostPolicy,
-                    trustedProxies: trusted
+                    trustedProxies: trusted,
+                    resolveOverrides: config.resolveOverrides
                 )
             )
         }

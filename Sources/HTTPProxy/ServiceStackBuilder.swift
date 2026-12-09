@@ -102,6 +102,7 @@ public enum ServiceStackBuilder: Sendable {
                 hostPolicy: hostPolicy,
                 stripPathPrefix: spec.stripPrefix,
                 trustedProxies: trusted,
+                resolveOverrides: spec.resolve,
                 taskProvider: taskProvider
             )
             primaryProxy = p
@@ -143,6 +144,7 @@ public enum ServiceStackBuilder: Sendable {
                     balancing: balancing,
                     hostPolicy: hostPolicy,
                     trustedProxies: trusted,
+                    resolveOverrides: spec.resolve,
                     taskProvider: taskProvider
                 )
             let pathRoutes = try spec.pathRoutes.map {
@@ -157,6 +159,7 @@ public enum ServiceStackBuilder: Sendable {
                         hostPolicy: hostPolicy,
                         stripPathPrefix: route.stripPrefix,
                         trustedProxies: trusted,
+                        resolveOverrides: spec.resolve,
                         taskProvider: taskProvider
                     )
                 )
@@ -172,6 +175,7 @@ public enum ServiceStackBuilder: Sendable {
                         balancing: balancing,
                         hostPolicy: hostPolicy,
                         trustedProxies: trusted,
+                        resolveOverrides: spec.resolve,
                         taskProvider: taskProvider
                     )
                 )

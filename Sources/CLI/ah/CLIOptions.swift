@@ -87,6 +87,7 @@ struct CLIOptions: Sendable {
         ]
         var customMIMETypes: [String: String] = [:]
         var extraHeaders: [HTTPField] = []
+        var resolveOverrides: [String: String] = [:]
         var healthPath: String?
         var healthIntervalSeconds = 10
         var healthTimeoutSeconds = 3
@@ -128,7 +129,7 @@ struct CLIOptions: Sendable {
         "           [--proxy-prefix /api] [--fallback-prefix /docs]",
         "           [--route /mcp=http://127.0.0.1:3133] [--route-exact /=http://127.0.0.1:3134]",
         "           [--accept-route text/markdown=http://127.0.0.1:3134]",
-        "           [--mime pathOrExt=type] [--header 'Name: Value']",
+        "           [--mime pathOrExt=type] [--header 'Name: Value'] [--resolve host[:port]=ip]",
         "           [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
         "           [--tls-cert <pem> --tls-key <pem> | --tls-p12 <p12> [--tls-pass <pass>]]",
         "           [--no-security-headers] [--quiet]",

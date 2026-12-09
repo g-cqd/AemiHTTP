@@ -343,6 +343,9 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         public var handlerExecution: String?
         /// Optional HTTPS listener configuration (PEM or PKCS#12).
         public var tls: TLSSpec?
+        /// Static upstream connect-address overrides (`"host:port"` or `"host"` -> IP), keeping
+        /// the logical hostname for TLS SNI, certificate verification, and `Host`.
+        public var resolve: [String: String]
 
         /// Creates a new configuration instance.
         public init(
@@ -373,7 +376,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             maxInflight: Int? = nil,
             adaptiveConcurrency: Bool = false,
             handlerExecution: String? = nil,
-            tls: TLSSpec? = nil
+            tls: TLSSpec? = nil,
+            resolve: [String: String] = [:]
         ) {
             self.name = name
             self.host = host
@@ -403,6 +407,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.adaptiveConcurrency = adaptiveConcurrency
             self.handlerExecution = handlerExecution
             self.tls = tls
+            self.resolve = resolve
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -411,7 +416,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             case upstreams, stripPrefix, staticDir, notFoundFile
             case proxyPrefixes, fallbackPrefixes, pathRoutes, acceptRoutes
             case mimeTypes, headers, health
-            case maxInflight, adaptiveConcurrency, handlerExecution, tls
+            case maxInflight, adaptiveConcurrency, handlerExecution, tls, resolve
         }
 
         /// Creates a new configuration instance.
@@ -449,6 +454,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
                 try c.decodeIfPresent(Bool.self, forKey: .adaptiveConcurrency) ?? false
             self.handlerExecution = try c.decodeIfPresent(String.self, forKey: .handlerExecution)
             self.tls = try c.decodeIfPresent(TLSSpec.self, forKey: .tls)
+            self.resolve = try c.decodeIfPresent([String: String].self, forKey: .resolve) ?? [:]
         }
     }
 

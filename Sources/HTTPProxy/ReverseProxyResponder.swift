@@ -52,6 +52,7 @@ public struct ReverseProxyResponder: HTTPResponder {
         trustedProxies: IPPrefixSet = .none,
         outlierFailureThreshold: Int = 3,
         outlierEjectionDuration: Duration = .seconds(15),
+        resolveOverrides: [String: String] = [:],
         taskProvider: any TaskProvider = LiveTaskProvider()
     ) {
         self.pool = UpstreamPoolState(
@@ -70,6 +71,7 @@ public struct ReverseProxyResponder: HTTPResponder {
             config.maxConnectionsPerHost = 64
             config.maxIdleConnectionsPerHost = 64
             config.idleTimeout = .seconds(15)
+            config.resolveOverrides = resolveOverrides
             self.client = HTTPClient(configuration: config, taskProvider: taskProvider)
         }
         self.hostPolicy = hostPolicy

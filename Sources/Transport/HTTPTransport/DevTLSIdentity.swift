@@ -96,7 +96,11 @@ public enum DevTLSIdentity {
                     keyPath: key,
                     certificatePath: certificate,
                     commonName: commonName,
-                    extensions: ["subjectAltName=DNS:localhost,IP:127.0.0.1"]
+                    extensions: [
+                        commonName == "localhost"
+                            ? "subjectAltName=DNS:localhost,IP:127.0.0.1"
+                            : "subjectAltName=DNS:\(commonName),DNS:localhost,IP:127.0.0.1"
+                    ]
                 )
             )
             return (

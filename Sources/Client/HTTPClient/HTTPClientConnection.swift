@@ -61,8 +61,10 @@ actor HTTPClientConnection {
         tls: HTTPClientTLSSettings,
         alpnProtocols: [String] = ["h2", "http/1.1"],
         addressFilter: (@Sendable (IPAddress) -> Bool)? = nil,
-        proxy: ProxyHop? = nil
+        proxy: ProxyHop? = nil,
+        connectHost: String? = nil
     ) async throws -> HTTPClientConnection {
+        let dialHost = connectHost ?? origin.host
         #if canImport(Network) && canImport(Security)
             if origin.isSecure, tls.stack == .platform {
                 if tls.postQuantumOnly {
@@ -73,6 +75,7 @@ actor HTTPClientConnection {
                 }
                 return try await openPlatform(
                     origin: origin,
+                    dialHost: dialHost,
                     tls: tls,
                     alpnProtocols: alpnProtocols,
                     addressFilter: addressFilter,
@@ -83,7 +86,12 @@ actor HTTPClientConnection {
         let anchors = origin.isSecure ? tls.anchors ?? TLSTrustAnchors.platform : nil
         let transport: any TransportConnection
         do {
-            transport = try await dialTCP(origin, addressFilter: addressFilter, proxy: proxy)
+            transport = try await dialTCP(
+                origin,
+                dialHost: dialHost,
+                addressFilter: addressFilter,
+                proxy: proxy
+            )
         }
         catch let error as CancellationError {
             throw error
@@ -140,12 +148,13 @@ actor HTTPClientConnection {
     /// It goes to the origin, through a tunnel, or to an HTTP proxy taking absolute-form requests.
     private static func dialTCP(
         _ origin: HTTPOrigin,
+        dialHost: String,
         addressFilter: (@Sendable (IPAddress) -> Bool)?,
         proxy: ProxyHop?
     ) async throws -> any TransportConnection {
         guard let proxy else {
             return try await TCPClientConnector.connect(
-                host: origin.host,
+                host: dialHost,
                 port: origin.port,
                 addressFilter: addressFilter
             )
@@ -154,7 +163,7 @@ actor HTTPClientConnection {
             return try await ProxyClientConnector.connectToProxy(proxy)
         }
         return try await ProxyClientConnector.connect(
-            host: origin.host,
+            host: dialHost,
             port: origin.port,
             via: proxy,
             addressFilter: addressFilter
@@ -164,6 +173,7 @@ actor HTTPClientConnection {
     #if canImport(Network) && canImport(Security)
         private static func openPlatform(
             origin: HTTPOrigin,
+            dialHost: String,
             tls: HTTPClientTLSSettings,
             alpnProtocols: [String],
             addressFilter: (@Sendable (IPAddress) -> Bool)?,
@@ -177,7 +187,7 @@ actor HTTPClientConnection {
             )
             do {
                 let transport = try await NetworkFrameworkClientConnector.connect(
-                    host: origin.host,
+                    host: dialHost,
                     port: origin.port,
                     tls: options,
                     addressFilter: addressFilter,

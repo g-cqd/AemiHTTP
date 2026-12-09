@@ -14,6 +14,8 @@ public struct PortableQUICClientDialer: QUICClientDialer {
     /// When `true`, only post-quantum hybrid key exchange is offered and accepted; classical-only
     /// servers (and runtimes without ML-KEM) fail the handshake.
     public let postQuantumOnly: Bool
+    /// Static connect-address overrides (`host:port` or `host` -> IP) keeping `host` as TLS SNI.
+    public let resolveOverrides: [String: String]
 
     private static let dialOffloadPool = BlockingOffloadPool(width: 4, maxDepth: 256)
 
@@ -22,12 +24,14 @@ public struct PortableQUICClientDialer: QUICClientDialer {
         trustAnchors: TLSTrustAnchors? = nil,
         handshakeTimeout: Duration = .seconds(10),
         addressFilter: (@Sendable (IPAddress) -> Bool)? = nil,
-        postQuantumOnly: Bool = false
+        postQuantumOnly: Bool = false,
+        resolveOverrides: [String: String] = [:]
     ) {
         self.trustAnchors = trustAnchors
         self.handshakeTimeout = handshakeTimeout
         self.addressFilter = addressFilter
         self.postQuantumOnly = postQuantumOnly
+        self.resolveOverrides = resolveOverrides
     }
 
     /// Dials `host:port` over UDP and completes a QUIC v1 / TLS 1.3 handshake.
@@ -47,12 +51,17 @@ public struct PortableQUICClientDialer: QUICClientDialer {
                 "no system trust anchors available for QUIC client"
             )
         }
+        let dialHost = HTTPClientConfiguration.resolveConnectHost(
+            host: host,
+            port: port,
+            overrides: resolveOverrides
+        )
         let filter = addressFilter
         let fd: Int32 = try await Self.dialOffloadPool
             .run {
                 Result {
                     try PortableQUICClientConnection.openConnectedUDPSocket(
-                        host: host, port: port, addressFilter: filter
+                        host: dialHost, port: port, addressFilter: filter
                     )
                 }
             }
