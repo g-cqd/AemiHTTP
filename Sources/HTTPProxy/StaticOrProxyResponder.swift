@@ -63,7 +63,7 @@ public struct StaticOrProxyResponder: HTTPResponder {
         }
     }
 
-    private let staticFiles: FileResponder
+    private let staticFiles: FileResponder?
     private let proxy: ReverseProxyResponder
     private let pathRoutes: [PrefixRoute]
     private let acceptRoutes: [AcceptRoute]
@@ -72,9 +72,10 @@ public struct StaticOrProxyResponder: HTTPResponder {
     private let notFoundPage: FileResponder?
     private let proxyNonStaticMethods: Bool
 
-    /// Creates a static-first + reverse-proxy responder.
+    /// Creates a static-first + reverse-proxy responder (or a pure routed reverse proxy when
+    /// `staticFiles` is `nil`).
     public init(
-        staticFiles: FileResponder,
+        staticFiles: FileResponder? = nil,
         proxy: ReverseProxyResponder,
         pathRoutes: [PrefixRoute] = [],
         acceptRoutes: [AcceptRoute] = [],
@@ -101,26 +102,13 @@ public struct StaticOrProxyResponder: HTTPResponder {
         context: RequestContext
     ) async -> ServerResponse {
         let pathOnly = Self.pathOnly(request.path)
-        for route in pathRoutes {
-            let matched =
-                route.exact
-                ? (pathOnly == Substring(route.prefix))
-                : Self.matches(pathOnly, prefix: route.prefix)
-            if matched {
-                return await route.proxy.respond(to: request, body: body, context: context)
-            }
-        }
-        if !acceptRoutes.isEmpty,
-            let accept = request.headerFields[.accept]?.lowercased()
-        {
-            for route in acceptRoutes
-            where Self.acceptsMediaType(accept, mediaType: route.mediaType) {
-                if !Self.matchesAny(pathOnly, prefixes: route.excludedPrefixes) {
-                    return await route.proxy.respond(to: request, body: body, context: context)
-                }
-            }
+        if let matchedProxy = matchExplicitRoute(for: request, pathOnly: pathOnly) {
+            return await matchedProxy.respond(to: request, body: body, context: context)
         }
         if Self.matchesAny(pathOnly, prefixes: alwaysProxyPrefixes) {
+            return await proxy.respond(to: request, body: body, context: context)
+        }
+        guard let staticFiles else {
             return await proxy.respond(to: request, body: body, context: context)
         }
         guard request.method == .get || request.method == .head else {
@@ -145,6 +133,32 @@ public struct StaticOrProxyResponder: HTTPResponder {
             return await notFoundPage.respond(to: request, body: body, context: context)
         }
         return staticResponse
+    }
+
+    private func matchExplicitRoute(
+        for request: HTTPRequest,
+        pathOnly: Substring
+    ) -> ReverseProxyResponder? {
+        for route in pathRoutes {
+            let matched =
+                route.exact
+                ? (pathOnly == Substring(route.prefix))
+                : Self.matches(pathOnly, prefix: route.prefix)
+            if matched {
+                return route.proxy
+            }
+        }
+        if !acceptRoutes.isEmpty,
+            let accept = request.headerFields[.accept]?.lowercased()
+        {
+            for route in acceptRoutes
+            where Self.acceptsMediaType(accept, mediaType: route.mediaType)
+                && !Self.matchesAny(pathOnly, prefixes: route.excludedPrefixes)
+            {
+                return route.proxy
+            }
+        }
+        return nil
     }
 
     private static func appendVaryAccept(_ response: inout ServerResponse) {

@@ -99,7 +99,7 @@ extension CLIOptions {
         _ args: [String], index: Int, into proxy: inout ProxyConfig
     ) throws -> Int? {
         switch args[index] {
-            case "--route", "--route-exact":
+            case "--route", "--route-exact", "--route-preserve-host", "--route-rewrite-host":
                 let flag = args[index]
                 let raw = try requireValue(args, after: index, flag: flag)
                 guard let eq = raw.firstIndex(of: "=") else {
@@ -112,11 +112,21 @@ extension CLIOptions {
                 guard !upstreams.isEmpty else {
                     throw ParseError.message("\(flag) requires at least one upstream URL")
                 }
+                let preserveOverride: Bool? =
+                    switch flag {
+                        case "--route-preserve-host":
+                            true
+                        case "--route-rewrite-host":
+                            false
+                        default:
+                            nil
+                    }
                 proxy.pathRoutes.append(
                     PathRouteSpec(
                         prefix: prefix,
                         exact: flag == "--route-exact",
-                        upstreams: upstreams
+                        upstreams: upstreams,
+                        preserveHost: preserveOverride
                     )
                 )
                 return 2

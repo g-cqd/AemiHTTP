@@ -125,13 +125,20 @@ enum AHCLI {
             resolveOverrides: config.resolveOverrides
         )
         let pathRoutes = config.pathRoutes.map { spec in
-            StaticOrProxyResponder.PrefixRoute(
+            let routePolicy: ReverseProxyResponder.HostPolicy =
+                if let preserve = spec.preserveHost {
+                    preserve ? .preserveIncoming : .rewriteToUpstream
+                }
+                else {
+                    hostPolicy
+                }
+            return StaticOrProxyResponder.PrefixRoute(
                 prefix: spec.prefix,
                 exact: spec.exact,
                 proxy: ReverseProxyResponder(
                     upstreams: spec.upstreams,
                     balancing: config.balancing,
-                    hostPolicy: hostPolicy,
+                    hostPolicy: routePolicy,
                     trustedProxies: trusted,
                     resolveOverrides: config.resolveOverrides
                 )
@@ -151,25 +158,29 @@ enum AHCLI {
             )
         }
         let core: any HTTPResponder =
-            if let staticDir = config.staticDir {
+            if config.staticDir != nil || !pathRoutes.isEmpty || !acceptRoutes.isEmpty {
                 StaticOrProxyResponder(
-                    staticFiles: FileResponder(
-                        root: staticDir,
-                        precompressed: true,
-                        customMIMETypes: config.customMIMETypes
-                    ),
+                    staticFiles: config.staticDir.map {
+                        FileResponder(
+                            root: $0,
+                            precompressed: true,
+                            customMIMETypes: config.customMIMETypes
+                        )
+                    },
                     proxy: proxy,
                     pathRoutes: pathRoutes,
                     acceptRoutes: acceptRoutes,
                     alwaysProxyPrefixes: config.proxyPrefixes,
                     fallbackProxyPrefixes: config.fallbackPrefixes,
-                    notFoundPage: config.notFoundFile.map {
-                        FileResponder(
-                            root: staticDir,
-                            precompressed: true,
-                            notFoundFile: $0,
-                            customMIMETypes: config.customMIMETypes
-                        )
+                    notFoundPage: config.staticDir.flatMap { staticDir in
+                        config.notFoundFile.map {
+                            FileResponder(
+                                root: staticDir,
+                                precompressed: true,
+                                notFoundFile: $0,
+                                customMIMETypes: config.customMIMETypes
+                            )
+                        }
                     }
                 )
             }

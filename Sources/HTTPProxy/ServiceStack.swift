@@ -140,22 +140,30 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         public var upstreams: [String]
         /// Optional leading path prefix stripped before forwarding upstream.
         public var stripPrefix: String?
+        /// Optional per-route override for the site's `preserveHost` policy (`nil` inherits site).
+        public var preserveHost: Bool?
+        /// Optional explicit `Host` header value stamped on upstream requests for this route.
+        public var host: String?
 
         /// Creates a new configuration instance.
         public init(
             prefix: String,
             exact: Bool = false,
             upstreams: [String],
-            stripPrefix: String? = nil
+            stripPrefix: String? = nil,
+            preserveHost: Bool? = nil,
+            host: String? = nil
         ) {
             self.prefix = prefix
             self.exact = exact
             self.upstreams = upstreams
             self.stripPrefix = stripPrefix
+            self.preserveHost = preserveHost
+            self.host = host
         }
 
         private enum CodingKeys: String, CodingKey {
-            case prefix, exact, upstreams, stripPrefix
+            case prefix, exact, upstreams, stripPrefix, preserveHost, host
         }
 
         /// Creates a new configuration instance.
@@ -165,6 +173,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.exact = try c.decodeIfPresent(Bool.self, forKey: .exact) ?? false
             self.upstreams = try c.decode([String].self, forKey: .upstreams)
             self.stripPrefix = try c.decodeIfPresent(String.self, forKey: .stripPrefix)
+            self.preserveHost = try c.decodeIfPresent(Bool.self, forKey: .preserveHost)
+            self.host = try c.decodeIfPresent(String.self, forKey: .host)
         }
     }
 
@@ -176,6 +186,10 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         public var upstreams: [String]
         /// Path prefixes excluded from content-negotiated routing.
         public var excludePrefixes: [String]
+        /// Optional per-route override for the site's `preserveHost` policy (`nil` inherits site).
+        public var preserveHost: Bool?
+        /// Optional explicit `Host` header value stamped on upstream requests for this route.
+        public var host: String?
 
         /// Creates a new configuration instance.
         public init(
@@ -183,15 +197,19 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             upstreams: [String],
             excludePrefixes: [String] = [
                 "/api", "/assets", "/worker", "/data", "/symbols", "/fonts"
-            ]
+            ],
+            preserveHost: Bool? = nil,
+            host: String? = nil
         ) {
             self.mediaType = mediaType
             self.upstreams = upstreams
             self.excludePrefixes = excludePrefixes
+            self.preserveHost = preserveHost
+            self.host = host
         }
 
         private enum CodingKeys: String, CodingKey {
-            case mediaType, upstreams, excludePrefixes
+            case mediaType, upstreams, excludePrefixes, preserveHost, host
         }
 
         /// Creates a new configuration instance.
@@ -202,6 +220,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.excludePrefixes =
                 try c.decodeIfPresent([String].self, forKey: .excludePrefixes)
                 ?? ["/api", "/assets", "/worker", "/data", "/symbols", "/fonts"]
+            self.preserveHost = try c.decodeIfPresent(Bool.self, forKey: .preserveHost)
+            self.host = try c.decodeIfPresent(String.self, forKey: .host)
         }
     }
 

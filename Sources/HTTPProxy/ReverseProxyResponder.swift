@@ -24,11 +24,13 @@ internal import Synchronization
 /// Forwards incoming `HTTPServer` requests to one or more upstream HTTP/HTTPS backends.
 public struct ReverseProxyResponder: HTTPResponder {
     /// How incoming `Host` headers are forwarded to the upstream.
-    public enum HostPolicy: Sendable {
+    public enum HostPolicy: Sendable, Equatable {
         /// Rewrite `Host` to the selected upstream's authority (safe default for virtual hosts).
         case rewriteToUpstream
         /// Preserve the client's original `Host` header.
         case preserveIncoming
+        /// Stamp an explicit `Host` header value regardless of the incoming or upstream host.
+        case fixed(String)
     }
 
     private let pool: UpstreamPoolState
@@ -239,8 +241,15 @@ public struct ReverseProxyResponder: HTTPResponder {
         // so `HTTPClient` connects to the actual upstream socket; when `.preserveIncoming` is set, the client's
         // original `Host` is placed in `headerFields[.host]` so the wire `Host:` header preserves the virtual host.
         fields.removeAll(named: .host)
-        if case .preserveIncoming = hostPolicy, let incomingHost = request.effectiveAuthority {
-            _ = fields.setValue(incomingHost, for: .host)
+        switch hostPolicy {
+            case .rewriteToUpstream:
+                break
+            case .preserveIncoming:
+                if let incomingHost = request.effectiveAuthority {
+                    _ = fields.setValue(incomingHost, for: .host)
+                }
+            case .fixed(let host):
+                _ = fields.setValue(host, for: .host)
         }
 
         let targetPath = rewritePath(request.path, upstream: upstream)

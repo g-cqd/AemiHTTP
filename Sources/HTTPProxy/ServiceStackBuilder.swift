@@ -128,6 +128,20 @@ public enum ServiceStackBuilder: Sendable {
         return BuiltSite(responder: responder, healthTargets: healthTargets)
     }
 
+    private static func resolveHostPolicy(
+        explicitHost: String?,
+        preserveHost: Bool?,
+        defaultPolicy: ReverseProxyResponder.HostPolicy
+    ) -> ReverseProxyResponder.HostPolicy {
+        if let explicitHost, !explicitHost.isEmpty {
+            return .fixed(explicitHost)
+        }
+        if let preserveHost {
+            return preserveHost ? .preserveIncoming : .rewriteToUpstream
+        }
+        return defaultPolicy
+    }
+
     private static func buildCoreResponder(
         spec: ServiceStack.SiteSpec,
         primaryProxy: ReverseProxyResponder?,
@@ -136,75 +150,90 @@ public enum ServiceStackBuilder: Sendable {
         trusted: IPPrefixSet,
         taskProvider: any TaskProvider
     ) throws -> any HTTPResponder {
-        if let staticDir = spec.staticDir {
-            let fallbackProxy =
-                primaryProxy
-                ?? ReverseProxyResponder(
-                    upstreams: [],
+        let hasRoutes = !spec.pathRoutes.isEmpty || !spec.acceptRoutes.isEmpty
+        guard spec.staticDir != nil || hasRoutes else {
+            guard let primaryProxy else {
+                throw BuildError.missingUpstreams(site: spec.name)
+            }
+            return primaryProxy
+        }
+        let fallbackProxy =
+            primaryProxy
+            ?? ReverseProxyResponder(
+                upstreams: [],
+                balancing: balancing,
+                hostPolicy: hostPolicy,
+                trustedProxies: trusted,
+                resolveOverrides: spec.resolve,
+                taskProvider: taskProvider
+            )
+        let pathRoutes = try spec.pathRoutes.map {
+            route -> StaticOrProxyResponder.PrefixRoute in
+            let targets = try route.upstreams.map(parseUpstream)
+            let routePolicy = resolveHostPolicy(
+                explicitHost: route.host,
+                preserveHost: route.preserveHost,
+                defaultPolicy: hostPolicy
+            )
+            return StaticOrProxyResponder.PrefixRoute(
+                prefix: route.prefix,
+                exact: route.exact,
+                proxy: ReverseProxyResponder(
+                    upstreams: targets,
                     balancing: balancing,
-                    hostPolicy: hostPolicy,
+                    hostPolicy: routePolicy,
+                    stripPathPrefix: route.stripPrefix,
                     trustedProxies: trusted,
                     resolveOverrides: spec.resolve,
                     taskProvider: taskProvider
                 )
-            let pathRoutes = try spec.pathRoutes.map {
-                route -> StaticOrProxyResponder.PrefixRoute in
-                let targets = try route.upstreams.map(parseUpstream)
-                return StaticOrProxyResponder.PrefixRoute(
-                    prefix: route.prefix,
-                    exact: route.exact,
-                    proxy: ReverseProxyResponder(
-                        upstreams: targets,
-                        balancing: balancing,
-                        hostPolicy: hostPolicy,
-                        stripPathPrefix: route.stripPrefix,
-                        trustedProxies: trusted,
-                        resolveOverrides: spec.resolve,
-                        taskProvider: taskProvider
-                    )
-                )
-            }
-            let acceptRoutes = try spec.acceptRoutes.map {
-                route -> StaticOrProxyResponder.AcceptRoute in
-                let targets = try route.upstreams.map(parseUpstream)
-                return StaticOrProxyResponder.AcceptRoute(
-                    mediaType: route.mediaType,
-                    excludedPrefixes: route.excludePrefixes,
-                    proxy: ReverseProxyResponder(
-                        upstreams: targets,
-                        balancing: balancing,
-                        hostPolicy: hostPolicy,
-                        trustedProxies: trusted,
-                        resolveOverrides: spec.resolve,
-                        taskProvider: taskProvider
-                    )
-                )
-            }
-            return StaticOrProxyResponder(
-                staticFiles: FileResponder(
-                    root: staticDir,
-                    precompressed: true,
-                    customMIMETypes: spec.mimeTypes
-                ),
-                proxy: fallbackProxy,
-                pathRoutes: pathRoutes,
-                acceptRoutes: acceptRoutes,
-                alwaysProxyPrefixes: spec.proxyPrefixes,
-                fallbackProxyPrefixes: spec.fallbackPrefixes,
-                notFoundPage: spec.notFoundFile.map {
-                    FileResponder(
-                        root: staticDir,
-                        precompressed: true,
-                        notFoundFile: $0,
-                        customMIMETypes: spec.mimeTypes
-                    )
-                }
             )
         }
-        guard let primaryProxy else {
-            throw BuildError.missingUpstreams(site: spec.name)
+        let acceptRoutes = try spec.acceptRoutes.map {
+            route -> StaticOrProxyResponder.AcceptRoute in
+            let targets = try route.upstreams.map(parseUpstream)
+            let routePolicy = resolveHostPolicy(
+                explicitHost: route.host,
+                preserveHost: route.preserveHost,
+                defaultPolicy: hostPolicy
+            )
+            return StaticOrProxyResponder.AcceptRoute(
+                mediaType: route.mediaType,
+                excludedPrefixes: route.excludePrefixes,
+                proxy: ReverseProxyResponder(
+                    upstreams: targets,
+                    balancing: balancing,
+                    hostPolicy: routePolicy,
+                    trustedProxies: trusted,
+                    resolveOverrides: spec.resolve,
+                    taskProvider: taskProvider
+                )
+            )
         }
-        return primaryProxy
+        let staticFiles = spec.staticDir.map {
+            FileResponder(root: $0, precompressed: true, customMIMETypes: spec.mimeTypes)
+        }
+        let notFoundPage: FileResponder? =
+            if let staticDir = spec.staticDir, let notFound = spec.notFoundFile {
+                FileResponder(
+                    root: staticDir,
+                    precompressed: true,
+                    notFoundFile: notFound,
+                    customMIMETypes: spec.mimeTypes
+                )
+            }
+            else {
+                nil
+            }
+        return StaticOrProxyResponder(
+            staticFiles: staticFiles,
+            proxy: fallbackProxy,
+            pathRoutes: pathRoutes,
+            acceptRoutes: acceptRoutes,
+            alwaysProxyPrefixes: spec.proxyPrefixes,
+            fallbackProxyPrefixes: spec.fallbackPrefixes,
+            notFoundPage: notFoundPage
+        )
     }
 
     private static func buildMiddleware(spec: ServiceStack.SiteSpec) throws -> [any HTTPMiddleware]

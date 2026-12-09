@@ -63,6 +63,7 @@ struct CLIOptions: Sendable {
         var prefix: String
         var exact: Bool
         var upstreams: [ProxyUpstream]
+        var preserveHost: Bool?
     }
 
     struct AcceptRouteSpec: Sendable {
