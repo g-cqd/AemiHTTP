@@ -19,12 +19,15 @@ extension PortableQUICClientConnection {
     func startReadSource() {
         let sockFD = fd
         let gate = self.gate
-        let cont = inboundDatagramCont
+        let queue = inboundQueue
         let ioQueue = DispatchQueue(label: "aemi.quic.client.udp", qos: .userInitiated)
         let source = DispatchSource.makeReadSource(fileDescriptor: sockFD, queue: ioQueue)
+        // Reused across dispatch events on the serial `ioQueue` — avoids a 64 KiB alloc per event.
+        var buf = [UInt8](repeating: 0, count: 65_536)
         source.setEventHandler {
-            var buf = [UInt8](repeating: 0, count: 65_536)
-            while true {
+            var batch: [[UInt8]] = []
+            batch.reserveCapacity(64)
+            while batch.count < 64 {
                 let n =
                     gate.withOpen { fd in
                         buf.withUnsafeMutableBytes { raw -> Int in
@@ -39,11 +42,14 @@ extension PortableQUICClientConnection {
                         }
                     } ?? -1
                 guard n > 0 else { break }
-                cont.yield(Array(buf.prefix(n)))
+                batch.append(Array(buf.prefix(n)))
+            }
+            if !batch.isEmpty {
+                queue.enqueue(batch)
             }
         }
         source.setCancelHandler { [releaseDescriptor] in
-            cont.finish()
+            queue.finish()
             releaseDescriptor(sockFD)
         }
         source.resume()
@@ -56,10 +62,10 @@ extension PortableQUICClientConnection {
         onHandshakeComplete: @escaping @Sendable () -> Void,
         onFailure: @escaping @Sendable (any Error) -> Void
     ) {
-        let stream = inboundDatagrams
+        let queue = inboundQueue
         let task = Task { [weak self] in
             var signaledReady = false
-            for await dgram in stream {
+            while let batch = await queue.nextBatch() {
                 guard let self else {
                     return
                 }
@@ -67,7 +73,16 @@ extension PortableQUICClientConnection {
                     return
                 }
                 do {
-                    try await handleIncomingDatagram(dgram)
+                    if !(try await processApplicationBatch(batch)) {
+                        var anyAuthenticated = false
+                        for dgram in batch where try await handleIncomingDatagram(dgram) {
+                            anyAuthenticated = true
+                        }
+                        // RFC 9000 §10.1 & §13.2: restart idle timer and flush ACKs/credit once
+                        // per socket-drain batch instead of once per 1,200-byte datagram.
+                        noteActivity(authenticated: anyAuthenticated)
+                        try flushControlFrames()
+                    }
                     if !signaledReady, core.withLock(\.handshakeComplete) {
                         signaledReady = true
                         onHandshakeComplete()
@@ -87,7 +102,7 @@ extension PortableQUICClientConnection {
     }
 
     // swiftlint:disable:next cyclomatic_complexity
-    func handleIncomingDatagram(_ datagram: [UInt8]) async throws {
+    func handleIncomingDatagram(_ datagram: [UInt8]) async throws -> Bool {
         // Decode packets iteratively so if an Initial packet installs Handshake keys, a coalesced
         // Handshake packet in the same datagram can be decrypted on a second pass!
         let decoded = try decodeDatagram(datagram)
@@ -175,9 +190,6 @@ extension PortableQUICClientConnection {
             }
         }
 
-        // RFC 9000 §10.1: an authenticated packet restarts the idle timer.
-        noteActivity(authenticated: !decoded.isEmpty)
-        // Flush pending ACKs / flow-control updates / TLS Finished flight
-        try flushControlFrames()
+        return !decoded.isEmpty
     }
 }

@@ -65,6 +65,7 @@ extension PortableQUICClientConnection {
                     )
                     if sock >= 0 {
                         if unsafe connect(sock, sa, unsafe info.pointee.ai_addrlen) == 0 {
+                            Self.tuneUDPSocketBuffers(sock)
                             return sock
                         }
                         _ = Self.closeDescriptor(sock)
@@ -79,6 +80,20 @@ extension PortableQUICClientConnection {
             )
         }
         throw TransportError.ioFailed("UDP connect failed for \(host):\(port)")
+    }
+
+    /// Best-effort raise of UDP socket receive/send buffers so loopback and high-BDP bursts do not
+    /// overflow the small OS default (typically ~42 KiB on Darwin).
+    private static func tuneUDPSocketBuffers(_ sock: Int32) {
+        let len = socklen_t(MemoryLayout<Int32>.size)
+        for option in [SO_RCVBUF, SO_SNDBUF] {
+            for target: Int32 in [4 * 1_024 * 1_024, 2 * 1_024 * 1_024, 1_024 * 1_024] {
+                var size = target
+                if unsafe setsockopt(sock, SOL_SOCKET, option, &size, len) == 0 {
+                    break
+                }
+            }
+        }
     }
 
     static func extractIPAddress(

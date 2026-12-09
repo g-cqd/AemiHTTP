@@ -24,4 +24,25 @@ public struct PortableQUICFrameBatch: Sendable {
     public init() {
         // Nothing gathered yet.
     }
+
+    /// Merges `other` into this batch, coalescing contiguous non-reset stream deliveries to the
+    /// same stream so bulk downloads wake the stream consumer once per socket-drain batch.
+    public mutating func merge(_ other: Self) {
+        if !other.cryptoData.isEmpty { cryptoData.append(contentsOf: other.cryptoData) }
+        if !other.lostFrames.isEmpty { lostFrames.append(contentsOf: other.lostFrames) }
+        if !other.pathChallenges.isEmpty { pathChallenges.append(contentsOf: other.pathChallenges) }
+        if !other.streamGrants.isEmpty { streamGrants.append(contentsOf: other.streamGrants) }
+        for delivery in other.deliveries {
+            if delivery.resetCode == nil,
+                let lastIndex = deliveries.indices.last,
+                deliveries[lastIndex].resetCode == nil,
+                deliveries[lastIndex].stream.id == delivery.stream.id
+            {
+                deliveries[lastIndex].coalesce(delivery)
+            }
+            else {
+                deliveries.append(delivery)
+            }
+        }
+    }
 }

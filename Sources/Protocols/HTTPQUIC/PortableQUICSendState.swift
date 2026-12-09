@@ -14,7 +14,7 @@ internal import HTTPTransport
 /// The 1-RTT sending state of a portable QUIC connection, held under the connection's lock.
 public protocol PortableQUICSendState {
     /// The transport state both roles share.
-    var transport: PortableQUICTransportState { get set }
+    var transport: PortableQUICTransportState { get }
     /// Whether the connection was closed.
     var closed: Bool { get }
     /// The connection ID the peer chose, which every packet sent to it carries.
@@ -40,9 +40,9 @@ public protocol PortableQUICSendState {
     /// The packet protection for 1-RTT packets this endpoint sends, once derived.
     var applicationSend: QUICPacketProtection? { get set }
     /// The key phase bit of the current sending keys (RFC 9001 §6).
-    var sendKeyPhase: Bool { get }
+    var sendKeyPhase: Bool { get set }
     /// The key phase bit of the current receiving keys (RFC 9001 §6).
-    var receiveKeyPhase: Bool { get }
+    var receiveKeyPhase: Bool { get set }
 
     /// RFC 9000 §10.1: when the connection may be discarded for inactivity.
     var idle: QUICIdleTimer { get set }

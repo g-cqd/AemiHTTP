@@ -11,7 +11,10 @@ public import HTTPCore
 //
 
 /// Per-connection QUIC transport state common to both roles.
-public struct PortableQUICTransportState: Sendable {
+///
+/// Always owned exclusively under a connection's `Mutex<CoreState>`; reference semantics avoid
+/// copying all transport dictionaries and recovery state on every `PortableQUICSendState` witness call.
+public final class PortableQUICTransportState {
     /// Loss recovery for sent packets.
     public var recovery = QUICLossRecovery()
     /// The next packet number of each packet number space.
@@ -49,5 +52,9 @@ public struct PortableQUICTransportState: Sendable {
     /// Creates the state of a connection that advertised `limits`, as client or server.
     public init(isServer: Bool, limits: QUICTransportParameters) {
         ledger = QUICStreamLedger(isServer: isServer, limits: limits)
+    }
+
+    deinit {
+        // All stored collections release their own buffers.
     }
 }

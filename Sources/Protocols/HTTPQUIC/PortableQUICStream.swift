@@ -13,7 +13,8 @@ public final class PortableQUICStream: QUICStream, Sendable {
     private let consumedHandler: (@Sendable (QUICStreamID, Int) -> Void)?
 
     private struct RecvState {
-        var queue: [(bytes: [UInt8], fin: Bool)] = []
+        var buffered: [UInt8] = []
+        var bufferedFin = false
         var waiter: CheckedContinuation<(bytes: [UInt8], fin: Bool)?, any Error>?
         var closed = false
         var error: (any Error)?
@@ -55,7 +56,13 @@ public final class PortableQUICStream: QUICStream, Sendable {
                 st.waiter = nil
                 return w
             }
-            st.queue.append((bytes: bytes, fin: fin))
+            if st.buffered.isEmpty {
+                st.buffered = bytes
+            }
+            else if !bytes.isEmpty {
+                st.buffered.append(contentsOf: bytes)
+            }
+            if fin { st.bufferedFin = true }
             return nil
         }
         waiter?.resume(returning: (bytes: bytes, fin: fin))
@@ -98,8 +105,12 @@ public final class PortableQUICStream: QUICStream, Sendable {
                 case park
             }
             let imm: Immediate = recv.withLock { st in
-                if !st.queue.isEmpty {
-                    return .item(st.queue.removeFirst())
+                if !st.buffered.isEmpty || st.bufferedFin {
+                    var out: [UInt8] = []
+                    swap(&out, &st.buffered)
+                    let fin = st.bufferedFin
+                    st.bufferedFin = false
+                    return .item((bytes: out, fin: fin))
                 }
                 if st.closed {
                     if let e = st.error {

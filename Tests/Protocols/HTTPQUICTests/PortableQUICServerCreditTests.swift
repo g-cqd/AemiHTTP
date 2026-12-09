@@ -232,11 +232,7 @@ struct PortableQUICServerCreditTests {
 
 extension PortableQUICServerConnection {
     /// Reads connection state; Swift Testing's macros cannot capture the non-copyable lock itself.
-    func inspect<T: Sendable>(_ read: (inout CoreState) -> T) -> T {
-        core.withLock { read(&$0) }
-    }
-
-    func inspect<T: Sendable>(_ path: KeyPath<CoreState, T>) -> T {
+    func inspect<T: Sendable>(_ path: any KeyPath<CoreState, T> & Sendable) -> T {
         core.withLock { $0[keyPath: path] }
     }
 }

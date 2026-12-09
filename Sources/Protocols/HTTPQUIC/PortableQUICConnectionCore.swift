@@ -179,7 +179,7 @@ extension PortableQUICConnectionCore {
     }
 
     /// The probe space of a client whose address is not yet validated (RFC 9002 §6.2.2.1).
-    private static func unvalidatedProbeSpace(_ st: SendState) -> QUICPacketSpace? {
+    static func unvalidatedProbeSpace(_ st: SendState) -> QUICPacketSpace? {
         guard role == .client, !st.handshakeComplete else {
             return nil
         }

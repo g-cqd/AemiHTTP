@@ -82,11 +82,16 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
     let timers = PortableQUICTimers()
 
     /// The limits the client advertises in its transport parameters and then enforces.
-    static let localLimits = QUICTransportParameters()
+    ///
+    /// Larger connection/bidi receive windows (16 MiB / 8 MiB) avoid frequent MAX_DATA stalls on
+    /// high-throughput downloads while keeping unidirectional control-stream credit bounded.
+    static let localLimits = QUICTransportParameters(
+        initialMaxData: 16 * 1_024 * 1_024,
+        initialMaxStreamDataBidiLocal: 8 * 1_024 * 1_024
+    )
     let recvLoopTask = Mutex<Task<Void, Never>?>(nil)
     let cancelReadSource = Mutex<(@Sendable () -> Void)?>(nil)
-    let inboundDatagrams: AsyncStream<[UInt8]>
-    let inboundDatagramCont: AsyncStream<[UInt8]>.Continuation
+    let inboundQueue = PortableQUICDatagramQueue()
 
     var negotiatedApplicationProtocol: String? {
         core.withLock(\.negotiatedALPN)
@@ -108,9 +113,6 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         let (uniS, uniC) = AsyncStream<any QUICStream>.makeStream()
         self.inboundUniStream = uniS
         self.inboundUniCont = uniC
-        let (dgS, dgC) = AsyncStream<[UInt8]>.makeStream(bufferingPolicy: .bufferingNewest(1_024))
-        self.inboundDatagrams = dgS
-        self.inboundDatagramCont = dgC
         self.fd = fd
         self.gate = DescriptorGate(fd)
         let flags = fcntl(fd, F_GETFL, 0)
@@ -270,7 +272,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
             cancelSource()
         }
         else {
-            inboundDatagramCont.finish()
+            inboundQueue.finish()
             releaseDescriptor(fd)
         }
         recvLoopTask.withLock { t in

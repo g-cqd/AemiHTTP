@@ -1,3 +1,4 @@
+internal import Dispatch
 internal import Synchronization
 
 //
@@ -11,19 +12,25 @@ internal import Synchronization
 //  (`DescriptorReuseTests`, found 2026-12-08).
 //
 //  Shared by every component that owns a raw descriptor: the POSIX transport backbones and the
-//  portable QUIC client and server, whose UDP sends raced their own close the same way (a QUIC packet
-//  was found inside an HTTP/1.1 response, 2026-12-08).
+//  portable QUIC client and server, whose UDP sends raced their own close the same way (a QUIC
+//  packet was found inside an HTTP/1.1 response, 2026-12-08).
 //
-//  The gate makes "still open" and "use the number" one atomic step. Every syscall and readiness
-//  registration of a connection runs inside `withOpen`; `seal` waits out the one in flight and
-//  refuses all later ones, and only then may the number be closed. Bodies are single non-blocking
-//  syscalls or registrations, so the lock is held for microseconds and never across a suspension.
+//  The gate tracks in-flight operations under a brief lock so independent syscalls (e.g. UDP
+//  `recv` and `send` on the same descriptor) run concurrently without serialising on one mutex,
+//  while `seal` rejects every later entry and waits until all in-flight bodies finish before the
+//  owner closes the descriptor.
 //
 
-/// Exclusive, close-aware access to one connection's socket descriptor.
+/// Close-aware access barrier for one connection's socket descriptor.
 package final class DescriptorGate: Sendable {
+    private struct State {
+        var open = true
+        var inFlight = 0
+        var drainWaiter: DispatchSemaphore?
+    }
+
     private let descriptor: Int32
-    private let open = Mutex(true)
+    private let state = Mutex(State())
 
     /// Guards `descriptor`, which the gate's owner closes only after ``seal()``.
     package init(_ descriptor: Int32) {
@@ -32,29 +39,68 @@ package final class DescriptorGate: Sendable {
 
     /// Runs `body` with the descriptor while it is open; `nil` once the gate is sealed.
     ///
-    /// `body` must not block or suspend: a ``seal()`` waits for it.
+    /// `body` must not block or suspend: a ``seal()`` waits for all in-flight calls to return.
     package func withOpen<Result, Failure: Error>(
         _ body: (Int32) throws(Failure) -> Result
     ) throws(Failure) -> Result? {
-        try open.withLock { (isOpen: inout Bool) throws(Failure) -> Result? in
-            guard isOpen else {
-                return nil
+        let entered = state.withLock { st -> Bool in
+            guard st.open else {
+                return false
             }
-            return try body(descriptor)
+            st.inFlight += 1
+            return true
         }
+        guard entered else {
+            return nil
+        }
+        defer {
+            let waiter = state.withLock { st -> DispatchSemaphore? in
+                st.inFlight -= 1
+                guard !st.open, st.inFlight == 0 else {
+                    return nil
+                }
+                let w = st.drainWaiter
+                st.drainWaiter = nil
+                return w
+            }
+            waiter?.signal()
+        }
+        return try body(descriptor)
     }
 
     deinit {
         // The owner closes the descriptor after `seal()`; the gate holds no resource of its own.
     }
 
-    /// Refuses every later ``withOpen(_:)`` once the one in flight, if any, has returned.
+    /// Refuses every later ``withOpen(_:)`` and waits until every in-flight call has returned.
     ///
     /// Returns `true` the first time only; after it the caller may close the descriptor.
     package func seal() -> Bool {
-        open.withLock { isOpen in
-            defer { isOpen = false }
-            return isOpen
+        enum Action {
+            case alreadyClosed
+            case drainedNow
+            case wait(DispatchSemaphore)
+        }
+        let action = state.withLock { st -> Action in
+            guard st.open else {
+                return .alreadyClosed
+            }
+            st.open = false
+            if st.inFlight == 0 {
+                return .drainedNow
+            }
+            let sem = DispatchSemaphore(value: 0)
+            st.drainWaiter = sem
+            return .wait(sem)
+        }
+        switch action {
+            case .alreadyClosed:
+                return false
+            case .drainedNow:
+                return true
+            case .wait(let sem):
+                sem.wait()
+                return true
         }
     }
 }

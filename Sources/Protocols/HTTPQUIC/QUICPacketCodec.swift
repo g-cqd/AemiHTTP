@@ -110,6 +110,41 @@ public enum QUICPacketCodec {
         )
     }
 
+    /// Decodes a single 1-RTT short-header datagram without allocating a per-space dictionary.
+    ///
+    /// Returns `nil` when authentication fails or the packet is truncated (RFC 9001 §5.5).
+    public static func decodeShortHeaderDatagram(
+        _ datagram: [UInt8],
+        localCIDLength: Int,
+        applicationProtector: QUICPacketProtection,
+        nextApplicationProtector: QUICPacketProtection? = nil,
+        currentKeyPhase: Bool = false,
+        largestReceived: UInt64
+    ) throws(QUICProtocolError) -> (packetNumber: UInt64, keyPhase: Bool, frames: [QUICFrame])? {
+        guard let first = datagram.first, (first & 0x80) == 0 else {
+            return nil
+        }
+        let relPNOffset = 1 + localCIDLength
+        guard relPNOffset + 20 <= datagram.count else {
+            return nil
+        }
+        var packet = datagram
+        guard
+            let (pn, keyPhase, plaintext) = try? unprotectAndOpenShort(
+                packet: &packet,
+                pnOffset: relPNOffset,
+                protector: applicationProtector,
+                nextProtector: nextApplicationProtector,
+                currentKeyPhase: currentKeyPhase,
+                largest: largestReceived
+            )
+        else {
+            return nil
+        }
+        let frames = try authenticatedFrames(plaintext, firstByte: packet[0], isLong: false)
+        return (packetNumber: pn, keyPhase: keyPhase, frames: frames)
+    }
+
     /// Decodes all coalesced packets inside one received UDP datagram (RFC 9000 §12.2).
     public static func decodeDatagram(  // swiftlint:disable:this cyclomatic_complexity
         _ datagram: [UInt8],
