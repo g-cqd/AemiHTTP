@@ -43,18 +43,11 @@ public struct TLSNamedGroup: RawRepresentable, Sendable, Equatable, Hashable {
         self == .x25519MLKEM768 || self == .secp256r1MLKEM768
     }
 
-    /// Whether ML-KEM-768 is available in the active crypto runtime (macOS 26+ CryptoKit or Linux
-    /// swift-crypto / BoringSSL).
-    public static var isMLKEMAvailable: Bool {
-        #if canImport(CryptoKit)
-            if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
-                return true
-            }
-            return false
-        #else
-            return true
-        #endif
-    }
+    /// Whether ML-KEM-768 is available in the active crypto runtime.
+    ///
+    /// Always `true` — ML-KEM-768 runs on the in-house `AemiMLKEM` kernel across macOS 15+,
+    /// iOS 18+, and Linux.
+    public static var isMLKEMAvailable: Bool { true }
 
     /// Whether this build and OS can run the group's key exchange.
     public var isImplemented: Bool {
