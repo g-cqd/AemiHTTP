@@ -174,13 +174,19 @@
                     ?? Self.defaultLoopCount(for: configuration.performanceProfile)
             )
             var loops: [TLSEventLoop] = []
-            loops.reserveCapacity(loopCount)
             do {
-                for _ in 0 ..< loopCount {
-                    let loop = try TLSEventLoop()
-                    loop.start()
-                    loops.append(loop)
-                }
+                #if canImport(Darwin)
+                    let sharedLoop = try TLSEventLoop(workers: loopCount)
+                    sharedLoop.start()
+                    loops.append(sharedLoop)
+                #else
+                    loops.reserveCapacity(loopCount)
+                    for _ in 0 ..< loopCount {
+                        let loop = try TLSEventLoop()
+                        loop.start()
+                        loops.append(loop)
+                    }
+                #endif
             }
             catch {
                 context.release()

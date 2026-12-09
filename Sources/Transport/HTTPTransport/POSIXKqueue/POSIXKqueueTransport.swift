@@ -155,13 +155,9 @@ public final class POSIXKqueueTransport: ServerTransport {
                 backlog: configuration.backlog
             )
         }
-        var loops: [KqueueEventLoop] = []
-        loops.reserveCapacity(loopCount)
-        for _ in 0 ..< loopCount {
-            let loop = try KqueueEventLoop()
-            loop.start()
-            loops.append(loop)
-        }
+        let sharedLoop = try KqueueEventLoop(workers: loopCount)
+        sharedLoop.start()
+        let loops = [sharedLoop]
         let (stream, continuation) = AsyncStream<any TransportConnection>.makeStream()
         state.withLock {
             $0.loops = loops
