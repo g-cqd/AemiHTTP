@@ -89,15 +89,34 @@ public actor ServiceStackRuntime {
         for (key, entry) in builtByKey {
             let (spec, built) = entry
             if var existing = sites[key] {
-                existing.server.reloadResponder(built.responder)
-                for h in existing.healthTasks {
-                    h.cancel()
+                let tlsModeChanged = (existing.spec.tls != nil) != (spec.tls != nil)
+                if tlsModeChanged {
+                    for h in existing.healthTasks {
+                        h.cancel()
+                    }
+                    await existing.server.shutdown(within: .seconds(5))
+                    existing.serverTask.cancel()
+                    sites.removeValue(forKey: key)
+                    try startNewSite(key: key, spec: spec, built: built)
                 }
-                existing.healthTargets = built.healthTargets
-                existing.healthTasks = startHealthTasks(spec: spec, targets: built.healthTargets)
-                existing.spec = spec
-                sites[key] = existing
-                log("ah stack: hot-reloaded site '\(spec.name)' on \(key.host):\(key.port)")
+                else {
+                    if let newTLS = spec.tls, newTLS != existing.spec.tls {
+                        let loaded = try ServiceStackTLS.load(newTLS)
+                        try await existing.server.reloadCertificate(loaded.tls)
+                    }
+                    existing.server.reloadResponder(built.responder)
+                    for h in existing.healthTasks {
+                        h.cancel()
+                    }
+                    existing.healthTargets = built.healthTargets
+                    existing.healthTasks = startHealthTasks(
+                        spec: spec,
+                        targets: built.healthTargets
+                    )
+                    existing.spec = spec
+                    sites[key] = existing
+                    log("ah stack: hot-reloaded site '\(spec.name)' on \(key.host):\(key.port)")
+                }
             }
             else {
                 try startNewSite(key: key, spec: spec, built: built)
@@ -161,19 +180,12 @@ public actor ServiceStackRuntime {
         spec: ServiceStack.SiteSpec,
         built: ServiceStackBuilder.BuiltSite
     ) throws {
-        #if canImport(Darwin)
-            let backbone = TransportBackbone.posixKqueue
-        #else
-            let backbone = TransportBackbone.posixEpoll
-        #endif
-        let transport = try TransportFactory.make(
-            TransportConfiguration(
-                host: spec.host,
-                port: spec.port,
-                backbone: backbone,
-                eventLoopCount: spec.workers,
-                performanceProfile: spec.maxThroughput ? .maximumThroughput : .balanced
-            ),
+        let transport = try ServiceStackTLS.makeTransport(
+            host: spec.host,
+            port: spec.port,
+            tls: spec.tls,
+            eventLoopCount: spec.workers,
+            performanceProfile: spec.maxThroughput ? .maximumThroughput : .balanced,
             taskProvider: taskProvider
         )
         let limits: HTTPLimits = spec.maxThroughput ? .maximumThroughput : .default
@@ -204,7 +216,8 @@ public actor ServiceStackRuntime {
             healthTargets: built.healthTargets,
             healthTasks: healthTasks
         )
-        log("ah stack: listening site '\(spec.name)' on http://\(spec.host):\(spec.port)")
+        let scheme = spec.tls != nil ? "https" : "http"
+        log("ah stack: listening site '\(spec.name)' on \(scheme)://\(spec.host):\(spec.port)")
     }
 
     private func startHealthTasks(

@@ -234,6 +234,57 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         }
     }
 
+    /// Declarative HTTPS listener configuration for a site (PEM certificate+key or PKCS#12).
+    public struct TLSSpec: Codable, Sendable, Equatable {
+        /// Path to a PEM certificate (or certificate chain) file.
+        public var certPath: String?
+        /// Path to the unencrypted PEM private key matching `certPath`.
+        public var keyPath: String?
+        /// Path to a PKCS#12 identity bundle (Apple Network.framework).
+        public var pkcs12Path: String?
+        /// Literal passphrase for `pkcs12Path` (prefer `pkcs12PassphraseEnv` in committed configs).
+        public var pkcs12Passphrase: String?
+        /// Environment variable holding the passphrase for `pkcs12Path`.
+        public var pkcs12PassphraseEnv: String?
+        /// ALPN protocols advertised on the TLS listener (default `["h2", "http/1.1"]`).
+        public var alpn: [String]
+
+        /// Creates a TLS listener specification.
+        public init(
+            certPath: String? = nil,
+            keyPath: String? = nil,
+            pkcs12Path: String? = nil,
+            pkcs12Passphrase: String? = nil,
+            pkcs12PassphraseEnv: String? = nil,
+            alpn: [String] = ["h2", "http/1.1"]
+        ) {
+            self.certPath = certPath
+            self.keyPath = keyPath
+            self.pkcs12Path = pkcs12Path
+            self.pkcs12Passphrase = pkcs12Passphrase
+            self.pkcs12PassphraseEnv = pkcs12PassphraseEnv
+            self.alpn = alpn
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case certPath, keyPath, pkcs12Path, pkcs12Passphrase, pkcs12PassphraseEnv, alpn
+        }
+
+        /// Decodes a TLS specification, defaulting `alpn` to `["h2", "http/1.1"]`.
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.certPath = try c.decodeIfPresent(String.self, forKey: .certPath)
+            self.keyPath = try c.decodeIfPresent(String.self, forKey: .keyPath)
+            self.pkcs12Path = try c.decodeIfPresent(String.self, forKey: .pkcs12Path)
+            self.pkcs12Passphrase = try c.decodeIfPresent(String.self, forKey: .pkcs12Passphrase)
+            self.pkcs12PassphraseEnv = try c.decodeIfPresent(
+                String.self,
+                forKey: .pkcs12PassphraseEnv
+            )
+            self.alpn = try c.decodeIfPresent([String].self, forKey: .alpn) ?? ["h2", "http/1.1"]
+        }
+    }
+
     /// One HTTP listener site (static-first + reverse proxy, or pure reverse proxy).
     public struct SiteSpec: Codable, Sendable, Equatable {
         /// Unique logical name within the stack.
@@ -290,6 +341,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         public var adaptiveConcurrency: Bool
         /// Handler execution placement (`"inline"`, `"adaptive"`, or `"concurrent"`).
         public var handlerExecution: String?
+        /// Optional HTTPS listener configuration (PEM or PKCS#12).
+        public var tls: TLSSpec?
 
         /// Creates a new configuration instance.
         public init(
@@ -319,7 +372,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             health: HealthSpec? = nil,
             maxInflight: Int? = nil,
             adaptiveConcurrency: Bool = false,
-            handlerExecution: String? = nil
+            handlerExecution: String? = nil,
+            tls: TLSSpec? = nil
         ) {
             self.name = name
             self.host = host
@@ -348,6 +402,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.maxInflight = maxInflight
             self.adaptiveConcurrency = adaptiveConcurrency
             self.handlerExecution = handlerExecution
+            self.tls = tls
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -356,7 +411,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             case upstreams, stripPrefix, staticDir, notFoundFile
             case proxyPrefixes, fallbackPrefixes, pathRoutes, acceptRoutes
             case mimeTypes, headers, health
-            case maxInflight, adaptiveConcurrency, handlerExecution
+            case maxInflight, adaptiveConcurrency, handlerExecution, tls
         }
 
         /// Creates a new configuration instance.
@@ -393,6 +448,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.adaptiveConcurrency =
                 try c.decodeIfPresent(Bool.self, forKey: .adaptiveConcurrency) ?? false
             self.handlerExecution = try c.decodeIfPresent(String.self, forKey: .handlerExecution)
+            self.tls = try c.decodeIfPresent(TLSSpec.self, forKey: .tls)
         }
     }
 

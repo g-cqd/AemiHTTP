@@ -71,7 +71,10 @@ public enum DevTLSIdentity {
                 case .rsa2048:
                     ["-newkey", "rsa:2048"]
                 case .p256:
-                    ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
+                    [
+                        "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-pkeyopt",
+                        "ec_param_enc:named_curve"
+                    ]
             }
         }
     }

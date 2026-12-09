@@ -91,8 +91,9 @@ enum AHCLI {
         let transport = try makeTransport(common)
         let limits: HTTPLimits = common.maxThroughput ? .maximumThroughput : .default
         let server = HTTPServer(transport: transport, responder: responder, limits: limits)
+        let scheme = common.tlsSpec != nil ? "https" : "http"
         print(
-            "ah serve: http://\(common.host):\(common.port) -> \(config.directory)"
+            "ah serve: \(scheme)://\(common.host):\(common.port) -> \(config.directory)"
                 + (config.liveReload ? " (live-reload enabled)" : "")
         )
         try await server.run()
@@ -179,7 +180,8 @@ enum AHCLI {
         let targets = config.upstreams.map { "\($0.scheme)://\($0.authority)" }
             .joined(separator: ", ")
         let staticLabel = config.staticDir.map { "static=\($0) + " } ?? ""
-        print("ah proxy: http://\(common.host):\(common.port) -> \(staticLabel)[\(targets)]")
+        let scheme = common.tlsSpec != nil ? "https" : "http"
+        print("ah proxy: \(scheme)://\(common.host):\(common.port) -> \(staticLabel)[\(targets)]")
 
         let healthTask: Task<Void, Never>? =
             if let healthPath = config.healthPath {
@@ -233,21 +235,14 @@ enum AHCLI {
     private static func makeTransport(
         _ common: CLIOptions.CommonConfig
     ) throws -> any ServerTransport {
-        #if canImport(Darwin)
-            let backbone = TransportBackbone.posixKqueue
-        #else
-            let backbone = TransportBackbone.posixEpoll
-        #endif
-        return try TransportFactory.make(
-            TransportConfiguration(
-                host: common.host,
-                port: common.port,
-                backbone: backbone,
-                reusePort: PreforkWorkerSupervisor.isWorkerProcess
-                    || (common.processes ?? 1) > 1,
-                eventLoopCount: common.workers,
-                performanceProfile: common.maxThroughput ? .maximumThroughput : .balanced
-            )
+        try ServiceStackTLS.makeTransport(
+            host: common.host,
+            port: common.port,
+            tls: common.tlsSpec,
+            reusePort: PreforkWorkerSupervisor.isWorkerProcess
+                || (common.processes ?? 1) > 1,
+            eventLoopCount: common.workers,
+            performanceProfile: common.maxThroughput ? .maximumThroughput : .balanced
         )
     }
 

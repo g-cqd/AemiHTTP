@@ -32,6 +32,24 @@ struct CLIOptions: Sendable {
         var workers: Int?
         var processes: Int?
         var maxThroughput = true
+        var tlsCertPath: String?
+        var tlsKeyPath: String?
+        var tlsPKCS12Path: String?
+        var tlsPKCS12Passphrase: String?
+        var tlsPKCS12PassphraseEnv: String?
+
+        var tlsSpec: ServiceStack.TLSSpec? {
+            guard tlsCertPath != nil || tlsKeyPath != nil || tlsPKCS12Path != nil else {
+                return nil
+            }
+            return ServiceStack.TLSSpec(
+                certPath: tlsCertPath,
+                keyPath: tlsKeyPath,
+                pkcs12Path: tlsPKCS12Path,
+                pkcs12Passphrase: tlsPKCS12Passphrase,
+                pkcs12PassphraseEnv: tlsPKCS12PassphraseEnv
+            )
+        }
     }
 
     struct ServeConfig: Sendable {
@@ -101,6 +119,7 @@ struct CLIOptions: Sendable {
         "Usage:",
         "  ah serve [dir] [--host 127.0.0.1] [--port 8080] [--spa] [--autoindex] [--live-reload]",
         "                 [--workers N] [--processes N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
+        "                 [--tls-cert <pem> --tls-key <pem> | --tls-p12 <p12> [--tls-pass <pass>]]",
         "                 [--no-security-headers] [--quiet]",
         "  ah proxy --to http://host:port[,http://host2:port2] [--strip-prefix /api]",
         "           [--host 127.0.0.1] [--port 8080] [--preserve-host] [--trust-loopback]",
@@ -111,6 +130,7 @@ struct CLIOptions: Sendable {
         "           [--accept-route text/markdown=http://127.0.0.1:3134]",
         "           [--mime pathOrExt=type] [--header 'Name: Value']",
         "           [--workers N] [--max-throughput] [--cors] [--compress] [--rate-limit N]",
+        "           [--tls-cert <pem> --tls-key <pem> | --tls-p12 <p12> [--tls-pass <pass>]]",
         "           [--no-security-headers] [--quiet]",
         "  ah stack <stack.json> [--no-watch] [--validate] [--admin-socket <path>]",
         "  ah inspect --socket <path> [status|reload|drain]"
@@ -246,6 +266,9 @@ struct CLIOptions: Sendable {
             }
             i += 1
         }
+        if let tlsSpec = common.tlsSpec {
+            try ServiceStackTLS.validate(tlsSpec)
+        }
         return Self(command: .serve(serve), common: common)
     }
 
@@ -279,6 +302,9 @@ struct CLIOptions: Sendable {
         guard !proxy.upstreams.isEmpty else {
             throw ParseError.message("proxy requires at least one --to http://host:port")
         }
+        if let tlsSpec = common.tlsSpec {
+            try ServiceStackTLS.validate(tlsSpec)
+        }
         return Self(command: .proxy(proxy), common: common)
     }
 
@@ -288,7 +314,40 @@ struct CLIOptions: Sendable {
         if parseCommonToggle(args[index], into: &common) {
             return 1
         }
+        if let consumed = try parseCommonTLSFlag(args, index: index, into: &common) {
+            return consumed
+        }
         return try parseCommonValueFlag(args, index: index, into: &common)
+    }
+
+    private static func parseCommonTLSFlag(
+        _ args: [String],
+        index: Int,
+        into common: inout CommonConfig
+    ) throws -> Int? {
+        switch args[index] {
+            case "--tls-cert":
+                common.tlsCertPath = try requireValue(args, after: index, flag: "--tls-cert")
+            case "--tls-key":
+                common.tlsKeyPath = try requireValue(args, after: index, flag: "--tls-key")
+            case "--tls-p12":
+                common.tlsPKCS12Path = try requireValue(args, after: index, flag: "--tls-p12")
+            case "--tls-pass":
+                common.tlsPKCS12Passphrase = try requireValue(
+                    args,
+                    after: index,
+                    flag: "--tls-pass"
+                )
+            case "--tls-pass-env":
+                common.tlsPKCS12PassphraseEnv = try requireValue(
+                    args,
+                    after: index,
+                    flag: "--tls-pass-env"
+                )
+            default:
+                return nil
+        }
+        return 2
     }
 
     private static func parseCommonToggle(_ flag: String, into common: inout CommonConfig) -> Bool {

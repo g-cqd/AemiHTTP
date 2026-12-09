@@ -548,7 +548,7 @@ let package = Package(
             name: "HTTPProxyTests",
             dependencies: [
                 "HTTPProxy", "HTTPServer", "HTTPClient", "HTTPCore", "HTTPConcurrency",
-                "HTTPTransport", "HTTPTestSupport",
+                "HTTPTransport", "HTTPTLS", "HTTPTestSupport",
                 .product(name: "AemiProcess", package: "Aemi")
             ],
             path: "Tests/Server/HTTPProxyTests"
