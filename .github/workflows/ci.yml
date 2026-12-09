@@ -672,7 +672,7 @@ jobs:
       - name: Start httpd-example (QUIC + self-signed TLS)
         run: |
           BIN="$(swift build -c release --product httpd-example --scratch-path "$SCRATCH" --show-bin-path)/httpd-example"
-          "$BIN" 14433 networkFramework tls quiet >/tmp/httpd-h3.log 2>&1 &
+          HTTPD_QUIC=network "$BIN" 14433 networkFramework tls quiet >/tmp/httpd-h3.log 2>&1 &
           echo $! > /tmp/httpd-h3.pid
           # Wait for the TLS listener (the h1/h2 side of the same TCP port).
           for _ in $(seq 1 40); do

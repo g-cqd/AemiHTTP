@@ -35,17 +35,15 @@ extension HTTPConnectionPool {
             }
             return (explicit, false)
         }
-        #if canImport(Network)
-            let pinned = configuration.trustAnchors?.rootsDER
-            return (NetworkQUICClientDialer(pinnedRootsDER: pinned), false)
-        #else
-            let dialer = PortableQUICClientDialer(
-                trustAnchors: trustAnchors(),
-                addressFilter: configuration.connectAddressFilter,
-                postQuantumOnly: configuration.postQuantumOnly
-            )
-            return (dialer, true)
-        #endif
+        // ADR 0019: default to PortableQUICClientDialer on all platforms (enforces
+        // connectAddressFilter, supports postQuantumOnly/X25519MLKEM768, 1.64-1.74x faster than
+        // NetworkQUICClientDialer). Callers can still opt into NetworkQUICClientDialer explicitly.
+        let dialer = PortableQUICClientDialer(
+            trustAnchors: trustAnchors(),
+            addressFilter: configuration.connectAddressFilter,
+            postQuantumOnly: configuration.postQuantumOnly
+        )
+        return (dialer, true)
     }
 
     func tryAcquireHTTP3(_ origin: HTTPOrigin) async throws -> PooledConnection? {

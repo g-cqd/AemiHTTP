@@ -129,7 +129,27 @@ struct HTTPClientHTTP3SafetyTests {
             configuration.preferredProtocols = [.http3]
             configuration.connectTimeout = .seconds(10)
             configuration.trustAnchors = try certificate.map { try TLSTrustAnchors(rootsDER: [$0]) }
+            configuration.quicDialer = NetworkQUICClientDialer(
+                pinnedRootsDER: certificate.map { [$0] }
+            )
             return HTTPClient(configuration: configuration)
+        }
+
+        @Test("default HTTP/3 dialer is PortableQUICClientDialer and enforces connectAddressFilter")
+        func defaultDialerIsPortableAndEnforcesAddressFilter() async throws {
+            var configuration = HTTPClientConfiguration()
+            configuration.preferredProtocols = [.http3]
+            configuration.connectAddressFilter = { _ in false }
+            let client = HTTPClient(configuration: configuration)
+            await #expect {
+                _ = try await client.get("https://127.0.0.1:9/")
+            } throws: { error in
+                guard case HTTPClientError.connectFailed = error else {
+                    return false
+                }
+                return true
+            }
+            await client.shutdown()
         }
 
         @Test(

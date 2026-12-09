@@ -6,8 +6,9 @@
 //  transport backbones, wires its routes through the result-builder ``Router`` DSL behind a middleware
 //  chain (metrics, gzip, security headers, CORS, conditional GET, Range), and serves HTTP/1.1 and
 //  HTTP/2 cleartext (h2c, prior knowledge) on the same port — the server sniffs the protocol — plus
-//  HTTP/3 when run with `tls`: on Network.framework's QUIC by default, or on the portable QUIC stack
-//  (any platform, Linux included) with `HTTPD_QUIC=portable`, on the same port number over UDP.
+//  HTTP/3 when run with `tls`: on the portable QUIC stack by default (any platform, Linux included,
+//  ADR 0019), or on Network.framework's QUIC on Apple platforms with `HTTPD_QUIC=network`, on the
+//  same port number over UDP.
 //
 //  Usage:
 //    swift run httpd-example [port] [backbone] [tls]
@@ -274,30 +275,28 @@ enum HTTPDExample {
         }
     }
 
-    /// The HTTP/3 listener: the portable QUIC stack with `HTTPD_QUIC=portable` (a fresh P-256 dev
-    /// identity, which its TLS engine signs with natively), else Network.framework's QUIC where it
-    /// exists, else none.
+    /// The HTTP/3 listener: the portable QUIC stack by default (ADR 0019, using a fresh P-256 dev
+    /// identity which its TLS engine signs natively), or Network.framework's QUIC on Apple
+    /// platforms when `HTTPD_QUIC=network` is set.
     private static func makeQUICTransport(
         _ configuration: TransportConfiguration
     ) throws -> (any QUICServerTransport)? {
-        if ProcessInfo.processInfo.environment["HTTPD_QUIC"] == "portable" {
-            let pem = try DevTLSIdentity.selfSignedPEM(key: .p256)
-            let identity = try TLSCertificateIdentity(
-                certificateChainPEM: pem.certificatePEM,
-                privateKeyPEM: pem.privateKeyPEM
-            )
-            return PortableQUICServerTransport(
-                host: configuration.host,
-                port: configuration.port,
-                identity: identity,
-                alpnProtocols: ["h3"]
-            )
-        }
         #if canImport(Network)
-            return QUICTransportFactory.make(configuration)
-        #else
-            return nil
+            if ProcessInfo.processInfo.environment["HTTPD_QUIC"] == "network" {
+                return QUICTransportFactory.make(configuration)
+            }
         #endif
+        let pem = try DevTLSIdentity.selfSignedPEM(key: .p256)
+        let identity = try TLSCertificateIdentity(
+            certificateChainPEM: pem.certificatePEM,
+            privateKeyPEM: pem.privateKeyPEM
+        )
+        return PortableQUICServerTransport(
+            host: configuration.host,
+            port: configuration.port,
+            identity: identity,
+            alpnProtocols: ["h3"]
+        )
     }
 
     // MARK: Argument parsing

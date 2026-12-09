@@ -92,8 +92,9 @@ public struct HTTPClientConfiguration: Sendable {
     public var http3FallbackDelay: Duration = .milliseconds(250)
     /// Optional QUIC client dialer used when `.http3` is in ``preferredProtocols``.
     ///
-    /// On Apple platforms (`macOS 26+`), defaults to ``NetworkQUICClientDialer`` when `nil` and
-    /// `.http3` is enabled; custom or portable Linux QUIC dialers may also be injected here.
+    /// Defaults to ``PortableQUICClientDialer`` on all platforms (ADR 0019) when `nil` and `.http3`
+    /// is enabled, enforcing ``connectAddressFilter`` and ``postQuantumOnly``. On Apple platforms,
+    /// ``NetworkQUICClientDialer`` or any custom ``QUICClientDialer`` may still be injected here.
     public var quicDialer: (any QUICClientDialer)?
 
     /// Creates the default configuration.

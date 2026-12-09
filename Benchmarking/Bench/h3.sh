@@ -137,7 +137,7 @@ start_subject() {
     local log="$RESULTS_DIR/$1.server.log"
     case "$1" in
         ours)
-            env HTTPD_MAX_CONN=1000000 HTTPD_QUIET=1 HTTPD_PROFILE=floor \
+            env HTTPD_MAX_CONN=1000000 HTTPD_QUIET=1 HTTPD_PROFILE=floor HTTPD_QUIC=network \
                 "$OURS_BIN" "$PORT_OURS" networkFramework tls >"$log" 2>&1 & SERVER_PID=$! ;;
         portable)
             env HTTPD_MAX_CONN=1000000 HTTPD_QUIET=1 HTTPD_PROFILE=floor HTTPD_QUIC=portable \

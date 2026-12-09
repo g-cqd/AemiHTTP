@@ -72,16 +72,19 @@ struct PortableQUICPostQuantumTests {
     }
 
     #if canImport(Network) && canImport(Security)
-        @Test("postQuantumOnly fails with tlsFailed on Network.framework TCP and QUIC")
+        @Test(
+            "postQuantumOnly fails with tlsFailed on Network.framework TCP and explicit NetworkQUICClientDialer"
+        )
         func postQuantumOnlyRejectedOnPlatformStack() async throws {
-            let cases: [(HTTPClientTLSStack, [HTTPClientProtocol])] = [
-                (.platform, [.http2, .http1_1]),
-                (.portable, [.http3])
+            let cases: [(HTTPClientTLSStack, [HTTPClientProtocol], (any QUICClientDialer)?)] = [
+                (.platform, [.http2, .http1_1], nil),
+                (.portable, [.http3], NetworkQUICClientDialer())
             ]
-            for (stack, protocols) in cases {
+            for (stack, protocols, dialer) in cases {
                 var config = HTTPClientConfiguration()
                 config.tlsStack = stack
                 config.preferredProtocols = protocols
+                config.quicDialer = dialer
                 config.postQuantumOnly = true
                 let client = HTTPClient(configuration: config)
                 await #expect {
