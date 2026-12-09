@@ -187,4 +187,44 @@ extension PortableQUICSendState {
         }
         return groups.compactMap { try? sealApplication($0, tracking: $0, protector: protector) }
     }
+
+    /// Enforces RFC 9001 §6.6 confidentiality limit (triggering proactive Key Update) and RFC 9000
+    /// §12.3 62-bit packet number bound before sealing a 1-RTT packet.
+    mutating func prepareApplicationSendProtector(
+        _ protector: QUICPacketProtection
+    ) throws(QUICProtocolError) -> QUICPacketProtection {
+        var activeProtector = protector
+        if transport.applicationPacketsEncrypted >= activeProtector.confidentialityLimit {
+            activeProtector = activeProtector.updatedKeyPhase()
+            applicationSend = activeProtector
+            sendKeyPhase.toggle()
+            transport.applicationPacketsEncrypted = 0
+        }
+        guard (transport.nextPN[.application] ?? 0) <= QUICPacketProtection.maxPacketNumber else {
+            throw .transport(
+                .aeadLimitReached,
+                "1-RTT packet number space exhausted (RFC 9000 §12.3)"
+            )
+        }
+        return activeProtector
+    }
+
+    /// Records `count` failed 1-RTT AEAD packet authentication attempts and closes the connection
+    /// with `AEAD_LIMIT_REACHED` (`0x0f`) once the RFC 9001 §6.6 integrity limit is reached.
+    public mutating func recordDecryptionFailures(
+        _ count: UInt64,
+        suite: TLSCipherSuite
+    ) throws(QUICProtocolError) {
+        guard count > 0 else {
+            return
+        }
+        let (updated, overflow) = transport.failedDecryptions.addingReportingOverflow(count)
+        transport.failedDecryptions = overflow ? UInt64.max : updated
+        if transport.failedDecryptions >= QUICPacketProtection.integrityLimit(for: suite) {
+            throw .transport(
+                .aeadLimitReached,
+                "AEAD decryption failure limit reached (RFC 9001 §6.6)"
+            )
+        }
+    }
 }

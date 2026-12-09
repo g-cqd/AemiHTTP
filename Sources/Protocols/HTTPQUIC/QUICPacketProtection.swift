@@ -56,6 +56,35 @@ public struct QUICPacketProtection: Sendable {
         }
     }
 
+    /// RFC 9000 §12.3 maximum valid QUIC packet number (`2^62 - 1`).
+    public static let maxPacketNumber: UInt64 = (1 << 62) - 1
+
+    /// RFC 9001 §6.6 per-key-phase AEAD confidentiality limit (max encrypted packets before Key Update).
+    public static func confidentialityLimit(for suite: TLSCipherSuite) -> UInt64 {
+        switch suite {
+            case .aes128GcmSha256, .aes256GcmSha384:
+                return 1 << 23  // 8,388,608 packets (RFC 9001 §6.6)
+            case .chaCha20Poly1305Sha256:
+                return 1 << 62  // RFC 9001 §6.6 (exceeds QUIC packet-number space)
+        }
+    }
+
+    /// RFC 9001 §6.6 connection-lifetime AEAD integrity limit (max failed packet decryptions).
+    public static func integrityLimit(for suite: TLSCipherSuite) -> UInt64 {
+        switch suite {
+            case .aes128GcmSha256, .aes256GcmSha384:
+                return 1 << 52  // RFC 9001 §6.6
+            case .chaCha20Poly1305Sha256:
+                return 1 << 36  // 68,719,476,736 failed packets (RFC 9001 §6.6)
+        }
+    }
+
+    /// RFC 9001 §6.6 confidentiality limit for this protector's cipher suite.
+    public var confidentialityLimit: UInt64 { Self.confidentialityLimit(for: suite) }
+
+    /// RFC 9001 §6.6 integrity limit for this protector's cipher suite.
+    public var integrityLimit: UInt64 { Self.integrityLimit(for: suite) }
+
     /// RFC 9001 §5.2 QUIC v1 Initial salt (`0x38762cf7f55934b34d179ae6a4c80cadccbb7f0a`).
     public static let v1InitialSalt: [UInt8] = [
         0x38, 0x76, 0x2C, 0xF7, 0xF5, 0x59, 0x34, 0xB3, 0x4D, 0x17,
@@ -235,6 +264,9 @@ public struct QUICPacketProtection: Sendable {
         header: [UInt8],
         packetNumber: UInt64
     ) throws(QUICProtocolError) -> [UInt8] {
+        guard packetNumber <= Self.maxPacketNumber else {
+            throw .transport(.aeadLimitReached, "packet number exceeds 2^62 - 1 (RFC 9000 §12.3)")
+        }
         guard let schedule else { throw .decryptionFailed }
         let n = nonce(for: packetNumber)
         var ciphertext = [UInt8](repeating: 0, count: plaintext.count)
@@ -272,6 +304,9 @@ public struct QUICPacketProtection: Sendable {
         header: [UInt8],
         packetNumber: UInt64
     ) throws(QUICProtocolError) -> [UInt8] {
+        guard packetNumber <= Self.maxPacketNumber else {
+            throw .transport(.aeadLimitReached, "packet number exceeds 2^62 - 1 (RFC 9000 §12.3)")
+        }
         guard ciphertext.count >= 16, let schedule else { throw .decryptionFailed }
         let ctLen = ciphertext.count - 16
         let ct = Array(ciphertext[0 ..< ctLen])

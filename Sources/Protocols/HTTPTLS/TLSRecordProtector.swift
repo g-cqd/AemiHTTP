@@ -18,6 +18,7 @@
 //
 
 internal import AemiAEAD
+internal import AemiKernels
 public import Crypto
 
 /// One direction's §5.2 record protection: seal/open, §5.3 nonces, §5.5 limits, §7.2 ratchet.
@@ -72,7 +73,8 @@ public struct TLSRecordProtector: Sendable {
         self.trafficSecret = trafficSecret
         let derived = TLSTrafficKeys(suite: suite, trafficSecret: trafficSecret)
         keys = derived
-        let rawKeyBytes = unsafe derived.key.withUnsafeBytes { unsafe Array($0) }
+        var rawKeyBytes = unsafe derived.key.withUnsafeBytes { unsafe Array($0) }
+        defer { AemiKernels.secureZero(&rawKeyBytes) }
         aeadKey = AEADKey.make(suite: suite, keyBytes: rawKeyBytes)
         nonceScratch = [UInt8](repeating: 0, count: suite.ivLength)
         innerScratch = []
@@ -94,7 +96,8 @@ public struct TLSRecordProtector: Sendable {
     public mutating func ratchet() {
         trafficSecret = TLSKeySchedule.nextTrafficSecret(after: trafficSecret, hash: suite.hash)
         keys = TLSTrafficKeys(suite: suite, trafficSecret: trafficSecret)
-        let rawKeyBytes = unsafe keys.key.withUnsafeBytes { unsafe Array($0) }
+        var rawKeyBytes = unsafe keys.key.withUnsafeBytes { unsafe Array($0) }
+        defer { AemiKernels.secureZero(&rawKeyBytes) }
         aeadKey = AEADKey.make(suite: suite, keyBytes: rawKeyBytes)
         sequenceNumber = 0
         generation += 1
@@ -118,6 +121,7 @@ public struct TLSRecordProtector: Sendable {
         guard let aeadKey else {
             throw .sealFailed
         }
+        defer { AemiKernels.secureZero(&innerScratch) }
         innerScratch.removeAll(keepingCapacity: true)
         innerScratch.append(contentsOf: fragment)
         innerScratch.append(type.rawValue)
@@ -189,6 +193,7 @@ public struct TLSRecordProtector: Sendable {
         let tagSlice = Array(body[body.index(body.startIndex, offsetBy: ctLen) ..< body.endIndex])
         let headerBytes = Array(header)
 
+        defer { AemiKernels.secureZero(&innerScratch) }
         innerScratch.removeAll(keepingCapacity: true)
         innerScratch.append(contentsOf: repeatElement(0 as UInt8, count: ctLen))
         do {

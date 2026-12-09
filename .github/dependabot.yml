@@ -15,7 +15,6 @@ updates:
       - "/Benchmarking/Bench/vapor"
       - "/Benchmarking/Benchmarks"
       - "/Benchmarking/Django/ours"
-      - "/Vendor/CHTTPBoringSSL"
     schedule:
       interval: "weekly"
       day: "monday"

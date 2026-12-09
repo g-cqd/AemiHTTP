@@ -22,4 +22,6 @@ public enum QUICTransportErrorCode: UInt64, Sendable, Equatable {
     case invalidToken = 0x0B
     /// The peer sent more CRYPTO data than the receiver buffers (RFC 9000 §7.5).
     case cryptoBufferExceeded = 0x0D
+    /// The connection reached the RFC 9001 §6.6 AEAD confidentiality or integrity limit (RFC 9000 §20.1).
+    case aeadLimitReached = 0x0F
 }

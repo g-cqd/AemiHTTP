@@ -23,6 +23,7 @@ private enum PortableQUICBatchSupport {
         var nextRecv: QUICPacketProtection?
         var keyPhase: Bool
         var keyPhaseUpdated = false
+        var failedCount: UInt64 = 0
         var packets: [(pn: UInt64, frames: [QUICFrame])] = []
     }
 
@@ -96,6 +97,7 @@ extension PortableQUICConnectionCore {
                         largestReceived: largestPN
                     )
                 else {
+                    result.failedCount &+= 1
                     continue
                 }
                 if pkt.keyPhase != result.keyPhase, let next = result.nextRecv {
@@ -126,6 +128,9 @@ extension PortableQUICConnectionCore {
         do {
             return try withSendState {
                 st throws(QUICProtocolError) -> PortableQUICBatchSupport.Outcome in
+                if decoded.failedCount > 0 {
+                    try st.recordDecryptionFailures(decoded.failedCount, suite: decoded.recv.suite)
+                }
                 if decoded.keyPhaseUpdated, decoded.keyPhase != st.receiveKeyPhase {
                     st.applicationReceive = decoded.recv
                     st.applicationReceiveNext = decoded.nextRecv
@@ -133,6 +138,7 @@ extension PortableQUICConnectionCore {
                     if let curSend = st.applicationSend {
                         st.applicationSend = curSend.updatedKeyPhase()
                         st.sendKeyPhase.toggle()
+                        st.transport.applicationPacketsEncrypted = 0
                     }
                 }
                 var out = PortableQUICBatchSupport.Outcome()

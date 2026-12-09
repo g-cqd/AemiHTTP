@@ -46,6 +46,12 @@ public final class PortableQUICTransportState {
     /// Whether the handshake is confirmed (RFC 9001 §4.1.2): for a server once it completes, for a
     /// client only once HANDSHAKE_DONE arrives, which can be lost and come later.
     public var handshakeConfirmed = false
+    /// Number of 1-RTT packets encrypted under the current sending key phase (RFC 9001 §6.6).
+    ///
+    /// Reset to 0 on every RFC 9001 §6.1 Key Update.
+    public var applicationPacketsEncrypted: UInt64 = 0
+    /// Connection-lifetime count of packets that failed AEAD authentication (RFC 9001 §6.6).
+    public var failedDecryptions: UInt64 = 0
     /// Stream admission, flow-control credit and stream lifetime.
     public var ledger: QUICStreamLedger
 

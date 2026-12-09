@@ -82,6 +82,7 @@ extension PortableQUICSendState {
         tracking retransmittable: [QUICFrame],
         protector: QUICPacketProtection
     ) throws(QUICProtocolError) -> [UInt8] {
+        let activeProtector = try prepareApplicationSendProtector(protector)
         // Two protocol properties cannot be borrowed inout at once. Swap them out rather than copy
         // them, so each stays uniquely referenced and is mutated in place, not duplicated.
         var packetNumbers: [QUICPacketSpace: UInt64] = [:]
@@ -97,10 +98,11 @@ extension PortableQUICSendState {
             tracking: retransmittable,
             dcid: peerConnectionID,
             keyPhase: sendKeyPhase,
-            protector: protector,
+            protector: activeProtector,
             packetNumbers: &packetNumbers,
             recovery: &lossRecovery
         )
+        transport.applicationPacketsEncrypted &+= 1
         if !retransmittable.isEmpty { noteAckElicitingSent() }
         return packet
     }
