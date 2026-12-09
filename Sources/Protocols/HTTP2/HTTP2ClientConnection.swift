@@ -70,8 +70,8 @@ public struct HTTP2ClientConnection {
     var controlFrameBudget: Int = 0
     var budgetWindow: RollingWindow
 
-    static let connectionReceiveTargetWindow = 4 * 1_024 * 1_024
-    static let streamReceiveTargetWindow = 1 * 1_024 * 1_024
+    static let connectionReceiveTargetWindow = 8 * 1_024 * 1_024
+    static let streamReceiveTargetWindow = 4 * 1_024 * 1_024
     static let maxClientStreamID: UInt32 = 0x7FFF_FFFF
 
     /// Maximum concurrent streams the server currently permits (defaults conservatively to 100 until peer SETTINGS
@@ -90,12 +90,13 @@ public struct HTTP2ClientConnection {
     }
 
     /// Creates a client connection and immediately queues the RFC 9113 §3.4 client preface,
-    /// initial `SETTINGS` (`ENABLE_PUSH = 0`, 1 MiB stream window), and connection `WINDOW_UPDATE` (4 MiB).
+    /// initial `SETTINGS` (`ENABLE_PUSH = 0`, 4 MiB stream window, 64 KiB max frame size), and
+    /// connection `WINDOW_UPDATE` (8 MiB).
     public init(limits: HTTPLimits = .default) {
         var initial = HTTP2Settings()
         initial.enablePush = false
         initial.initialWindowSize = Self.streamReceiveTargetWindow
-        initial.maxFrameSize = 16_384
+        initial.maxFrameSize = 65_536
         self.localSettings = initial
         self.maxControlFramesPerInterval = limits.maxControlFramesPerInterval
         self.budgetWindow = RollingWindow(
