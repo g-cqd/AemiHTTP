@@ -158,6 +158,100 @@ public enum QUICGoPeer {
         }
     }
 
+    /// A header pair exchanged with the Go differential oracle (`quicgo diff`).
+    public struct DiffHeader: Codable, Sendable, Equatable {
+        /// Header name.
+        public let name: String
+        /// Header value.
+        public let value: String
+
+        /// Creates a header pair.
+        public init(name: String, value: String) {
+            self.name = name
+            self.value = value
+        }
+    }
+
+    /// One differential oracle input batch.
+    public struct DiffRequest: Encodable, Sendable {
+        /// Operation name (`hpack-decode`, `hpack-encode`, `hpack-decode-independent`,
+        /// `qpack-decode`, `qpack-encode`, `huffman-encode`, `huffman-decode`).
+        public let op: String
+        /// Base64-encoded wire blocks (for decode ops).
+        public let blocks: [String]?
+        /// Header lists (for encode ops).
+        public let lists: [[DiffHeader]]?
+        /// Base64 raw inputs (for Huffman ops).
+        public let inputs: [String]?
+        /// Optional dynamic table size limit.
+        public let maxSize: UInt32?
+
+        /// Creates a differential request.
+        public init(
+            op: String,
+            blocks: [[UInt8]]? = nil,
+            lists: [[DiffHeader]]? = nil,
+            inputs: [[UInt8]]? = nil,
+            maxSize: UInt32? = nil
+        ) {
+            self.op = op
+            self.blocks = blocks?.map { Data($0).base64EncodedString() }
+            self.lists = lists
+            self.inputs = inputs?.map { Data($0).base64EncodedString() }
+            self.maxSize = maxSize
+        }
+    }
+
+    /// One result entry returned by the Go differential oracle.
+    public struct DiffResult: Decodable, Sendable {
+        /// Decoded headers (when a decode op succeeded).
+        public let headers: [DiffHeader]?
+        /// Base64-encoded bytes (when an encode or Huffman op succeeded).
+        public let bytes: String?
+        /// Error string (when the oracle rejected the input).
+        public let error: String?
+
+        /// Decoded raw bytes from ``bytes``.
+        public var decodedBytes: [UInt8]? {
+            bytes.flatMap { Data(base64Encoded: $0).map(Array.init) }
+        }
+    }
+
+    private struct DiffResponse: Decodable {
+        let results: [DiffResult]
+    }
+
+    /// Runs a batch of differential codec checks against the Go reference implementations
+    /// (`golang.org/x/net/http2/hpack` and `github.com/quic-go/qpack`) in one subprocess.
+    public static func differential(_ request: DiffRequest) throws -> [DiffResult] {
+        guard let executable else {
+            throw PeerError.unavailable
+        }
+        let process = Process()
+        let stdin = Pipe()
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["diff"]
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = stderr
+        try process.run()
+        let payload = try JSONEncoder().encode(request)
+        try stdin.fileHandleForWriting.write(contentsOf: payload)
+        try stdin.fileHandleForWriting.close()
+        let output = stdout.fileHandleForReading.readDataToEndOfFile()
+        let errOutput = stderr.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0,
+            let decoded = try? JSONDecoder().decode(DiffResponse.self, from: output)
+        else {
+            let text = String(bytes: errOutput.isEmpty ? output : errOutput, encoding: .utf8) ?? ""
+            throw PeerError.unreadable(text)
+        }
+        return decoded.results
+    }
+
     /// `der` as a PEM certificate.
     public static func pemCertificate(_ der: [UInt8]) -> String {
         let base64 = Data(der)

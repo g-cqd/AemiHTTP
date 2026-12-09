@@ -45,6 +45,8 @@ func main() {
 		client(os.Args[2:])
 	case "server":
 		server()
+	case "diff":
+		diff()
 	default:
 		fmt.Fprintln(os.Stderr, "unknown mode", os.Args[1])
 		os.Exit(2)

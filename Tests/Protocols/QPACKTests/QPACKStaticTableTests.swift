@@ -30,7 +30,7 @@ struct QPACKStaticTableTests {
             // index 52 is the no-space form — a transcription trap worth pinning.
             (
                 index: 52,
-                expected: HeaderField(name: "content-type", value: "text/html;charset=utf-8")
+                expected: HeaderField(name: "content-type", value: "text/html; charset=utf-8")
             ),
             (
                 index: 73,

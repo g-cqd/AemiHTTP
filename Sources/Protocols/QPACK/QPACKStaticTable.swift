@@ -71,17 +71,17 @@ public enum QPACKStaticTable {
         HeaderField(name: "content-type", value: "image/jpeg"),
         HeaderField(name: "content-type", value: "image/png"),
         HeaderField(name: "content-type", value: "text/css"),
-        HeaderField(name: "content-type", value: "text/html;charset=utf-8"),
+        HeaderField(name: "content-type", value: "text/html; charset=utf-8"),
         HeaderField(name: "content-type", value: "text/plain"),
         HeaderField(name: "content-type", value: "text/plain;charset=utf-8"),
         HeaderField(name: "range", value: "bytes=0-"),
         HeaderField(name: "strict-transport-security", value: "max-age=31536000"),
         HeaderField(
-            name: "strict-transport-security", value: "max-age=31536000;includesubdomains"
+            name: "strict-transport-security", value: "max-age=31536000; includesubdomains"
         ),
         HeaderField(
             name: "strict-transport-security",
-            value: "max-age=31536000;includesubdomains;preload"
+            value: "max-age=31536000; includesubdomains; preload"
         ),
         HeaderField(name: "vary", value: "accept-encoding"),
         HeaderField(name: "vary", value: "origin"),
