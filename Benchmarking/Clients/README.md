@@ -62,8 +62,8 @@ asked for exits 3: the cell is N/A, never a fallback measured under the wrong na
 
 | name | stack | h1 | h2 | h3 |
 |---|---|---|---|---|
-| `aemihttp` | AemiHTTP `HTTPClient`, platform TLS (Network.framework on Apple platforms) | ✓ | ✓ | ✓ (Network.framework) |
-| `aemihttp-portable` | the same with the in-house TLS 1.3 stack (`tlsStack = .portable`) | ✓ | ✓ | Linux only |
+| `aemihttp` | AemiHTTP `HTTPClient`, platform TLS for h1/h2 + portable QUIC (`HTTPQUIC`) for h3 | ✓ | ✓ | ✓ (`HTTPQUIC`) |
+| `aemihttp-portable` | the same with the in-house TLS 1.3 stack (`tlsStack = .portable`) | ✓ | ✓ | ✓ (`HTTPQUIC`, via `aemihttp` on Apple) |
 | `urlsession` | URLSession, ephemeral session (Apple platforms) | cleartext only | ✓ | ✓ |
 | `async-http-client` | AsyncHTTPClient on SwiftNIO | ✓ | ✓ | — |
 | `go-net-http` | Go `net/http` | ✓ | ✓ | — |

@@ -61,15 +61,15 @@ Reset CVE-2023-44487, CONTINUATION flood CVE-2024-27316, request smuggling, deco
 
 | Platform | HTTP/1.1 | HTTP/2 | WebSocket | HTTP/3 | TLS | Compression (out) |
 |---|:--:|:--:|:--:|:--:|---|---|
-| macOS 15+ / iOS 18+ | ✅ | ✅ | ✅ | ✅ | Network.framework | br · zstd · gzip |
-| Linux (glibc · x86-64 / arm64) | ✅ | ✅ | ✅ | — | portable BoringSSL† | zstd · gzip · br† |
+| macOS 15+ / iOS 18+ | ✅ | ✅ | ✅ | ✅ | Network.framework / `HTTPTLS` | br · zstd · gzip |
+| Linux (glibc · x86-64 / arm64) | ✅ | ✅ | ✅ | ✅ | `HTTPTLS` / BoringSSL† | zstd · gzip · br† |
 
 The sans-I/O engines (h1/h2/h3, HPACK/QPACK, WebSocket) are pure Swift and identical on every platform;
 only the I/O floor differs — Network.framework / kqueue on Apple, an `epoll` backbone on Linux. The full
 test suite runs on both (CI: `ubuntu-latest` + macOS; locally, `scripts/linux-test.sh` via apple/container).
-HTTP/3 serving uses Network.framework's QUIC by default. `HTTPQUIC` also provides a portable QUIC v1 client
-and server over POSIX UDP with the in-house TLS 1.3: the client is `HTTPClient`'s HTTP/3 transport on Linux,
-and the server (`PortableQUICServerTransport`) is opt-in on every platform. The portable stack enforces the
+HTTP/3 uses `HTTPQUIC` — the portable QUIC v1 client and server over POSIX UDP with in-house TLS 1.3
+(`HTTPTLS`) — by default on both Apple platforms and Linux ([ADR 0019](docs/adr/0019-portable-quic-default-on-apple-platforms.md));
+Network.framework QUIC remains available as an opt-in backend on Apple platforms. The portable stack enforces the
 RFC 9000/9001/9002 transport rules itself — every limit it advertises, closes with the mandated codes, loss
 recovery with probe timeouts — and passes h3spec's QUIC and HTTP/3 server checks; see
 [ADR 0015](docs/adr/0015-portable-quic-transport-rules.md). The server sends at most three times what it received
