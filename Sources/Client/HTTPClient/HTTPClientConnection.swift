@@ -223,7 +223,12 @@ actor HTTPClientConnection {
                             negotiatedALPN = params.alpnProtocol
                             completed = true
                         case .applicationData(let data):
-                            plaintext.append(contentsOf: data)
+                            if plaintext.isEmpty {
+                                plaintext = data
+                            }
+                            else {
+                                plaintext.append(contentsOf: data)
+                            }
                         case .peerClosed:
                             reachedEOF = true
                     }
@@ -329,7 +334,12 @@ actor HTTPClientConnection {
                 break
             }
             guard usesTLS else {
-                plaintext.append(contentsOf: bytes)
+                if plaintext.isEmpty {
+                    plaintext = bytes
+                }
+                else {
+                    plaintext.append(contentsOf: bytes)
+                }
                 return true
             }
             guard var session = await checkoutTLS() else {
@@ -341,7 +351,12 @@ actor HTTPClientConnection {
                 for event in try await session.receive(bytes) {
                     switch event {
                         case .applicationData(let data):
-                            plaintext.append(contentsOf: data)
+                            if plaintext.isEmpty {
+                                plaintext = data
+                            }
+                            else {
+                                plaintext.append(contentsOf: data)
+                            }
                         case .peerClosed:
                             reachedEOF = true
                         case .handshakeCompleted:

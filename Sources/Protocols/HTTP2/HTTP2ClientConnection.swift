@@ -210,25 +210,51 @@ public struct HTTP2ClientConnection {
         guard !bytes.isEmpty else {
             return []
         }
-        inboundBuffer.append(contentsOf: bytes)
         var events: [Event] = []
 
-        let startOffset = inboundOffset
-        var frames: [HTTP2FrameDecoder.Frame] = []
-        let remainingAfter: Int =
-            try inboundBuffer.withUnsafeBytes { raw -> Result<Int, HTTP2Error> in
-                Result { () throws(HTTP2Error) in
-                    var reader = unsafe ByteReader(raw, startingAt: startOffset)
-                    while let frame = try decoder.nextFrame(&reader) {
-                        frames.append(frame)
-                    }
-                    return reader.remaining
-                }
-            }
-            .get()
-        for frame in frames {
-            try processFrame(frame, into: &events)
+        // Fast path: when no partial frame is queued and the caller handed us an Array or
+        // ArraySlice, slice frames directly out of it without copying into `inboundBuffer`.
+        if inboundBuffer.isEmpty, let direct = bytes as? [UInt8] {
+            try decodeAndProcess(direct[...], into: &events)
+            return events
         }
+        if inboundBuffer.isEmpty, let direct = bytes as? ArraySlice<UInt8> {
+            try decodeAndProcess(direct, into: &events)
+            return events
+        }
+
+        inboundBuffer.append(contentsOf: bytes)
+        // Swap storage out while processing so `ArraySlice` borrows without COW copies.
+        var scratch: [UInt8] = []
+        swap(&scratch, &inboundBuffer)
+        let startOffset = inboundOffset
+        var spans: [(header: HTTP2FrameHeader, payload: Range<Int>)] = []
+        let remainingAfter: Int
+        do {
+            remainingAfter =
+                try scratch.withUnsafeBytes { raw -> Result<Int, HTTP2Error> in
+                    Result { () throws(HTTP2Error) in
+                        var reader = unsafe ByteReader(raw, startingAt: startOffset)
+                        while let framing = try decoder.nextFrameRange(&reader) {
+                            spans.append(framing)
+                        }
+                        return reader.remaining
+                    }
+                }
+                .get()
+            for span in spans {
+                try processFrame(
+                    header: span.header,
+                    payload: scratch[span.payload],
+                    into: &events
+                )
+            }
+        }
+        catch {
+            swap(&scratch, &inboundBuffer)
+            throw error
+        }
+        swap(&scratch, &inboundBuffer)
         inboundOffset = inboundBuffer.count - remainingAfter
         if inboundOffset == inboundBuffer.count {
             inboundBuffer.removeAll(keepingCapacity: true)
@@ -239,6 +265,38 @@ public struct HTTP2ClientConnection {
             inboundOffset = 0
         }
         return events
+    }
+
+    /// Decodes complete frames directly from `slice`, stashing only a trailing partial frame.
+    private mutating func decodeAndProcess(
+        _ slice: ArraySlice<UInt8>,
+        into events: inout [Event]
+    ) throws(HTTP2Error) {
+        var spans: [(header: HTTP2FrameHeader, payload: Range<Int>)] = []
+        let remainingAfter: Int =
+            try slice.withUnsafeBytes { raw -> Result<Int, HTTP2Error> in
+                Result { () throws(HTTP2Error) in
+                    var reader = unsafe ByteReader(raw, startingAt: 0)
+                    while let framing = try decoder.nextFrameRange(&reader) {
+                        spans.append(framing)
+                    }
+                    return reader.remaining
+                }
+            }
+            .get()
+        let base = slice.startIndex
+        for span in spans {
+            let range = (base + span.payload.lowerBound) ..< (base + span.payload.upperBound)
+            try processFrame(
+                header: span.header,
+                payload: slice[range],
+                into: &events
+            )
+        }
+        if remainingAfter > 0 {
+            let tailStart = slice.endIndex - remainingAfter
+            inboundBuffer.append(contentsOf: slice[tailStart...])
+        }
     }
 
     // MARK: - Frame dispatch

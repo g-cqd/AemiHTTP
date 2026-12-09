@@ -5,10 +5,10 @@ internal import HTTPCore
 extension HTTP2ClientConnection {
     // swiftlint:disable:next cyclomatic_complexity
     mutating func processFrame(
-        _ frame: HTTP2FrameDecoder.Frame,
+        header: HTTP2FrameHeader,
+        payload: ArraySlice<UInt8>,
         into events: inout [Event]
     ) throws(HTTP2Error) {
-        let header = frame.header
         if headerAccumulator.isExpectingContinuation {
             guard header.type == .continuation, header.streamID == headerAccumulator.expectedStream
             else {
@@ -26,21 +26,21 @@ extension HTTP2ClientConnection {
 
         switch header.type {
             case .settings:
-                try handleSettings(header: header, payload: frame.payload)
+                try handleSettings(header: header, payload: Array(payload))
             case .headers:
-                try handleHeaders(header: header, payload: frame.payload, into: &events)
+                try handleHeaders(header: header, payload: Array(payload), into: &events)
             case .continuation:
-                try handleContinuation(header: header, payload: frame.payload, into: &events)
+                try handleContinuation(header: header, payload: Array(payload), into: &events)
             case .data:
-                try handleData(header: header, payload: frame.payload, into: &events)
+                try handleData(header: header, payload: payload, into: &events)
             case .windowUpdate:
-                try handleWindowUpdate(header: header, payload: frame.payload)
+                try handleWindowUpdate(header: header, payload: Array(payload))
             case .ping:
-                try handlePing(header: header, payload: frame.payload)
+                try handlePing(header: header, payload: Array(payload))
             case .rstStream:
-                try handleRstStream(header: header, payload: frame.payload, into: &events)
+                try handleRstStream(header: header, payload: Array(payload), into: &events)
             case .goAway:
-                try handleGoAway(header: header, payload: frame.payload, into: &events)
+                try handleGoAway(header: header, payload: Array(payload), into: &events)
             case .pushPromise:
                 throw .connection(
                     .protocolError, "PUSH_PROMISE received despite SETTINGS_ENABLE_PUSH=0"
@@ -229,7 +229,7 @@ extension HTTP2ClientConnection {
 
     mutating func handleData(
         header: HTTP2FrameHeader,
-        payload: [UInt8],
+        payload: ArraySlice<UInt8>,
         into events: inout [Event]
     ) throws(HTTP2Error) {
         guard header.streamID != .connection else {
@@ -284,20 +284,21 @@ extension HTTP2ClientConnection {
 
     /// Returns the unpadded slice bounds of a DATA payload, or throws PROTOCOL_ERROR on bad padding.
     private static func dataBounds(
-        payload: [UInt8],
+        payload: ArraySlice<UInt8>,
         padded: Bool
     ) throws(HTTP2Error) -> (start: Int, end: Int) {
+        let base = payload.startIndex
         guard padded else {
-            return (0, payload.count)
+            return (base, payload.endIndex)
         }
         guard let padLen = payload.first else {
             throw .connection(.protocolError, "PADDED DATA missing pad length")
         }
-        let end = payload.count - Int(padLen)
-        guard end >= 1 else {
+        let end = payload.endIndex - Int(padLen)
+        guard end >= base + 1 else {
             throw .connection(.protocolError, "DATA padding exceeds payload")
         }
-        return (1, end)
+        return (base + 1, end)
     }
 
     mutating func handleWindowUpdate(

@@ -36,6 +36,9 @@ public struct TLSRecordProtector: Sendable {
     private var nonceScratch: [UInt8]
     /// The reused §5.4 `TLSInnerPlaintext` assembly buffer (capacity fixed at init).
     private var innerScratch: [UInt8]
+    /// Reused `nonce || ciphertext || tag` scratch for `open`, avoiding the temporary `Data`
+    /// allocation `SealedBox(nonce:ciphertext:tag:)` performs on every TLS record.
+    private var openScratch: [UInt8]
     /// The reused 5-octet header buffer (the AEAD's additional data, §5.2).
     private var headerScratch: [UInt8]
     /// The next record's sequence number (§5.3; starts at 0 on every key change).
@@ -53,6 +56,8 @@ public struct TLSRecordProtector: Sendable {
         nonceScratch = [UInt8](repeating: 0, count: suite.ivLength)
         innerScratch = []
         innerScratch.reserveCapacity(TLSRecordLimits.maxInnerPlaintextLength)
+        openScratch = []
+        openScratch.reserveCapacity(suite.ivLength + TLSRecordLimits.maxCiphertextLength)
         headerScratch = [UInt8](repeating: 0, count: TLSRecordLimits.headerLength)
     }
 
@@ -210,19 +215,18 @@ public struct TLSRecordProtector: Sendable {
     }
 
     /// Runs the suite's AEAD over a received body (open side).
-    private func openAEAD(header: ArraySlice<UInt8>, body: ArraySlice<UInt8>) throws -> Data {
-        let ciphertext = body.dropLast(suite.tagLength)
-        let tag = body.suffix(suite.tagLength)
+    private mutating func openAEAD(
+        header: ArraySlice<UInt8>, body: ArraySlice<UInt8>
+    ) throws -> Data {
+        openScratch.removeAll(keepingCapacity: true)
+        openScratch.append(contentsOf: nonceScratch)
+        openScratch.append(contentsOf: body)
         switch suite {
             case .aes128GcmSha256, .aes256GcmSha384:
-                let box = try AES.GCM.SealedBox(
-                    nonce: AES.GCM.Nonce(data: nonceScratch), ciphertext: ciphertext, tag: tag
-                )
+                let box = try AES.GCM.SealedBox(combined: openScratch)
                 return try AES.GCM.open(box, using: keys.key, authenticating: header)
             case .chaCha20Poly1305Sha256:
-                let box = try ChaChaPoly.SealedBox(
-                    nonce: ChaChaPoly.Nonce(data: nonceScratch), ciphertext: ciphertext, tag: tag
-                )
+                let box = try ChaChaPoly.SealedBox(combined: openScratch)
                 return try ChaChaPoly.open(box, using: keys.key, authenticating: header)
         }
     }
