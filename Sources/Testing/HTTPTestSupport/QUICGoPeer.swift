@@ -181,8 +181,10 @@ public enum QUICGoPeer {
         public let blocks: [String]?
         /// Header lists (for encode ops).
         public let lists: [[DiffHeader]]?
-        /// Base64 raw inputs (for Huffman ops).
+        /// Base64 raw inputs (for Huffman, QUIC varint, or HTTP/2 frame ops).
         public let inputs: [String]?
+        /// Integer values (for `quicvarint-encode`).
+        public let values: [UInt64]?
         /// Optional dynamic table size limit.
         public let maxSize: UInt32?
 
@@ -192,13 +194,35 @@ public enum QUICGoPeer {
             blocks: [[UInt8]]? = nil,
             lists: [[DiffHeader]]? = nil,
             inputs: [[UInt8]]? = nil,
+            values: [UInt64]? = nil,
             maxSize: UInt32? = nil
         ) {
             self.op = op
             self.blocks = blocks?.map { Data($0).base64EncodedString() }
             self.lists = lists
             self.inputs = inputs?.map { Data($0).base64EncodedString() }
+            self.values = values
             self.maxSize = maxSize
+        }
+    }
+
+    /// One decoded HTTP/2 frame header returned by `h2-frame-decode`.
+    public struct DiffH2Frame: Decodable, Sendable, Equatable {
+        /// Raw RFC 9113 frame type byte.
+        public let type: UInt8
+        /// Raw RFC 9113 flags byte.
+        public let flags: UInt8
+        /// 31-bit stream identifier.
+        public let streamID: UInt32
+        /// 24-bit payload length.
+        public let length: UInt32
+
+        /// Creates a frame header summary.
+        public init(type: UInt8, flags: UInt8, streamID: UInt32, length: UInt32) {
+            self.type = type
+            self.flags = flags
+            self.streamID = streamID
+            self.length = length
         }
     }
 
@@ -208,6 +232,12 @@ public enum QUICGoPeer {
         public let headers: [DiffHeader]?
         /// Base64-encoded bytes (when an encode or Huffman op succeeded).
         public let bytes: String?
+        /// Decoded integer (when `quicvarint-decode` succeeded).
+        public let value: UInt64?
+        /// Consumed byte count (when `quicvarint-decode` succeeded).
+        public let consumed: Int?
+        /// Decoded HTTP/2 frame headers (when `h2-frame-decode` succeeded).
+        public let frames: [DiffH2Frame]?
         /// Error string (when the oracle rejected the input).
         public let error: String?
 

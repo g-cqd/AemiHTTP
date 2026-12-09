@@ -9,6 +9,8 @@ import (
 	"os"
 
 	"github.com/quic-go/qpack"
+	"github.com/quic-go/quic-go/quicvarint"
+	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 )
 
@@ -21,14 +23,25 @@ type diffRequest struct {
 	Op      string         `json:"op"`
 	Blocks  []string       `json:"blocks,omitempty"`  // base64-encoded wire blocks
 	Lists   [][]diffHeader `json:"lists,omitempty"`   // header lists to encode
-	Inputs  []string       `json:"inputs,omitempty"`  // base64 raw inputs for Huffman
+	Inputs  []string       `json:"inputs,omitempty"`  // base64 raw inputs for Huffman / varint / h2 frames
+	Values  []uint64       `json:"values,omitempty"`  // integer inputs for quicvarint-encode
 	MaxSize uint32         `json:"maxSize,omitempty"` // dynamic table size
 }
 
+type diffFrame struct {
+	Type     uint8  `json:"type"`
+	Flags    uint8  `json:"flags"`
+	StreamID uint32 `json:"streamID"`
+	Length   uint32 `json:"length"`
+}
+
 type diffBlockResult struct {
-	Headers []diffHeader `json:"headers,omitempty"`
-	Bytes   *string      `json:"bytes,omitempty"` // base64 (nil on error, "" on empty)
-	Error   string       `json:"error,omitempty"`
+	Headers  []diffHeader `json:"headers,omitempty"`
+	Bytes    *string      `json:"bytes,omitempty"` // base64 (nil on error, "" on empty)
+	Value    *uint64      `json:"value,omitempty"`
+	Consumed *int         `json:"consumed,omitempty"`
+	Frames   []diffFrame  `json:"frames,omitempty"`
+	Error    string       `json:"error,omitempty"`
 }
 
 type diffResponse struct {
@@ -57,6 +70,12 @@ func diff() {
 		resp.Results = diffHuffmanEncode(req.Inputs)
 	case "huffman-decode":
 		resp.Results = diffHuffmanDecode(req.Inputs)
+	case "quicvarint-encode":
+		resp.Results = diffQUICVarintEncode(req.Values)
+	case "quicvarint-decode":
+		resp.Results = diffQUICVarintDecode(req.Inputs)
+	case "h2-frame-decode":
+		resp.Results = diffH2FrameDecode(req.Inputs)
 	default:
 		fmt.Fprintln(os.Stderr, "unknown diff op:", req.Op)
 		os.Exit(2)
@@ -228,3 +247,72 @@ func diffHuffmanDecode(inputs []string) []diffBlockResult {
 }
 
 func strPtr(s string) *string { return &s }
+
+func diffQUICVarintEncode(values []uint64) []diffBlockResult {
+	out := make([]diffBlockResult, len(values))
+	for i, v := range values {
+		if v > quicvarint.Max {
+			out[i] = diffBlockResult{Error: "exceeds max"}
+			continue
+		}
+		enc := quicvarint.Append(nil, v)
+		out[i] = diffBlockResult{Bytes: strPtr(base64.StdEncoding.EncodeToString(enc))}
+	}
+	return out
+}
+
+func diffQUICVarintDecode(inputs []string) []diffBlockResult {
+	out := make([]diffBlockResult, len(inputs))
+	for i, b64 := range inputs {
+		raw, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			out[i] = diffBlockResult{Error: err.Error()}
+			continue
+		}
+		v, n, err := quicvarint.Parse(raw)
+		if err != nil {
+			out[i] = diffBlockResult{Error: err.Error()}
+			continue
+		}
+		out[i] = diffBlockResult{Value: &v, Consumed: &n}
+	}
+	return out
+}
+
+func diffH2FrameDecode(inputs []string) []diffBlockResult {
+	out := make([]diffBlockResult, len(inputs))
+	for i, b64 := range inputs {
+		raw, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			out[i] = diffBlockResult{Error: err.Error()}
+			continue
+		}
+		fr := http2.NewFramer(io.Discard, bytes.NewReader(raw))
+		fr.SetMaxReadFrameSize(16384)
+		frames := make([]diffFrame, 0)
+		var readErr error
+		for {
+			f, err := fr.ReadFrame()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				readErr = err
+				break
+			}
+			h := f.Header()
+			frames = append(frames, diffFrame{
+				Type:     uint8(h.Type),
+				Flags:    uint8(h.Flags),
+				StreamID: h.StreamID,
+				Length:   h.Length,
+			})
+		}
+		if readErr != nil {
+			out[i] = diffBlockResult{Error: readErr.Error()}
+		} else {
+			out[i] = diffBlockResult{Frames: frames}
+		}
+	}
+	return out
+}
