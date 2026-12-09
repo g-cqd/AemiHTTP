@@ -88,6 +88,36 @@ extension PortableQUICConnectionCore {
         if let deadline { timers.ack.arm(at: deadline) }
     }
 
+    /// Decodes a received datagram outside the state lock using the current receive protectors,
+    /// including the next 1-RTT key phase so RFC 9001 §6 peer Key Updates authenticate on both
+    /// server and client.
+    public func decodeDatagram(
+        _ datagram: [UInt8],
+        includeInitial: Bool = true
+    ) throws(QUICProtocolError) -> [QUICDecodedPacket] {
+        let snapshot = withSendState { st in
+            (
+                st.localConnectionID.count,
+                includeInitial ? st.initialReceive : nil,
+                st.handshakeReceive,
+                st.applicationReceive,
+                st.applicationReceiveNext,
+                st.receiveKeyPhase,
+                st.transport.largestRecvPN
+            )
+        }
+        return try QUICPacketCodec.decodeDatagram(
+            datagram,
+            localCIDLength: snapshot.0,
+            initialProtector: snapshot.1,
+            handshakeProtector: snapshot.2,
+            applicationProtector: snapshot.3,
+            nextApplicationProtector: snapshot.4,
+            currentKeyPhase: snapshot.5,
+            largestReceived: snapshot.6
+        )
+    }
+
     /// Starts the delayed-ACK and loss detection timers.
     public func startTimers() {
         timers.ack.start { [weak self] in

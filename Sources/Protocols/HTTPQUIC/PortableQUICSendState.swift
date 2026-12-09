@@ -23,6 +23,8 @@ public protocol PortableQUICSendState {
     var localConnectionID: [UInt8] { get }
     /// The packet protection for Initial packets this endpoint sends.
     var initialSend: QUICPacketProtection { get }
+    /// The packet protection for Initial packets this endpoint receives.
+    var initialReceive: QUICPacketProtection { get }
     /// The packet protection for Handshake packets this endpoint sends, once derived.
     var handshakeSend: QUICPacketProtection? { get set }
     /// The packet protection for Handshake packets this endpoint receives, once derived.
@@ -39,6 +41,8 @@ public protocol PortableQUICSendState {
     var applicationSend: QUICPacketProtection? { get set }
     /// The key phase bit of the current sending keys (RFC 9001 §6).
     var sendKeyPhase: Bool { get }
+    /// The key phase bit of the current receiving keys (RFC 9001 §6).
+    var receiveKeyPhase: Bool { get }
 
     /// RFC 9000 §10.1: when the connection may be discarded for inactivity.
     var idle: QUICIdleTimer { get set }

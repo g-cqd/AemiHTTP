@@ -90,23 +90,7 @@ extension PortableQUICClientConnection {
     func handleIncomingDatagram(_ datagram: [UInt8]) async throws {
         // Decode packets iteratively so if an Initial packet installs Handshake keys, a coalesced
         // Handshake packet in the same datagram can be decrypted on a second pass!
-        let snapshot = core.withLock { st in
-            (
-                st.localConnectionID.count,
-                st.initialReceive,
-                st.handshakeReceive,
-                st.applicationReceive,
-                st.transport.largestRecvPN
-            )
-        }
-        let decoded = try QUICPacketCodec.decodeDatagram(
-            datagram,
-            localCIDLength: snapshot.0,
-            initialProtector: snapshot.1,
-            handshakeProtector: snapshot.2,
-            applicationProtector: snapshot.3,
-            largestReceived: snapshot.4
-        )
+        let decoded = try decodeDatagram(datagram)
         var installedNewKeys = false
         for pkt in decoded {
             switch pkt {
@@ -180,20 +164,7 @@ extension PortableQUICClientConnection {
         // If decoding Initial installed Handshake keys (or Handshake installed 1-RTT keys), re-decode
         // the same coalesced datagram once so coalesced Handshake/1-RTT packets aren't missed!
         if installedNewKeys {
-            let snap2 = core.withLock { st in
-                (
-                    st.localConnectionID.count, st.handshakeReceive, st.applicationReceive,
-                    st.transport.largestRecvPN
-                )
-            }
-            let pass2 = try QUICPacketCodec.decodeDatagram(
-                datagram,
-                localCIDLength: snap2.0,
-                initialProtector: nil,
-                handshakeProtector: snap2.1,
-                applicationProtector: snap2.2,
-                largestReceived: snap2.3
-            )
+            let pass2 = try decodeDatagram(datagram, includeInitial: false)
             for pkt in pass2 {
                 if case .handshake(_, _, let pn, let frames) = pkt {
                     try await processIfFresh(pn, in: .handshake, frames: frames)

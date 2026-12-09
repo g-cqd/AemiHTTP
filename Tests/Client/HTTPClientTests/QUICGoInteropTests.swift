@@ -75,7 +75,8 @@ struct QUICGoInteropTests {
             anchors: anchors,
             dialer: dialer,
             expectedBody: "interop",
-            count: 20
+            // 120 sequential requests cross quic-go's first RFC 9001 §6 Key Update (~100 packets).
+            count: 120
         )
         #expect(failures.isEmpty, "\(failures)")
     }

@@ -176,27 +176,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         // §8.1: every byte from the address counts, discarded datagrams included.
         core.withLock { $0.amplification.received(datagram.count) }
         let wasComplete = core.withLock(\.handshakeComplete)
-        let snap = core.withLock { st in
-            (
-                st.localConnectionID.count,
-                st.initialReceive,
-                st.handshakeReceive,
-                st.applicationReceive,
-                st.applicationReceiveNext,
-                st.receiveKeyPhase,
-                st.transport.largestRecvPN
-            )
-        }
-        let decoded = try QUICPacketCodec.decodeDatagram(
-            datagram,
-            localCIDLength: snap.0,
-            initialProtector: snap.1,
-            handshakeProtector: snap.2,
-            applicationProtector: snap.3,
-            nextApplicationProtector: snap.4,
-            currentKeyPhase: snap.5,
-            largestReceived: snap.6
-        )
+        let decoded = try decodeDatagram(datagram)
 
         var installedNewKeys = false
         var pass2Packets: [QUICDecodedPacket] = []
@@ -240,23 +220,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         }
 
         if installedNewKeys {
-            let snap2 = core.withLock { st in
-                (
-                    st.localConnectionID.count, st.handshakeReceive, st.applicationReceive,
-                    st.applicationReceiveNext,
-                    st.receiveKeyPhase, st.transport.largestRecvPN
-                )
-            }
-            pass2Packets = try QUICPacketCodec.decodeDatagram(
-                datagram,
-                localCIDLength: snap2.0,
-                initialProtector: nil,
-                handshakeProtector: snap2.1,
-                applicationProtector: snap2.2,
-                nextApplicationProtector: snap2.3,
-                currentKeyPhase: snap2.4,
-                largestReceived: snap2.5
-            )
+            pass2Packets = try decodeDatagram(datagram, includeInitial: false)
             for pkt in pass2Packets {
                 if case .handshake(_, _, let pn, let frames) = pkt {
                     try await processIfFresh(pn, in: .handshake, frames: frames)
