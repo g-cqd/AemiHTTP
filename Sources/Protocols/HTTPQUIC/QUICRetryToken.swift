@@ -66,7 +66,9 @@ public struct QUICRetryTokenSealer: Sendable {
     ) -> [UInt8]? {
         let issued = milliseconds(since: epoch, at: now)
         var plaintext: [UInt8] = [Self.format]
-        plaintext += withUnsafeBytes(of: issued.bigEndian, Array.init)
+        for shift in stride(from: 56, through: 0, by: -8) {
+            plaintext.append(UInt8((issued >> shift) & 0xFF))
+        }
         plaintext.append(UInt8(contents.originalDestinationConnectionID.count))
         plaintext += contents.originalDestinationConnectionID
         plaintext.append(UInt8(contents.retrySourceConnectionID.count))

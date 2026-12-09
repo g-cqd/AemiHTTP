@@ -16,6 +16,8 @@ internal import Synchronization
     internal import Glibc
 #endif
 
+// SAFETY: `process` and `input` are initialized once in `init` and only signaled/written after;
+// `collected` is synchronized by a `Mutex`.
 /// An interactive child process (the `s_client` driver): write lines in, await
 /// substrings out, one accumulated transcript.
 public final class InteropClient: @unchecked Sendable {

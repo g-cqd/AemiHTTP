@@ -30,7 +30,12 @@ extension QUICPacketCodec {
     ) throws(QUICProtocolError) -> [UInt8] {
         // Long header, fixed bit, type Retry (0b11); the low four bits are unused.
         var packet: [UInt8] = [0xF0]
-        packet += withUnsafeBytes(of: version1.bigEndian, Array.init)
+        packet += [
+            UInt8((version1 >> 24) & 0xFF),
+            UInt8((version1 >> 16) & 0xFF),
+            UInt8((version1 >> 8) & 0xFF),
+            UInt8(version1 & 0xFF)
+        ]
         packet.append(UInt8(dcid.count))
         packet += dcid
         packet.append(UInt8(scid.count))

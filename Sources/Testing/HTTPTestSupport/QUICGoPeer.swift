@@ -87,10 +87,10 @@ public enum QUICGoPeer {
         return report
     }
 
+    // SAFETY: `process` and `input` are set once at init and only read after; Foundation's
+    // `Process` and `FileHandle` are safe to signal and close from any thread.
     /// A running quic-go HTTP/3 server on loopback.
     public final class Server: @unchecked Sendable {
-        // SAFETY: `process` and `input` are set once at init and only read after; Foundation's
-        // `Process` and `FileHandle` are safe to signal and close from any thread.
         private let process = Process()
         private let input = Pipe()
         /// The UDP port it listens on.

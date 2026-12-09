@@ -22,8 +22,9 @@
 # the gate until it is either annotated or added here deliberately.
 HTTPAuth	0	1
 HTTPClient	0	1
-HTTPQUIC	0	1
+HTTPQUIC	0	2
 HTTPServer	0	3
-HTTPTransport	0	9
+HTTPTestSupport	0	2
+HTTPTransport	0	10
 HTTPZstd	0	4
 ah	0	1

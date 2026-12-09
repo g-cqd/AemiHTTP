@@ -12,9 +12,10 @@
     internal import Foundation
     internal import Security
 
+    // SAFETY: `SecCertificate` is an immutable Core Foundation object, safe to share across threads;
+    // `anchors`, `serverName`, and `decoded` are immutable `let` properties.
     /// Evaluates a server's chain against pinned roots for one server name, failing closed.
     struct PinnedServerTrust: @unchecked Sendable {
-        // `SecCertificate` is an immutable Core Foundation object, safe to share across threads.
         private let anchors: [SecCertificate]
         private let serverName: String
         private let decoded: Bool

@@ -589,7 +589,8 @@ jobs:
             curl -sk --max-time 1 -o /dev/null https://127.0.0.1:14435/ && break
             sleep 0.5
           done
-          curl -skI --max-time 4 https://127.0.0.1:14435/ | grep -i alt-svc
+          curl -skI --http1.1 --max-time 4 https://127.0.0.1:14435/ >/tmp/httpd-portable-headers.txt
+          grep -i alt-svc /tmp/httpd-portable-headers.txt
       - name: h3spec — HTTP/3 servers (RFC 9114, RFC 9204)
         run: /tmp/h3spec 127.0.0.1 14435 -n -t 4000 -m "HTTP/3 servers" 2>&1 | tee /tmp/h3spec-portable-http3.txt
       - name: h3spec — QUIC servers (RFC 9000, RFC 9001)
