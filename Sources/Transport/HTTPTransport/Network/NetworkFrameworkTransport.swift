@@ -357,7 +357,8 @@ public final class NetworkFrameworkTransport: ServerTransport {
                 minVersion: tls.minVersion,
                 maxVersion: tls.maxVersion,
                 clientAuth: tls.clientAuth,
-                verifyPeer: tls.verifyPeer
+                verifyPeer: tls.verifyPeer,
+                postQuantumOnly: tls.postQuantumOnly
             )
             parameters = NWParameters(tls: options, tcp: tcp)
         }

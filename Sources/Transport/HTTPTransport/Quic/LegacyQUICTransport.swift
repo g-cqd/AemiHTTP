@@ -153,6 +153,12 @@ public final class LegacyQUICTransport: QUICServerTransport {
         // ModernQUICTransport for the full policy + the 425 Too Early (RFC 8470) defense if ever enabled.
         // ALPN comes from ``QUICApplicationProtocols``, NOT from `tls.applicationProtocols` — see that
         // file for why reading the shared TLS list here refused every third-party HTTP/3 client.
+        guard !tls.postQuantumOnly else {
+            throw TransportError.unsupported(
+                "postQuantumOnly requires PortableQUICServerTransport; "
+                    + "Network.framework does not expose key-exchange group selection"
+            )
+        }
         let options = NWProtocolQUIC.Options(alpn: QUICApplicationProtocols.offered)
         let identity = try NetworkFrameworkTLS.identity(
             pkcs12: tls.pkcs12,

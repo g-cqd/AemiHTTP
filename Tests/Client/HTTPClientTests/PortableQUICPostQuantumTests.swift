@@ -1,4 +1,6 @@
+import HTTPCore
 import HTTPTestSupport
+import HTTPTransport
 import Synchronization
 import Testing
 
@@ -43,4 +45,57 @@ struct PortableQUICPostQuantumTests {
         #expect(sizes.allSatisfy { $0 >= 1_200 }, "a client Initial datagram was short: \(sizes)")
         await connection.close(errorCode: 0)
     }
+
+    @Test(
+        "postQuantumOnly HTTP/3 succeeds end to end on the portable stack",
+        .enabled(if: TLSNamedGroup.isMLKEMAvailable, "ML-KEM needs macOS 26 or swift-crypto")
+    )
+    func postQuantumOnlyPortableHTTP3() async throws {
+        let (identity, certDER) = try PortableQUICEndToEndTests.makeSelfSignedIdentity()
+        let server = PortableQUICServerTransport(
+            host: "127.0.0.1",
+            port: 0,
+            identity: identity,
+            alpnProtocols: ["h3"],
+            postQuantumOnly: true
+        )
+        _ = try await server.start(admission: nil)
+        defer { Task { await server.shutdown() } }
+
+        let anchors = try TLSTrustAnchors(rootsDER: [certDER])
+        let dialer = PortableQUICClientDialer(trustAnchors: anchors, postQuantumOnly: true)
+        let connection = try await dialer.connect(host: "127.0.0.1", port: server.boundPort)
+        let portable = try #require(connection as? PortableQUICClientConnection)
+        let group = portable.core.withLock(\.tls.selectedGroup)
+        #expect(group == .x25519MLKEM768)
+        await connection.close(errorCode: 0)
+    }
+
+    #if canImport(Network) && canImport(Security)
+        @Test("postQuantumOnly fails with tlsFailed on Network.framework TCP and QUIC")
+        func postQuantumOnlyRejectedOnPlatformStack() async throws {
+            let cases: [(HTTPClientTLSStack, [HTTPClientProtocol])] = [
+                (.platform, [.http2, .http1_1]),
+                (.portable, [.http3])
+            ]
+            for (stack, protocols) in cases {
+                var config = HTTPClientConfiguration()
+                config.tlsStack = stack
+                config.preferredProtocols = protocols
+                config.postQuantumOnly = true
+                let client = HTTPClient(configuration: config)
+                await #expect {
+                    _ = try await client.get("https://127.0.0.1:1/")
+                } throws: { error in
+                    if case HTTPClientError.tlsFailed = error {
+                        true
+                    }
+                    else {
+                        false
+                    }
+                }
+                await client.shutdown()
+            }
+        }
+    #endif
 }

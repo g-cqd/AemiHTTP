@@ -13,12 +13,14 @@ struct HTTPClientTLSSettings: Sendable {
     let stack: HTTPClientTLSStack
     let anchors: TLSTrustAnchors?
     let minimumVersion: HTTPClientTLSVersion
+    let postQuantumOnly: Bool
     let sessionCache: TLSClientSessionCache?
 
     init(_ configuration: HTTPClientConfiguration, sessionCache: TLSClientSessionCache? = nil) {
         stack = configuration.tlsStack
         anchors = configuration.trustAnchors
         minimumVersion = configuration.minimumTLSVersion
+        postQuantumOnly = configuration.postQuantumOnly
         self.sessionCache = sessionCache
     }
 }

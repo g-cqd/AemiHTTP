@@ -22,6 +22,17 @@ extension HTTPConnectionPool {
     /// a dialer the caller supplies was not given the filter.
     var resolvedQUICDialer: (dialer: any QUICClientDialer, enforcesAddressFilter: Bool) {
         if let explicit = configuration.quicDialer {
+            if configuration.postQuantumOnly, let portable = explicit as? PortableQUICClientDialer,
+                !portable.postQuantumOnly
+            {
+                let strict = PortableQUICClientDialer(
+                    trustAnchors: portable.trustAnchors,
+                    handshakeTimeout: portable.handshakeTimeout,
+                    addressFilter: portable.addressFilter,
+                    postQuantumOnly: true
+                )
+                return (strict, false)
+            }
             return (explicit, false)
         }
         #if canImport(Network)
@@ -29,7 +40,9 @@ extension HTTPConnectionPool {
             return (NetworkQUICClientDialer(pinnedRootsDER: pinned), false)
         #else
             let dialer = PortableQUICClientDialer(
-                trustAnchors: trustAnchors(), addressFilter: configuration.connectAddressFilter
+                trustAnchors: trustAnchors(),
+                addressFilter: configuration.connectAddressFilter,
+                postQuantumOnly: configuration.postQuantumOnly
             )
             return (dialer, true)
         #endif
@@ -44,6 +57,14 @@ extension HTTPConnectionPool {
         }
         let h3Only = configuration.preferredProtocols == [.http3]
         let (dialer, enforcesAddressFilter) = resolvedQUICDialer
+        #if canImport(Network)
+            if configuration.postQuantumOnly, dialer is NetworkQUICClientDialer {
+                throw HTTPClientError.tlsFailed(
+                    "postQuantumOnly over HTTP/3 requires PortableQUICClientDialer; "
+                        + "Network.framework does not expose key-exchange group selection"
+                )
+            }
+        #endif
         let refusal = try await http3Refusal(origin, enforcesAddressFilter: enforcesAddressFilter)
         if let refusal {
             guard h3Only else {
@@ -126,6 +147,12 @@ extension HTTPConnectionPool {
             throw error
         }
         catch TransportError.tlsHandshakeFailed(let reason) {
+            throw HTTPClientError.tlsFailed("\(origin.host) over QUIC: \(reason)")
+        }
+        catch TransportError.tlsConfigurationFailed(let reason) {
+            throw HTTPClientError.tlsFailed("\(origin.host) over QUIC: \(reason)")
+        }
+        catch TransportError.unsupported(let reason) {
             throw HTTPClientError.tlsFailed("\(origin.host) over QUIC: \(reason)")
         }
         catch let error as HTTPClientError {

@@ -65,6 +65,12 @@ actor HTTPClientConnection {
     ) async throws -> HTTPClientConnection {
         #if canImport(Network) && canImport(Security)
             if origin.isSecure, tls.stack == .platform {
+                if tls.postQuantumOnly {
+                    throw HTTPClientError.tlsFailed(
+                        "postQuantumOnly requires tlsStack = .portable; "
+                            + "Network.framework does not expose key-exchange group selection"
+                    )
+                }
                 return try await openPlatform(
                     origin: origin,
                     tls: tls,
@@ -93,6 +99,7 @@ actor HTTPClientConnection {
             throw HTTPClientError.tlsFailed("no trust anchors available")
         }
         var configuration = TLSClientConfiguration(serverName: origin.host, trustRootsDER: [])
+        configuration.postQuantumOnly = tls.postQuantumOnly
         configuration.alpnProtocols = alpnProtocols
         configuration.certificateVerifier = TLSRSACertificateVerifier()
         // One host name may front several TLS servers: tickets are kept per host and port.

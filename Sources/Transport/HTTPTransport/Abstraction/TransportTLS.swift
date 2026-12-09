@@ -92,6 +92,14 @@ public struct TransportTLS: Sendable {
     /// callers are unaffected.
     public var sniIdentities: [String: SNIIdentity]
 
+    /// When `true`, only post-quantum hybrid key-exchange groups are accepted; classical-only
+    /// clients fail the handshake.
+    ///
+    /// Requires the portable TLS backbone (``TransportBackbone/portableTLS``): Network.framework
+    /// exposes no key-exchange group selection, so it rejects `true` with
+    /// ``TransportError/unsupported(_:)`` rather than silently accepting classical clients.
+    public var postQuantumOnly: Bool
+
     /// A server identity bound to a server-name in ``sniIdentities`` (SNI multi-cert):
     /// a PKCS#12 (RFC 7292) blob, or — since Phase 3d — a PEM identity (RFC 7468).
     ///
@@ -154,7 +162,8 @@ public struct TransportTLS: Sendable {
         maxVersion: TLSVersion = .tlsV13,
         clientAuth: ClientAuth = .none,
         verifyPeer: (@Sendable ([[UInt8]]) -> Bool)? = nil,
-        sniIdentities: [String: SNIIdentity] = [:]
+        sniIdentities: [String: SNIIdentity] = [:],
+        postQuantumOnly: Bool = false
     ) {
         self.pkcs12 = pkcs12
         self.passphrase = passphrase
@@ -165,6 +174,7 @@ public struct TransportTLS: Sendable {
         self.clientAuth = clientAuth
         self.verifyPeer = verifyPeer
         self.sniIdentities = sniIdentities
+        self.postQuantumOnly = postQuantumOnly
     }
 
     /// Creates a TLS configuration from a PEM identity (RFC 7468) — supported by the portable TLS
@@ -176,7 +186,8 @@ public struct TransportTLS: Sendable {
         maxVersion: TLSVersion = .tlsV13,
         clientAuth: ClientAuth = .none,
         verifyPeer: (@Sendable ([[UInt8]]) -> Bool)? = nil,
-        sniIdentities: [String: SNIIdentity] = [:]
+        sniIdentities: [String: SNIIdentity] = [:],
+        postQuantumOnly: Bool = false
     ) {
         self.pkcs12 = []
         self.passphrase = ""
@@ -187,5 +198,6 @@ public struct TransportTLS: Sendable {
         self.clientAuth = clientAuth
         self.verifyPeer = verifyPeer
         self.sniIdentities = sniIdentities
+        self.postQuantumOnly = postQuantumOnly
     }
 }

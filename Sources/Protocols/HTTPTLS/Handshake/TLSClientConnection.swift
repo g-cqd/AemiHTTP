@@ -90,10 +90,19 @@ public struct TLSClientConnection: Sendable {
         guard state == .idle else {
             throw .unexpectedMessage(.clientHello)
         }
-        guard let initialGroup = configuration.groups.first,
-            !configuration.cipherSuites.isEmpty,
-            !configuration.signatureSchemes.isEmpty
-        else {
+        let activeGroups =
+            TLSDefaults.activeGroups(
+                from: configuration.groups, postQuantumOnly: configuration.postQuantumOnly
+            )
+            .filter(\.isImplemented)
+        guard let initialGroup = activeGroups.first else {
+            throw .negotiationFailed(
+                configuration.postQuantumOnly
+                    ? "post-quantum key exchange is unavailable on this runtime"
+                    : "empty client configuration"
+            )
+        }
+        guard !configuration.cipherSuites.isEmpty, !configuration.signatureSchemes.isEmpty else {
             throw .negotiationFailed("empty client configuration")
         }
         clientRandom = configuration.entropy.serverRandom()
@@ -106,9 +115,7 @@ public struct TLSClientConnection: Sendable {
         // classical-only TLS 1.3 servers with zero HRR penalty).
         offeredGroups = [initialGroup]
         if initialGroup.isPostQuantumHybrid,
-            let classical = configuration.groups.first(where: {
-                !$0.isPostQuantumHybrid && $0.isImplemented
-            })
+            let classical = activeGroups.first(where: { !$0.isPostQuantumHybrid })
         {
             offeredGroups.append(classical)
         }

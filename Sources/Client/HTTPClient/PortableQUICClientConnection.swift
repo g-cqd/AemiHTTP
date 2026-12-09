@@ -99,6 +99,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         alpnProtocols: [String],
         anchors: TLSTrustAnchors,
         idleTimeout: Duration = .seconds(30),
+        postQuantumOnly: Bool = false,
         releaseDescriptor: @escaping @Sendable (Int32) -> Void = { _ = closeDescriptor($0) }
     ) {
         self.peer = TransportAddress(host: host, port: port)
@@ -122,6 +123,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         let scid = Array(rand[8 ..< 16])
 
         var tlsConfig = TLSClientConfiguration(serverName: host, trustRootsDER: [])
+        tlsConfig.postQuantumOnly = postQuantumOnly
         tlsConfig.alpnProtocols = alpnProtocols
         tlsConfig.certificateVerifier = TLSRSACertificateVerifier()
         tlsConfig.middleboxCompatibilityMode = false

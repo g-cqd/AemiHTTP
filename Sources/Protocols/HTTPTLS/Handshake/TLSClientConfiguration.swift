@@ -21,6 +21,10 @@ public struct TLSClientConfiguration: Sendable {
     /// Key-exchange groups offered in `supported_groups` (§4.2.7); the first group's key share
     /// is sent optimistically in `ClientHello1`.
     public var groups: [TLSNamedGroup] = TLSDefaults.groups
+    /// When `true`, only post-quantum hybrid groups from ``groups`` are offered and accepted;
+    /// classical-only servers (and runtimes without ML-KEM) fail the handshake.
+    public var postQuantumOnly = false
+
     /// Signature schemes offered in `signature_algorithms` (§4.2.3).
     public var signatureSchemes: [TLSSignatureScheme] = [
         .ecdsaSecp256r1Sha256, .ecdsaSecp384r1Sha384, .ecdsaSecp521r1Sha512, .ed25519,

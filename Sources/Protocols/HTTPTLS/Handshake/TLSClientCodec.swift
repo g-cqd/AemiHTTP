@@ -76,7 +76,11 @@ enum TLSClientCodec {
             }
         }
         ext.extensionField(.supportedVersions) { versions in versions.vector8 { $0.u16(tls13) } }
-        appendU16List(.supportedGroups, configuration.groups.map(\.rawValue), into: &ext)
+        let activeGroups = TLSDefaults.activeGroups(
+            from: configuration.groups,
+            postQuantumOnly: configuration.postQuantumOnly
+        )
+        appendU16List(.supportedGroups, activeGroups.map(\.rawValue), into: &ext)
         appendU16List(
             .signatureAlgorithms,
             configuration.signatureSchemes.map(\.rawValue),

@@ -113,6 +113,7 @@ CVE references name the published vulnerability class each row defends against (
 | Defense | Reference | Location / test |
 |---|---|---|
 | Hybrid post-quantum groups (X25519MLKEM768, SecP256r1MLKEM768) come first where ML-KEM is available; a client that lists one but shares only a classical group gets a HelloRetryRequest for the hybrid share, at the cost of a round trip; a client that lists none is served classically | RFC 8446 §4.2.8, §4.1.4; draft-ietf-tls-ecdhe-mlkem | `TLSServerConnection.selectGroup`, `TLSDefaults.groups`; `PostQuantumKeyExchangeTests.negotiation` |
+| `postQuantumOnly` restricts negotiation to post-quantum hybrid groups and rejects classical-only peers; pairing it with Network.framework (which exposes no group selection) fails with `TransportError.unsupported` on servers or `HTTPClientError.tlsFailed` on clients | RFC 8446 §4.1.1; draft-ietf-tls-ecdhe-mlkem | `TLSServerConfiguration.postQuantumOnly`, `TLSClientConfiguration.postQuantumOnly`, `TransportTLS.postQuantumOnly`, `HTTPClientConfiguration.postQuantumOnly`; `PostQuantumKeyExchangeTests.postQuantumOnlyRejectsClassical`, `NetworkFrameworkTLSTests.postQuantumOnlyRejected`, `PortableQUICPostQuantumTests` |
 
 ### Audit-driven hardening (2026-06-22)
 Traced in `docs/audit/2026-06-22-standards-and-improvements-audit.md`:

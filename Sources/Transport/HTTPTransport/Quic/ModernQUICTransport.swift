@@ -109,6 +109,12 @@ public final class ModernQUICTransport: QUICServerTransport {
         guard let tls = configuration.tls else {
             throw TransportError.tlsConfigurationFailed("QUIC requires a TLS identity")
         }
+        guard !tls.postQuantumOnly else {
+            throw TransportError.unsupported(
+                "postQuantumOnly requires PortableQUICServerTransport; "
+                    + "Network.framework does not expose key-exchange group selection"
+            )
+        }
         let identity = try NetworkFrameworkTLS.identity(
             pkcs12: tls.pkcs12,
             passphrase: tls.passphrase

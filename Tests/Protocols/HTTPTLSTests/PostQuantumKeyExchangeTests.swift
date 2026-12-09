@@ -154,6 +154,71 @@ struct PostQuantumKeyExchangeTests {
         }
     }
 
+    @Test(
+        "postQuantumOnly rejects classical-only peers on both server and client",
+        .enabled(if: TLSNamedGroup.isMLKEMAvailable)
+    )
+    func postQuantumOnlyRejectsClassical() async throws {
+        let pki = try Self.makePKI()
+
+        // Server with postQuantumOnly rejects a classical-only client.
+        var pqServer = TLSServerConfiguration()
+        pqServer.postQuantumOnly = true
+        var classicalClient = TLSClientConfiguration(
+            serverName: "pqc.test",
+            trustRootsDER: [pki.rootDER]
+        )
+        classicalClient.groups = [.x25519, .secp256r1]
+        await #expect(throws: TLSHandshakeError.negotiationFailed("groups")) {
+            _ = try await driveHandshake(
+                serverConfig: pqServer,
+                identity: pki.identity,
+                clientConfig: classicalClient
+            )
+        }
+
+        // Client with postQuantumOnly rejects a classical-only server (advertises only hybrids).
+        var classicalServer = TLSServerConfiguration()
+        classicalServer.groups = [.x25519, .secp256r1]
+        var pqClient = TLSClientConfiguration(
+            serverName: "pqc.test",
+            trustRootsDER: [pki.rootDER]
+        )
+        pqClient.postQuantumOnly = true
+        await #expect(throws: TLSHandshakeError.negotiationFailed("groups")) {
+            _ = try await driveHandshake(
+                serverConfig: classicalServer,
+                identity: pki.identity,
+                clientConfig: pqClient
+            )
+        }
+
+        // Both ends with postQuantumOnly negotiate X25519MLKEM768 in 1-RTT.
+        let (server, client) = try await driveHandshake(
+            serverConfig: pqServer,
+            identity: pki.identity,
+            clientConfig: pqClient
+        )
+        #expect(server.negotiated?.group == .x25519MLKEM768)
+        #expect(client.negotiated?.group == .x25519MLKEM768)
+        #expect(!client.usedHelloRetry)
+    }
+
+    @Test("postQuantumOnly client with no hybrid group fails at start")
+    func postQuantumOnlyClientWithoutHybridFailsAtStart() throws {
+        let pki = try Self.makePKI()
+        var clientConfig = TLSClientConfiguration(
+            serverName: "pqc.test",
+            trustRootsDER: [pki.rootDER]
+        )
+        clientConfig.groups = [.x25519, .secp256r1]
+        clientConfig.postQuantumOnly = true
+        var client = try TLSClientConnection(configuration: clientConfig)
+        #expect(throws: TLSHandshakeError.self) {
+            try client.start()
+        }
+    }
+
     private func driveHandshake(
         serverConfig: TLSServerConfiguration,
         identity: TLSCertificateIdentity,

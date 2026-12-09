@@ -69,6 +69,14 @@ public struct HTTPClientConfiguration: Sendable {
     /// The ``HTTPClientTLSStack/portable`` stack speaks TLS 1.3 only, whatever this says; TLS 1.2
     /// servers are reachable with the platform stack.
     public var minimumTLSVersion: HTTPClientTLSVersion = .tls12
+    /// When `true`, only post-quantum hybrid key exchange is offered and accepted; classical-only
+    /// servers fail the handshake.
+    ///
+    /// Requires ``HTTPClientTLSStack/portable`` (and ``PortableQUICClientDialer`` for HTTP/3):
+    /// Network.framework does not expose key-exchange group selection, so pairing `true` with the
+    /// platform stack or with Network.framework's QUIC dialer fails with
+    /// ``HTTPClientError/tlsFailed(_:)`` rather than silently negotiating a classical group.
+    public var postQuantumOnly = false
     /// Outbound middlewares executed outermost-first around every buffered `execute` call.
     public var middleware: [any HTTPClientMiddleware] = []
     /// Preferred HTTP wire protocols in order of preference.

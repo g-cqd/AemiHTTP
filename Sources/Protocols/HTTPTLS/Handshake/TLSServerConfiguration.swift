@@ -20,6 +20,10 @@ public struct TLSServerConfiguration: Sendable {
     /// Key-exchange groups in server-preference order (§4.2.7; implemented groups only —
     /// unimplemented entries are ignored during negotiation).
     public var groups: [TLSNamedGroup] = TLSDefaults.groups
+    /// When `true`, only post-quantum hybrid groups from ``groups`` are accepted; classical-only
+    /// clients fail with `handshake_failure` (§4.1.1).
+    public var postQuantumOnly = false
+
     /// Signature schemes acceptable for CertificateVerify, both directions (§4.2.3).
     ///
     /// Server-preference order. The default lists what the seams can produce/verify plus the

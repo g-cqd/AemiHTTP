@@ -33,6 +33,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
     private let idleTimeout: Duration
     private let handshakeTimeout: Duration
     private let addressValidation: QUICAddressValidation
+    private let postQuantumOnly: Bool
     /// Seals this listener's Retry tokens under a key that never leaves it.
     private let retryTokens = QUICRetryTokenSealer()
 
@@ -75,7 +76,8 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
         alpnProtocols: [String] = ["h3"],
         idleTimeout: Duration = .seconds(30),
         handshakeTimeout: Duration = .seconds(10),
-        addressValidation: QUICAddressValidation = .never
+        addressValidation: QUICAddressValidation = .never,
+        postQuantumOnly: Bool = false
     ) {
         self.init(
             host: host,
@@ -84,7 +86,8 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
             alpnProtocols: alpnProtocols,
             idleTimeout: idleTimeout,
             handshakeTimeout: handshakeTimeout,
-            addressValidation: addressValidation
+            addressValidation: addressValidation,
+            postQuantumOnly: postQuantumOnly
         )
     }
 
@@ -99,7 +102,8 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
         alpnProtocols: [String] = ["h3"],
         idleTimeout: Duration = .seconds(30),
         handshakeTimeout: Duration = .seconds(10),
-        addressValidation: QUICAddressValidation = .never
+        addressValidation: QUICAddressValidation = .never,
+        postQuantumOnly: Bool = false
     ) {
         self.host = host
         self.requestedPort = port
@@ -108,12 +112,18 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
         self.idleTimeout = idleTimeout
         self.handshakeTimeout = handshakeTimeout
         self.addressValidation = addressValidation
+        self.postQuantumOnly = postQuantumOnly
     }
 
     /// Binds the UDP socket and begins accepting QUIC v1 connections.
     public func start(  // swiftlint:disable:this cyclomatic_complexity
         admission: ConnectionAdmission?
     ) async throws -> AsyncStream<any QUICConnection> {
+        guard !postQuantumOnly || TLSNamedGroup.isMLKEMAvailable else {
+            throw TransportError.unsupported(
+                "postQuantumOnly requires ML-KEM, which is unavailable on this runtime"
+            )
+        }
         let (fd, actualPort) = try Self.bindUDPSocket(host: host, port: requestedPort)
         let (stream, continuation) = AsyncStream<any QUICConnection>.makeStream()
         let endpoint = BindEndpoint(
@@ -249,6 +259,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
                         admissionTicket: ticket,
                         idleTimeout: idleTimeout,
                         handshakeTimeout: handshakeTimeout,
+                        postQuantumOnly: postQuantumOnly,
                         sendDatagram: sendToPeer
                     ) { [weak self] in
                         self?.state.withLock { _ = $0.sessions.removeValue(forKey: key) }

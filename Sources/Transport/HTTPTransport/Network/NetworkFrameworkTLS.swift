@@ -99,9 +99,16 @@ enum NetworkFrameworkTLS {
         minVersion: TLSVersion = .tlsV13,
         maxVersion: TLSVersion = .tlsV13,
         clientAuth: TransportTLS.ClientAuth = .none,
-        verifyPeer: (@Sendable ([[UInt8]]) -> Bool)? = nil
+        verifyPeer: (@Sendable ([[UInt8]]) -> Bool)? = nil,
+        postQuantumOnly: Bool = false
     ) throws -> NWProtocolTLS.Options {
         // swiftlint:enable discouraged_default_parameter
+        guard !postQuantumOnly else {
+            throw TransportError.unsupported(
+                "postQuantumOnly requires the portable TLS backbone; "
+                    + "Network.framework does not expose key-exchange group selection"
+            )
+        }
         guard clientAuth != .optional else {
             throw TransportError.unsupported(
                 "optional client-auth requires the portable TLS backbone (HTTP_PORTABLE_TLS)"

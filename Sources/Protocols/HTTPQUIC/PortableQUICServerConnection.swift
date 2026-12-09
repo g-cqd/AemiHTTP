@@ -73,6 +73,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         admissionTicket: AdmissionTicket? = nil,
         idleTimeout: Duration = .seconds(30),
         handshakeTimeout: Duration = .seconds(10),
+        postQuantumOnly: Bool = false,
         sendDatagram: @escaping @Sendable ([UInt8]) throws -> Void,
         onClose: (@Sendable () -> Void)? = nil
     ) {
@@ -86,6 +87,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
 
         let scid = Array(TLSSystemEntropy().serverRandom().prefix(8))
         var tlsConfig = TLSServerConfiguration()
+        tlsConfig.postQuantumOnly = postQuantumOnly
         tlsConfig.alpnProtocols = alpnProtocols
         tlsConfig.certificateVerifier = TLSRSACertificateVerifier()
         var transportParameters = Self.localLimits

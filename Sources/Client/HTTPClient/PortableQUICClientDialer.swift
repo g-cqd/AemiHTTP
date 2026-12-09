@@ -11,6 +11,9 @@ public struct PortableQUICClientDialer: QUICClientDialer {
     public let handshakeTimeout: Duration
     /// Optional post-DNS IP address filter enforced before UDP `connect(2)` (SSRF guard).
     public let addressFilter: (@Sendable (IPAddress) -> Bool)?
+    /// When `true`, only post-quantum hybrid key exchange is offered and accepted; classical-only
+    /// servers (and runtimes without ML-KEM) fail the handshake.
+    public let postQuantumOnly: Bool
 
     private static let dialOffloadPool = BlockingOffloadPool(width: 4, maxDepth: 256)
 
@@ -18,11 +21,13 @@ public struct PortableQUICClientDialer: QUICClientDialer {
     public init(
         trustAnchors: TLSTrustAnchors? = nil,
         handshakeTimeout: Duration = .seconds(10),
-        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil
+        addressFilter: (@Sendable (IPAddress) -> Bool)? = nil,
+        postQuantumOnly: Bool = false
     ) {
         self.trustAnchors = trustAnchors
         self.handshakeTimeout = handshakeTimeout
         self.addressFilter = addressFilter
+        self.postQuantumOnly = postQuantumOnly
     }
 
     /// Dials `host:port` over UDP and completes a QUIC v1 / TLS 1.3 handshake.
@@ -31,6 +36,11 @@ public struct PortableQUICClientDialer: QUICClientDialer {
         port: UInt16,
         alpnProtocols: [String] = ["h3"]
     ) async throws -> any QUICConnection {
+        guard !postQuantumOnly || TLSNamedGroup.isMLKEMAvailable else {
+            throw TransportError.unsupported(
+                "postQuantumOnly requires ML-KEM, which is unavailable on this runtime"
+            )
+        }
         let anchors = trustAnchors ?? TLSTrustAnchors.platform
         guard let anchors else {
             throw TransportError.tlsConfigurationFailed(
@@ -52,7 +62,8 @@ public struct PortableQUICClientDialer: QUICClientDialer {
             port: port,
             fd: fd,
             alpnProtocols: alpnProtocols,
-            anchors: anchors
+            anchors: anchors,
+            postQuantumOnly: postQuantumOnly
         )
         try await conn.performHandshake(timeout: handshakeTimeout)
         return conn

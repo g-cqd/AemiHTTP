@@ -97,6 +97,17 @@
                         "failed to pin the TLS version range"
                     )
                 }
+                if tls.postQuantumOnly {
+                    var groups: [UInt16] = [UInt16(SSL_GROUP_X25519_MLKEM768)]
+                    let ok = groups.withUnsafeBufferPointer {
+                        unsafe SSL_CTX_set1_group_ids(context, $0.baseAddress, $0.count)
+                    }
+                    guard ok == 1 else {
+                        throw TransportError.tlsConfigurationFailed(
+                            "failed to restrict TLS groups to post-quantum hybrid"
+                        )
+                    }
+                }
                 try unsafe load(identity, into: context)
                 unsafe CHTTPBoringSSLShims_set_alpn_select_h2(context)
                 unsafe CHTTPBoringSSLShims_set_client_auth(context, clientAuthMode(tls.clientAuth))

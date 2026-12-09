@@ -137,7 +137,11 @@ extension TLSClientConnection {
             throw .unexpectedMessage(.serverHello)
         }
         usedHelloRetry = true
-        guard let retryGroup = hello.keyShareGroup, configuration.groups.contains(retryGroup),
+        guard let retryGroup = hello.keyShareGroup,
+            TLSDefaults.activeGroups(
+                from: configuration.groups, postQuantumOnly: configuration.postQuantumOnly
+            )
+            .contains(retryGroup),
             !offeredGroups.contains(retryGroup)
         else {
             throw .illegalParameter("invalid HRR key_share group")

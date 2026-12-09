@@ -51,6 +51,11 @@
                     "the portable TLS engine is TLS 1.3-only; maxVersion excludes it"
                 )
             }
+            guard !tls.postQuantumOnly || TLSNamedGroup.isMLKEMAvailable else {
+                throw .unsupported(
+                    "postQuantumOnly requires ML-KEM, which is unavailable on this runtime"
+                )
+            }
             let identity = try makeIdentity(of: tls)
             var sniIdentities: [String: any TLSIdentityProvider] = [:]
             for (name, sni) in tls.sniIdentities {
@@ -60,6 +65,7 @@
                 sniIdentities[name] = try makeIdentity(pem: pem)
             }
             var configuration = TLSServerConfiguration()
+            configuration.postQuantumOnly = tls.postQuantumOnly
             configuration.alpnProtocols = tls.applicationProtocols
             configuration.clientAuthentication = clientAuthenticationMode(tls.clientAuth)
             // RSA-PSS widening over the ECDSA/Ed25519 default: every dev identity — and

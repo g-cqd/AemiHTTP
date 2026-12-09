@@ -132,9 +132,13 @@ extension TLSServerConnection {
             }
             return retryGroup
         }
-        let common = configuration.groups.filter {
-            $0.isImplemented && clientGroups.contains($0)
-        }
+        let common =
+            TLSDefaults.activeGroups(
+                from: configuration.groups, postQuantumOnly: configuration.postQuantumOnly
+            )
+            .filter {
+                $0.isImplemented && clientGroups.contains($0)
+            }
         guard let first = common.first else {
             throw .negotiationFailed("groups")  // §4.1.1
         }

@@ -131,6 +131,58 @@ struct NetworkFrameworkTLSTests {
         await transport.shutdown()
     }
 
+    @Test("postQuantumOnly is rejected with TransportError.unsupported on Network.framework")
+    func postQuantumOnlyRejected() async throws {
+        var tls = try DevTLSIdentity.selfSigned(applicationProtocols: ["h2"])
+        tls.postQuantumOnly = true
+
+        // TCP listener
+        let tcp = NetworkFrameworkTransport(
+            configuration: TransportConfiguration(
+                host: "127.0.0.1",
+                port: 0,
+                backbone: .networkFramework,
+                tls: tls
+            )
+        )
+        await #expect {
+            _ = try await tcp.start()
+        } throws: { error in
+            if case TransportError.unsupported = error {
+                true
+            }
+            else {
+                false
+            }
+        }
+
+        // QUIC listeners (modern and legacy)
+        let quicConfig = TransportConfiguration(
+            host: "127.0.0.1",
+            port: 0,
+            backbone: .networkFramework,
+            tls: tls
+        )
+        var quicTransports: [any QUICServerTransport] = [
+            LegacyQUICTransport(configuration: quicConfig)
+        ]
+        if #available(macOS 26, *) {
+            quicTransports.append(ModernQUICTransport(configuration: quicConfig))
+        }
+        for transport in quicTransports {
+            await #expect {
+                _ = try await transport.start(admission: nil)
+            } throws: { error in
+                if case TransportError.unsupported = error {
+                    true
+                }
+                else {
+                    false
+                }
+            }
+        }
+    }
+
     /// TLS client parameters advertising ALPN `h2` and trusting any certificate (dev/test only).
     private static func clientParameters() -> NWParameters {
         let options = NWProtocolTLS.Options()
