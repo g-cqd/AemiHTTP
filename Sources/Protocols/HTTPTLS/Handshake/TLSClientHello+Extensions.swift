@@ -78,6 +78,9 @@ extension TLSClientHello {
         _ reader: inout TLSHandshakeReader
     ) throws(TLSHandshakeError) {
         var list = TLSHandshakeReader(try reader.vector16("server_name_list"))
+        guard !list.isAtEnd else {
+            throw .malformed("server_name_list empty")  // RFC 6066 §3: <1..2^16-1>
+        }
         while !list.isAtEnd {
             let nameType = try list.byte("server_name type")
             let name = try list.vector16("server_name")

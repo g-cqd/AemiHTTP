@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -278,7 +279,8 @@ static int sni_servername_cb(SSL *ssl, int *al, void *arg) {
         return SSL_TLSEXT_ERR_OK;
     }
     for (int i = 0; i < registry->count; i++) {
-        if (strcmp(registry->entries[i].name, name) == 0) {
+        // RFC 4343 / CVE-2026-53622: DNS hostnames are ASCII case-insensitive.
+        if (strcasecmp(registry->entries[i].name, name) == 0) {
             SSL_set_SSL_CTX(ssl, registry->entries[i].context);
             return SSL_TLSEXT_ERR_OK;
         }

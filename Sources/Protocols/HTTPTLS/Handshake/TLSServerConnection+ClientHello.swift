@@ -173,8 +173,14 @@ extension TLSServerConnection {
         )
         running.append(retry)
         transcript = running
-        try emit(handshake: retry)
-        emitCompatibilityCCSIfNeeded()  // D.4: right after the first server message
+        if configuration.quicTransportParameters != nil {
+            // RFC 9001 §4.1.3: HelloRetryRequest is carried in an Initial CRYPTO frame (level 0).
+            quicOutboundFlights.append((level: 0, bytes: retry))
+        }
+        else {
+            try emit(handshake: retry)
+            emitCompatibilityCCSIfNeeded()  // D.4: right after the first server message
+        }
         selectedSuite = suite
         sentHelloRetry = true
         retryGroup = group
