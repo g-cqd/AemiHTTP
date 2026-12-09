@@ -45,16 +45,31 @@ public enum ServiceStackTLS: Sendable {
         let hasCert = spec.certPath != nil
         let hasKey = spec.keyPath != nil
         let hasP12 = spec.pkcs12Path != nil
+        let hasLocal = spec.localHosts != nil
         if hasCert != hasKey {
             throw .invalidSpecification("both certPath and keyPath must be provided together")
         }
-        if hasCert, hasP12 {
+        let modeCount = (hasCert ? 1 : 0) + (hasP12 ? 1 : 0) + (hasLocal ? 1 : 0)
+        if modeCount == 0 {
             throw .invalidSpecification(
-                "specify either PEM (certPath/keyPath) or pkcs12Path, not both"
+                "requires certPath+keyPath, pkcs12Path, or localHosts"
             )
         }
-        guard hasCert || hasP12 else {
-            throw .invalidSpecification("requires either certPath+keyPath or pkcs12Path")
+        if modeCount > 1 {
+            throw .invalidSpecification(
+                "specify only one of PEM (certPath/keyPath), pkcs12Path, or localHosts"
+            )
+        }
+        if let hosts = spec.localHosts {
+            guard !hosts.isEmpty else {
+                throw .invalidSpecification("localHosts must not be empty")
+            }
+            do {
+                _ = try LocalAuthority.normalizeAndValidate(hosts)
+            }
+            catch {
+                throw .invalidSpecification("\(error)")
+            }
         }
         guard !spec.alpn.isEmpty else {
             throw .invalidSpecification("alpn must not be empty")
@@ -106,11 +121,29 @@ public enum ServiceStackTLS: Sendable {
         _ spec: ServiceStack.TLSSpec
     ) throws(LoadError) -> (tls: TransportTLS, backbone: TransportBackbone) {
         try validate(spec)
+        if let localHosts = spec.localHosts {
+            let dir =
+                spec.localCADirectory.map(URL.init(fileURLWithPath:))
+                ?? LocalAuthority.defaultDirectory
+            let authority = LocalAuthority(directory: dir)
+            let leaf: LocalAuthority.LeafIdentity
+            do {
+                leaf = try authority.issueLeaf(hosts: localHosts)
+            }
+            catch {
+                throw .identityConversionFailed("\(error)")
+            }
+            return try loadPEM(
+                certPath: leaf.certificateChainPath,
+                keyPath: leaf.keyPath,
+                alpn: spec.alpn
+            )
+        }
         if let p12Path = spec.pkcs12Path {
             return try loadPKCS12(path: p12Path, spec: spec)
         }
         guard let certPath = spec.certPath, let keyPath = spec.keyPath else {
-            throw .invalidSpecification("requires either certPath+keyPath or pkcs12Path")
+            throw .invalidSpecification("requires certPath+keyPath, pkcs12Path, or localHosts")
         }
         return try loadPEM(certPath: certPath, keyPath: keyPath, alpn: spec.alpn)
     }

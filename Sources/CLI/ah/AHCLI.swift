@@ -44,6 +44,8 @@ enum AHCLI {
                     try await runStack(stack)
                 case .inspect(let inspect):
                     try runInspect(inspect)
+                case .trust(let trust):
+                    try runTrust(trust)
             }
         }
         catch {
@@ -97,7 +99,7 @@ enum AHCLI {
             "ah serve: \(scheme)://\(common.host):\(common.port) -> \(config.directory)"
                 + (config.liveReload ? " (live-reload enabled)" : "")
         )
-        try await server.run()
+        try await runWithOptionalRedirect(server: server, common: common)
     }
 
     private static func runProxy(
@@ -220,7 +222,7 @@ enum AHCLI {
             }
         defer { healthTask?.cancel() }
 
-        try await server.run()
+        try await runWithOptionalRedirect(server: server, common: common)
     }
 
     private static func buildCommonMiddleware(
@@ -250,6 +252,58 @@ enum AHCLI {
             list.append(CompressionMiddleware())
         }
         return list
+    }
+
+    private static func runTrust(_ config: CLIOptions.TrustConfig) throws {
+        let dir =
+            config.caDirectory.map(URL.init(fileURLWithPath:))
+            ?? LocalAuthority.defaultDirectory
+        let authority = LocalAuthority(directory: dir)
+        if config.printPathOnly {
+            let root = try authority.ensureRootCA()
+            print(root.certificatePath)
+            return
+        }
+        let root = try authority.installRootTrust()
+        print("ah trust: installed local root CA into System keychain: \(root.certificatePath)")
+    }
+
+    private static func runWithOptionalRedirect(
+        server: HTTPServer<ContinuousClock>,
+        common: CLIOptions.CommonConfig
+    ) async throws {
+        var redirectServer: HTTPServer<ContinuousClock>?
+        var redirectTask: Task<Void, Never>?
+        if let redirectPort = common.redirectHTTPPort, common.tlsSpec != nil {
+            let transport = try ServiceStackTLS.makeTransport(
+                host: common.host,
+                port: redirectPort,
+                tls: nil
+            )
+            let rs = HTTPServer(
+                transport: transport,
+                responder: HTTPSRedirectResponder(httpsPort: common.port)
+            )
+            redirectServer = rs
+            redirectTask = Task { _ = try? await rs.run() }
+            print(
+                "ah redirect: http://\(common.host):\(redirectPort) -> https://\(common.host):\(common.port)"
+            )
+        }
+        do {
+            try await server.run()
+        }
+        catch {
+            if let redirectServer {
+                await redirectServer.shutdown(within: .seconds(2))
+                redirectTask?.cancel()
+            }
+            throw error
+        }
+        if let redirectServer {
+            await redirectServer.shutdown(within: .seconds(2))
+            redirectTask?.cancel()
+        }
     }
 
     private static func makeTransport(

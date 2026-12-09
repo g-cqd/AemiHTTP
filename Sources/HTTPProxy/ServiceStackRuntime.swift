@@ -37,6 +37,9 @@ public actor ServiceStackRuntime {
         let transport: any ServerTransport
         let server: HTTPServer<ContinuousClock>
         let serverTask: Task<Void, Never>
+        var redirectTransport: (any ServerTransport)?
+        var redirectServer: HTTPServer<ContinuousClock>?
+        var redirectTask: Task<Void, Never>?
         var healthTargets: [ReverseProxyResponder]
         var healthTasks: [Task<Void, Never>]
     }
@@ -81,6 +84,10 @@ public actor ServiceStackRuntime {
             }
             await running.server.shutdown(within: .seconds(5))
             running.serverTask.cancel()
+            if let redirect = running.redirectServer {
+                await redirect.shutdown(within: .seconds(2))
+                running.redirectTask?.cancel()
+            }
             sites.removeValue(forKey: key)
             log("ah stack: stopped site '\(running.spec.name)' on \(key.host):\(key.port)")
         }
@@ -89,13 +96,19 @@ public actor ServiceStackRuntime {
         for (key, entry) in builtByKey {
             let (spec, built) = entry
             if var existing = sites[key] {
-                let tlsModeChanged = (existing.spec.tls != nil) != (spec.tls != nil)
-                if tlsModeChanged {
+                let listenerChanged =
+                    (existing.spec.tls != nil) != (spec.tls != nil)
+                    || existing.spec.redirectHTTPPort != spec.redirectHTTPPort
+                if listenerChanged {
                     for h in existing.healthTasks {
                         h.cancel()
                     }
                     await existing.server.shutdown(within: .seconds(5))
                     existing.serverTask.cancel()
+                    if let redirect = existing.redirectServer {
+                        await redirect.shutdown(within: .seconds(2))
+                        existing.redirectTask?.cancel()
+                    }
                     sites.removeValue(forKey: key)
                     try startNewSite(key: key, spec: spec, built: built)
                 }
@@ -122,6 +135,17 @@ public actor ServiceStackRuntime {
                 try startNewSite(key: key, spec: spec, built: built)
             }
         }
+    }
+
+    /// Returns the actual bound HTTP redirect ports keyed by site name.
+    public func boundRedirectPorts() -> [String: UInt16] {
+        var result: [String: UInt16] = [:]
+        for (_, running) in sites {
+            if let rt = running.redirectTransport {
+                result[running.spec.name] = rt.boundPort
+            }
+        }
+        return result
     }
 
     /// Returns the actual bound ports keyed by site name (works for both explicit ports and `port: 0`).
@@ -171,6 +195,10 @@ public actor ServiceStackRuntime {
             }
             await running.server.shutdown(within: deadline)
             running.serverTask.cancel()
+            if let redirect = running.redirectServer {
+                await redirect.shutdown(within: deadline)
+                running.redirectTask?.cancel()
+            }
         }
         await supervisor.stopAll()
     }
@@ -208,12 +236,46 @@ public actor ServiceStackRuntime {
                 logger("ah stack: site '\(siteName)' listener exited: \(error)")
             }
         }
+        var redirectTransport: (any ServerTransport)?
+        var redirectServer: HTTPServer<ContinuousClock>?
+        var redirectTask: Task<Void, Never>?
+        if let redirectPort = spec.redirectHTTPPort, spec.tls != nil {
+            let rt = try ServiceStackTLS.makeTransport(
+                host: spec.host,
+                port: redirectPort,
+                tls: nil,
+                taskProvider: taskProvider
+            )
+            let targetTransport = transport
+            let configuredPort = spec.port
+            let rs = HTTPServer(
+                transport: rt,
+                responder: HTTPSRedirectResponder {
+                    let bound = targetTransport.boundPort
+                    return bound != 0 ? bound : configuredPort
+                },
+                limits: .default,
+                taskProvider: taskProvider
+            )
+            let rTask = taskProvider.task {
+                _ = try? await rs.run()
+            }
+            redirectTransport = rt
+            redirectServer = rs
+            redirectTask = rTask
+            log(
+                "ah stack: redirecting http://\(spec.host):\(redirectPort) -> https://\(spec.host):\(spec.port)"
+            )
+        }
         let healthTasks = startHealthTasks(spec: spec, targets: built.healthTargets)
         sites[key] = RunningSite(
             spec: spec,
             transport: transport,
             server: server,
             serverTask: serverTask,
+            redirectTransport: redirectTransport,
+            redirectServer: redirectServer,
+            redirectTask: redirectTask,
             healthTargets: built.healthTargets,
             healthTasks: healthTasks
         )

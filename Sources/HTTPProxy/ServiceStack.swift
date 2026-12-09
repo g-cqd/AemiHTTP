@@ -259,57 +259,6 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         }
     }
 
-    /// Declarative HTTPS listener configuration for a site (PEM certificate+key or PKCS#12).
-    public struct TLSSpec: Codable, Sendable, Equatable {
-        /// Path to a PEM certificate (or certificate chain) file.
-        public var certPath: String?
-        /// Path to the unencrypted PEM private key matching `certPath`.
-        public var keyPath: String?
-        /// Path to a PKCS#12 identity bundle (Apple Network.framework).
-        public var pkcs12Path: String?
-        /// Literal passphrase for `pkcs12Path` (prefer `pkcs12PassphraseEnv` in committed configs).
-        public var pkcs12Passphrase: String?
-        /// Environment variable holding the passphrase for `pkcs12Path`.
-        public var pkcs12PassphraseEnv: String?
-        /// ALPN protocols advertised on the TLS listener (default `["h2", "http/1.1"]`).
-        public var alpn: [String]
-
-        /// Creates a TLS listener specification.
-        public init(
-            certPath: String? = nil,
-            keyPath: String? = nil,
-            pkcs12Path: String? = nil,
-            pkcs12Passphrase: String? = nil,
-            pkcs12PassphraseEnv: String? = nil,
-            alpn: [String] = ["h2", "http/1.1"]
-        ) {
-            self.certPath = certPath
-            self.keyPath = keyPath
-            self.pkcs12Path = pkcs12Path
-            self.pkcs12Passphrase = pkcs12Passphrase
-            self.pkcs12PassphraseEnv = pkcs12PassphraseEnv
-            self.alpn = alpn
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case certPath, keyPath, pkcs12Path, pkcs12Passphrase, pkcs12PassphraseEnv, alpn
-        }
-
-        /// Decodes a TLS specification, defaulting `alpn` to `["h2", "http/1.1"]`.
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            self.certPath = try c.decodeIfPresent(String.self, forKey: .certPath)
-            self.keyPath = try c.decodeIfPresent(String.self, forKey: .keyPath)
-            self.pkcs12Path = try c.decodeIfPresent(String.self, forKey: .pkcs12Path)
-            self.pkcs12Passphrase = try c.decodeIfPresent(String.self, forKey: .pkcs12Passphrase)
-            self.pkcs12PassphraseEnv = try c.decodeIfPresent(
-                String.self,
-                forKey: .pkcs12PassphraseEnv
-            )
-            self.alpn = try c.decodeIfPresent([String].self, forKey: .alpn) ?? ["h2", "http/1.1"]
-        }
-    }
-
     /// One HTTP listener site (static-first + reverse proxy, or pure reverse proxy).
     public struct SiteSpec: Codable, Sendable, Equatable {
         /// Unique logical name within the stack.
@@ -376,6 +325,9 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         /// Optional standalone maximum request body size in bytes (overrides only `HTTPLimits.maxBodySize`
         /// without loosening connection-exhaustion bounds).
         public var maxBodySize: Int?
+        /// Optional companion cleartext HTTP port that redirects all requests to this HTTPS site
+        /// with `308 Permanent Redirect` (valid only when `tls` is configured).
+        public var redirectHTTPPort: UInt16?
 
         /// Creates a new configuration instance.
         public init(
@@ -409,7 +361,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             tls: TLSSpec? = nil,
             resolve: [String: String] = [:],
             dialRetrySeconds: Double? = nil,
-            maxBodySize: Int? = nil
+            maxBodySize: Int? = nil,
+            redirectHTTPPort: UInt16? = nil
         ) {
             self.name = name
             self.host = host
@@ -442,6 +395,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.resolve = resolve
             self.dialRetrySeconds = dialRetrySeconds
             self.maxBodySize = maxBodySize
+            self.redirectHTTPPort = redirectHTTPPort
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -451,7 +405,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             case proxyPrefixes, fallbackPrefixes, pathRoutes, acceptRoutes
             case mimeTypes, headers, health
             case maxInflight, adaptiveConcurrency, handlerExecution, tls, resolve
-            case dialRetrySeconds, maxBodySize
+            case dialRetrySeconds, maxBodySize, redirectHTTPPort
         }
 
         /// Creates a new configuration instance.
@@ -492,6 +446,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.resolve = try c.decodeIfPresent([String: String].self, forKey: .resolve) ?? [:]
             self.dialRetrySeconds = try c.decodeIfPresent(Double.self, forKey: .dialRetrySeconds)
             self.maxBodySize = try c.decodeIfPresent(Int.self, forKey: .maxBodySize)
+            self.redirectHTTPPort = try c.decodeIfPresent(UInt16.self, forKey: .redirectHTTPPort)
         }
     }
 
