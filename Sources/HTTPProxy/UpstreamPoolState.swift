@@ -147,7 +147,14 @@ final class UpstreamPoolState: Sendable {
             state.entries[index].inflight = max(0, state.entries[index].inflight - 1)
             if failed {
                 state.entries[index].consecutiveFailures += 1
-                if state.entries[index].consecutiveFailures >= failureThreshold {
+                // Panic threshold (G7): never eject the sole upstream (or the last non-ejected
+                // healthy one), so a transient burst never creates a site-wide 15 s 502 blackout.
+                let otherHealthy = state.entries.indices.contains { idx in
+                    idx != index
+                        && !state.entries[idx].activeUnhealthy
+                        && (state.entries[idx].ejectedUntil.map { now >= $0 } ?? true)
+                }
+                if otherHealthy, state.entries[index].consecutiveFailures >= failureThreshold {
                     state.entries[index].ejectedUntil = now.advanced(by: ejectionDuration)
                     state.entries[index].consecutiveFailures = 0
                 }

@@ -32,6 +32,7 @@ struct CLIOptions: Sendable {
         var workers: Int?
         var processes: Int?
         var maxThroughput = true
+        var maxBodySize: Int?
         var tlsCertPath: String?
         var tlsKeyPath: String?
         var tlsPKCS12Path: String?
@@ -89,6 +90,7 @@ struct CLIOptions: Sendable {
         var customMIMETypes: [String: String] = [:]
         var extraHeaders: [HTTPField] = []
         var resolveOverrides: [String: String] = [:]
+        var dialRetryMilliseconds = 0
         var healthPath: String?
         var healthIntervalSeconds = 10
         var healthTimeoutSeconds = 3
@@ -402,6 +404,12 @@ struct CLIOptions: Sendable {
                     throw ParseError.message("--processes requires a positive integer")
                 }
                 common.processes = count
+            case "--max-body-size":
+                let raw = try requireValue(args, after: index, flag: "--max-body-size")
+                guard let bytes = Int(raw), bytes > 0 else {
+                    throw ParseError.message("--max-body-size requires a positive byte count")
+                }
+                common.maxBodySize = bytes
             default:
                 return nil
         }

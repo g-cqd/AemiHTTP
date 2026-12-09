@@ -174,6 +174,13 @@ extension CLIOptions {
                 }
                 proxy.healthTimeoutSeconds = secs
                 return 2
+            case "--dial-retry-ms":
+                let raw = try requireValue(args, after: index, flag: "--dial-retry-ms")
+                guard let ms = Int(raw), ms >= 0 else {
+                    throw ParseError.message("--dial-retry-ms requires non-negative milliseconds")
+                }
+                proxy.dialRetryMilliseconds = ms
+                return 2
             default:
                 return nil
         }

@@ -40,6 +40,7 @@ public struct ReverseProxyResponder: HTTPResponder {
     private let stripPathPrefix: String?
     private let proxyPseudonym: String
     private let trustedProxies: IPPrefixSet
+    private let dialRetryDuration: Duration
     private let taskProvider: any TaskProvider
 
     /// Creates a reverse proxy targeting `upstreams` with configurable load balancing and passive
@@ -55,6 +56,7 @@ public struct ReverseProxyResponder: HTTPResponder {
         outlierFailureThreshold: Int = 3,
         outlierEjectionDuration: Duration = .seconds(15),
         resolveOverrides: [String: String] = [:],
+        dialRetryDuration: Duration = .zero,
         taskProvider: any TaskProvider = LiveTaskProvider()
     ) {
         self.pool = UpstreamPoolState(
@@ -80,6 +82,7 @@ public struct ReverseProxyResponder: HTTPResponder {
         self.stripPathPrefix = stripPathPrefix
         self.proxyPseudonym = proxyPseudonym
         self.trustedProxies = trustedProxies
+        self.dialRetryDuration = dialRetryDuration
         self.taskProvider = taskProvider
     }
 
@@ -154,33 +157,71 @@ public struct ReverseProxyResponder: HTTPResponder {
         if hasForwardingLoop(request.headerFields) {
             return proxyError(.loopDetected, reason: "proxy_loop_detected")
         }
-        guard let upstream = pool.acquire(policy: balancing) else {
-            return proxyError(.badGateway, reason: "destination_unavailable")
-        }
+        let deadline = ContinuousClock.now + dialRetryDuration
+        var backoff: Duration = .milliseconds(25)
+        let canRetryReset = request.method.isIdempotent && !Self.hasRequestBody(request)
 
-        let outbound = buildOutboundRequest(from: request, upstream: upstream, context: context)
-        let outboundBody = makeOutboundBody(from: body, request: request)
+        while true {
+            guard let upstream = pool.acquire(policy: balancing) else {
+                return proxyError(.badGateway, reason: "destination_unavailable")
+            }
 
-        let released = Atomic<Bool>(false)
-        let poolRef = pool
-        let releaseOnce: @Sendable (Bool) -> Void = { failed in
-            if released.compareExchange(
-                expected: false, desired: true, ordering: .acquiringAndReleasing
-            )
-            .exchanged {
-                poolRef.release(upstream, failed: failed)
+            let outbound = buildOutboundRequest(from: request, upstream: upstream, context: context)
+            let outboundBody = makeOutboundBody(from: body, request: request)
+
+            let released = Atomic<Bool>(false)
+            let poolRef = pool
+            let releaseOnce: @Sendable (Bool) -> Void = { failed in
+                if released.compareExchange(
+                    expected: false, desired: true, ordering: .acquiringAndReleasing
+                )
+                .exchanged {
+                    poolRef.release(upstream, failed: failed)
+                }
+            }
+            do {
+                return try await forwardStreaming(
+                    outbound,
+                    body: outboundBody,
+                    releaseOnce: releaseOnce
+                )
+            }
+            catch {
+                releaseOnce(true)
+                let now = ContinuousClock.now
+                let retryable = Self.isRetryableDialError(error, allowReset: canRetryReset)
+                guard dialRetryDuration > .zero, retryable, !Task.isCancelled, now < deadline else {
+                    return proxyError(.badGateway, reason: "connection_refused")
+                }
+                let remaining = deadline - now
+                let delay = min(backoff, remaining)
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else {
+                    return proxyError(.badGateway, reason: "connection_refused")
+                }
+                backoff = min(backoff * 2, .milliseconds(200))
             }
         }
-        do {
-            return try await forwardStreaming(
-                outbound,
-                body: outboundBody,
-                releaseOnce: releaseOnce
-            )
+    }
+
+    private static func hasRequestBody(_ request: HTTPRequest) -> Bool {
+        if let len = request.headerFields[.contentLength], let n = Int(len), n > 0 {
+            return true
         }
-        catch {
-            releaseOnce(true)
-            return proxyError(.badGateway, reason: "connection_refused")
+        return request.headerFields[.transferEncoding] != nil
+    }
+
+    private static func isRetryableDialError(_ error: any Error, allowReset: Bool) -> Bool {
+        guard let clientError = error as? HTTPClientError else {
+            return false
+        }
+        switch clientError {
+            case .connectFailed:
+                return true
+            case .connectionClosed:
+                return allowReset
+            default:
+                return false
         }
     }
 

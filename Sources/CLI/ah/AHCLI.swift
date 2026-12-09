@@ -89,7 +89,8 @@ enum AHCLI {
         defer { watchTask?.cancel() }
 
         let transport = try makeTransport(common)
-        let limits: HTTPLimits = common.maxThroughput ? .maximumThroughput : .default
+        let baseLimits: HTTPLimits = common.maxThroughput ? .maximumThroughput : .default
+        let limits = baseLimits.bodyLimited(to: common.maxBodySize)
         let server = HTTPServer(transport: transport, responder: responder, limits: limits)
         let scheme = common.tlsSpec != nil ? "https" : "http"
         print(
@@ -116,13 +117,15 @@ enum AHCLI {
         let hostPolicy: ReverseProxyResponder.HostPolicy =
             config.preserveHost ? .preserveIncoming : .rewriteToUpstream
         let trusted: IPPrefixSet = config.trustLoopback ? .loopback : .none
+        let dialRetry: Duration = .milliseconds(config.dialRetryMilliseconds)
         let proxy = ReverseProxyResponder(
             upstreams: config.upstreams,
             balancing: config.balancing,
             hostPolicy: hostPolicy,
             stripPathPrefix: config.stripPrefix,
             trustedProxies: trusted,
-            resolveOverrides: config.resolveOverrides
+            resolveOverrides: config.resolveOverrides,
+            dialRetryDuration: dialRetry
         )
         let pathRoutes = config.pathRoutes.map { spec in
             let routePolicy: ReverseProxyResponder.HostPolicy =
@@ -140,7 +143,8 @@ enum AHCLI {
                     balancing: config.balancing,
                     hostPolicy: routePolicy,
                     trustedProxies: trusted,
-                    resolveOverrides: config.resolveOverrides
+                    resolveOverrides: config.resolveOverrides,
+                    dialRetryDuration: dialRetry
                 )
             )
         }
@@ -153,7 +157,8 @@ enum AHCLI {
                     balancing: config.balancing,
                     hostPolicy: hostPolicy,
                     trustedProxies: trusted,
-                    resolveOverrides: config.resolveOverrides
+                    resolveOverrides: config.resolveOverrides,
+                    dialRetryDuration: dialRetry
                 )
             )
         }
@@ -189,7 +194,8 @@ enum AHCLI {
             }
         let responder = MiddlewareChain(middleware, terminatingAt: core)
         let transport = try makeTransport(common)
-        let limits: HTTPLimits = common.maxThroughput ? .maximumThroughput : .default
+        let baseLimits: HTTPLimits = common.maxThroughput ? .maximumThroughput : .default
+        let limits = baseLimits.bodyLimited(to: common.maxBodySize)
         let server = HTTPServer(transport: transport, responder: responder, limits: limits)
         let targets = config.upstreams.map { "\($0.scheme)://\($0.authority)" }
             .joined(separator: ", ")

@@ -188,7 +188,8 @@ public actor ServiceStackRuntime {
             performanceProfile: spec.maxThroughput ? .maximumThroughput : .balanced,
             taskProvider: taskProvider
         )
-        let limits: HTTPLimits = spec.maxThroughput ? .maximumThroughput : .default
+        let baseLimits: HTTPLimits = spec.maxThroughput ? .maximumThroughput : .default
+        let limits = baseLimits.bodyLimited(to: spec.maxBodySize)
         let policy = Self.parseHandlerExecution(spec.handlerExecution)
         let server = HTTPServer(
             transport: transport,

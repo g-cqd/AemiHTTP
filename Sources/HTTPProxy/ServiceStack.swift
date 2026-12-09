@@ -144,6 +144,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         public var preserveHost: Bool?
         /// Optional explicit `Host` header value stamped on upstream requests for this route.
         public var host: String?
+        /// Optional dial-failure retry budget in seconds (`nil` inherits the site's setting).
+        public var dialRetrySeconds: Double?
 
         /// Creates a new configuration instance.
         public init(
@@ -152,7 +154,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             upstreams: [String],
             stripPrefix: String? = nil,
             preserveHost: Bool? = nil,
-            host: String? = nil
+            host: String? = nil,
+            dialRetrySeconds: Double? = nil
         ) {
             self.prefix = prefix
             self.exact = exact
@@ -160,10 +163,11 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.stripPrefix = stripPrefix
             self.preserveHost = preserveHost
             self.host = host
+            self.dialRetrySeconds = dialRetrySeconds
         }
 
         private enum CodingKeys: String, CodingKey {
-            case prefix, exact, upstreams, stripPrefix, preserveHost, host
+            case prefix, exact, upstreams, stripPrefix, preserveHost, host, dialRetrySeconds
         }
 
         /// Creates a new configuration instance.
@@ -175,6 +179,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.stripPrefix = try c.decodeIfPresent(String.self, forKey: .stripPrefix)
             self.preserveHost = try c.decodeIfPresent(Bool.self, forKey: .preserveHost)
             self.host = try c.decodeIfPresent(String.self, forKey: .host)
+            self.dialRetrySeconds = try c.decodeIfPresent(Double.self, forKey: .dialRetrySeconds)
         }
     }
 
@@ -366,6 +371,11 @@ public struct ServiceStack: Codable, Sendable, Equatable {
         /// Static upstream connect-address overrides (`"host:port"` or `"host"` -> IP), keeping
         /// the logical hostname for TLS SNI, certificate verification, and `Host`.
         public var resolve: [String: String]
+        /// Optional dial-failure retry budget in seconds (for example `5.0`, akin to `lb_try_duration`).
+        public var dialRetrySeconds: Double?
+        /// Optional standalone maximum request body size in bytes (overrides only `HTTPLimits.maxBodySize`
+        /// without loosening connection-exhaustion bounds).
+        public var maxBodySize: Int?
 
         /// Creates a new configuration instance.
         public init(
@@ -397,7 +407,9 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             adaptiveConcurrency: Bool = false,
             handlerExecution: String? = nil,
             tls: TLSSpec? = nil,
-            resolve: [String: String] = [:]
+            resolve: [String: String] = [:],
+            dialRetrySeconds: Double? = nil,
+            maxBodySize: Int? = nil
         ) {
             self.name = name
             self.host = host
@@ -428,6 +440,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.handlerExecution = handlerExecution
             self.tls = tls
             self.resolve = resolve
+            self.dialRetrySeconds = dialRetrySeconds
+            self.maxBodySize = maxBodySize
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -437,6 +451,7 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             case proxyPrefixes, fallbackPrefixes, pathRoutes, acceptRoutes
             case mimeTypes, headers, health
             case maxInflight, adaptiveConcurrency, handlerExecution, tls, resolve
+            case dialRetrySeconds, maxBodySize
         }
 
         /// Creates a new configuration instance.
@@ -475,6 +490,8 @@ public struct ServiceStack: Codable, Sendable, Equatable {
             self.handlerExecution = try c.decodeIfPresent(String.self, forKey: .handlerExecution)
             self.tls = try c.decodeIfPresent(TLSSpec.self, forKey: .tls)
             self.resolve = try c.decodeIfPresent([String: String].self, forKey: .resolve) ?? [:]
+            self.dialRetrySeconds = try c.decodeIfPresent(Double.self, forKey: .dialRetrySeconds)
+            self.maxBodySize = try c.decodeIfPresent(Int.self, forKey: .maxBodySize)
         }
     }
 

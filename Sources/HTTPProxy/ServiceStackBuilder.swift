@@ -91,6 +91,7 @@ public enum ServiceStackBuilder: Sendable {
         let hostPolicy: ReverseProxyResponder.HostPolicy =
             spec.preserveHost ? .preserveIncoming : .rewriteToUpstream
         let trusted: IPPrefixSet = spec.trustLoopback ? .loopback : .none
+        let siteRetry = retryDuration(seconds: spec.dialRetrySeconds)
 
         let primaryUpstreams = try spec.upstreams.map(parseUpstream)
         var healthTargets: [ReverseProxyResponder] = []
@@ -103,6 +104,7 @@ public enum ServiceStackBuilder: Sendable {
                 stripPathPrefix: spec.stripPrefix,
                 trustedProxies: trusted,
                 resolveOverrides: spec.resolve,
+                dialRetryDuration: siteRetry,
                 taskProvider: taskProvider
             )
             primaryProxy = p
@@ -118,6 +120,7 @@ public enum ServiceStackBuilder: Sendable {
             balancing: balancing,
             hostPolicy: hostPolicy,
             trusted: trusted,
+            siteRetry: siteRetry,
             taskProvider: taskProvider
         )
         let middleware = try buildMiddleware(spec: spec)
@@ -142,12 +145,20 @@ public enum ServiceStackBuilder: Sendable {
         return defaultPolicy
     }
 
+    private static func retryDuration(seconds: Double?) -> Duration {
+        guard let seconds, seconds > 0 else {
+            return .zero
+        }
+        return .milliseconds(Int64(min(seconds * 1_000.0, 300_000.0)))
+    }
+
     private static func buildCoreResponder(
         spec: ServiceStack.SiteSpec,
         primaryProxy: ReverseProxyResponder?,
         balancing: LoadBalancerPolicy,
         hostPolicy: ReverseProxyResponder.HostPolicy,
         trusted: IPPrefixSet,
+        siteRetry: Duration,
         taskProvider: any TaskProvider
     ) throws -> any HTTPResponder {
         let hasRoutes = !spec.pathRoutes.isEmpty || !spec.acceptRoutes.isEmpty
@@ -165,6 +176,7 @@ public enum ServiceStackBuilder: Sendable {
                 hostPolicy: hostPolicy,
                 trustedProxies: trusted,
                 resolveOverrides: spec.resolve,
+                dialRetryDuration: siteRetry,
                 taskProvider: taskProvider
             )
         let pathRoutes = try spec.pathRoutes.map {
@@ -185,6 +197,9 @@ public enum ServiceStackBuilder: Sendable {
                     stripPathPrefix: route.stripPrefix,
                     trustedProxies: trusted,
                     resolveOverrides: spec.resolve,
+                    dialRetryDuration: retryDuration(
+                        seconds: route.dialRetrySeconds ?? spec.dialRetrySeconds
+                    ),
                     taskProvider: taskProvider
                 )
             )
@@ -206,6 +221,7 @@ public enum ServiceStackBuilder: Sendable {
                     hostPolicy: routePolicy,
                     trustedProxies: trusted,
                     resolveOverrides: spec.resolve,
+                    dialRetryDuration: siteRetry,
                     taskProvider: taskProvider
                 )
             )
