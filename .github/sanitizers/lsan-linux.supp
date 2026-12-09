@@ -11,3 +11,8 @@ leak:Foundation7ProcessC3runyyKF
 # would. Each `_RSA.Signing.PrivateKey(keySize:)` loses those 16 bytes (the RSA_F4 exponent). Restrict the exception to
 # that helper; remove it once swift-crypto frees the BIGNUM.
 leak:CryptoExtrasE17withBignumPointer
+
+# `TLSTrustAnchors.platform` is a process-lifetime `static let` initialized once via `swift_once`
+# holding the parsed Linux system CA bundle (`/etc/ssl/certs/ca-certificates.crt`). LSan on Linux
+# does not trace through `swift_once` globals to `swift-crypto`'s BoringSSL key backing objects.
+leak:HTTPTLS15TLSTrustAnchorsV8platform_WZ

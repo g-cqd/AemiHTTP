@@ -19,27 +19,35 @@ struct QUICConnectionCloseTests {
     }
 
     @Test("Transport violations close with their RFC 9000 §20.1 code as a transport close")
-    func transportCodes() {
-        let close = Self.code(.closing(after: QUICProtocolError.transport(.streamLimit, "x")))
-        #expect(close?.isApplication == false)
-        #expect(close?.code == 0x04)
+    func transportCodes() throws {
+        let close = try #require(
+            Self.code(.closing(after: QUICProtocolError.transport(.streamLimit, "x")))
+        )
+        #expect(!close.isApplication)
+        #expect(close.code == 0x04)
     }
 
     @Test("A malformed frame is FRAME_ENCODING_ERROR, a malformed packet PROTOCOL_VIOLATION")
-    func malformedCodes() {
-        #expect(Self.code(.closing(after: QUICProtocolError.malformedFrame("x")))?.code == 0x07)
-        #expect(Self.code(.closing(after: QUICProtocolError.malformedPacket("x")))?.code == 0x0A)
+    func malformedCodes() throws {
+        let frame = try #require(Self.code(.closing(after: QUICProtocolError.malformedFrame("x"))))
+        let packet = try #require(
+            Self.code(.closing(after: QUICProtocolError.malformedPacket("x")))
+        )
+        #expect(frame.code == 0x07)
+        #expect(packet.code == 0x0A)
     }
 
     @Test("A TLS failure is CRYPTO_ERROR 0x100 plus its alert (RFC 9001 §4.8)")
-    func tlsAlertCodes() {
-        let noALPN = Self.code(.closing(after: TLSHandshakeError.noApplicationProtocol))
-        #expect(noALPN?.isApplication == false)
-        #expect(noALPN?.code == 0x100 + 120)
-        let missing = Self.code(
-            .closing(after: TLSHandshakeError.missingExtension(.quicTransportParameters))
+    func tlsAlertCodes() throws {
+        let noALPN = try #require(
+            Self.code(.closing(after: TLSHandshakeError.noApplicationProtocol))
         )
-        #expect(missing?.code == 0x100 + 109)
+        #expect(!noALPN.isApplication)
+        #expect(noALPN.code == 0x100 + 120)
+        let missing = try #require(
+            Self.code(.closing(after: TLSHandshakeError.missingExtension(.quicTransportParameters)))
+        )
+        #expect(missing.code == 0x100 + 109)
     }
 
     @Test("After the peer's CONNECTION_CLOSE nothing is sent: the endpoint drains (§10.2.2)")

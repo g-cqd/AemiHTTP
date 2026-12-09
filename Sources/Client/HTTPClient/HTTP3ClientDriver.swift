@@ -196,11 +196,14 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         }
         isClosed = true
         syncFastFlags()
-        inboundTask?.cancel()
+        let inbound = inboundTask
+        inboundTask = nil
+        inbound?.cancel()
         engine.beginShutdown()
         try? await drainActions()
         failAllStreams(with: HTTPClientError.connectionClosed)
         await quic.close(errorCode: HTTP3ErrorCode.h3NoError.rawValue)
+        await inbound?.value
     }
 
     // MARK: - Private I/O
