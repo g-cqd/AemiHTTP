@@ -115,7 +115,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        from: "0.1.0"
+        revision: "157a9924232b196aea03d8cfe1de349314116703"
     )
 }
 
@@ -317,7 +317,9 @@ let package = Package(
         .target(
             name: "HTTPTLS",
             dependencies: [
+                .product(name: "AemiAEAD", package: "Aemi"),
                 .product(name: "AemiKernels", package: "Aemi"),
+                .product(name: "AemiMLKEM", package: "Aemi"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "X509", package: "swift-certificates"),
                 .product(name: "SwiftASN1", package: "swift-asn1")
@@ -341,8 +343,9 @@ let package = Package(
                 "HTTPTLSRSA",
                 "HTTPTransport",
                 .target(name: "CEpoll", condition: .when(platforms: [.linux])),
-                .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "_CryptoExtras", package: "swift-crypto")
+                .product(name: "AemiAEAD", package: "Aemi"),
+                .product(name: "AemiKernels", package: "Aemi"),
+                .product(name: "Crypto", package: "swift-crypto")
             ],
             path: "Sources/Protocols/HTTPQUIC"
         ),

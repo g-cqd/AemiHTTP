@@ -18,6 +18,7 @@
 //
 
 internal import AemiKernels
+internal import AemiMLKEM
 internal import Crypto
 
 /// The §7.4 key-exchange leg for classical ECDHE and FIPS 203 hybrid KEM groups.
@@ -205,70 +206,40 @@ enum TLSKeyExchange {
         return secret
     }
 
-    // MARK: NIST FIPS 203 ML-KEM-768
+    // MARK: NIST FIPS 203 ML-KEM-768 (in-house AemiMLKEM kernel, macOS 15+ and Linux)
 
     private static func mlkem768PublicKey(seed: [UInt8]) throws(TLSHandshakeError) -> [UInt8] {
-        #if canImport(CryptoKit)
-            guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) else {
-                throw .internalError("ML-KEM-768 unavailable on this OS")
-            }
-            guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil)
-            else {
-                throw .internalError("ML-KEM-768 private key seed")
-            }
-            return [UInt8](key.publicKey.rawRepresentation)
-        #else
-            guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil)
-            else {
-                throw .internalError("ML-KEM-768 private key seed")
-            }
-            return [UInt8](key.publicKey.rawRepresentation)
-        #endif
+        guard let key = try? MLKEM.DecapsulationKey(variant: .mlkem768, seed: seed) else {
+            throw .internalError("ML-KEM-768 private key seed")
+        }
+        return key.encapsulationKey.rawRepresentation
     }
 
     private static func mlkem768Encapsulate(
         publicKeyBytes: [UInt8]
     ) throws(TLSHandshakeError) -> (ciphertext: [UInt8], sharedSecret: SymmetricKey) {
-        #if canImport(CryptoKit)
-            guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) else {
-                throw .internalError("ML-KEM-768 unavailable on this OS")
-            }
-            guard let pub = try? MLKEM768.PublicKey(rawRepresentation: publicKeyBytes),
-                let result = try? pub.encapsulate()
-            else {
-                throw .illegalParameter("ML-KEM-768 encapsulation key")
-            }
-            return ([UInt8](result.encapsulated), result.sharedSecret)
-        #else
-            guard let pub = try? MLKEM768.PublicKey(rawRepresentation: publicKeyBytes),
-                let result = try? pub.encapsulate()
-            else {
-                throw .illegalParameter("ML-KEM-768 encapsulation key")
-            }
-            return ([UInt8](result.encapsulated), result.sharedSecret)
-        #endif
+        guard
+            let pub = try? MLKEM.EncapsulationKey(
+                variant: .mlkem768, rawRepresentation: publicKeyBytes
+            ),
+            let result = try? pub.encapsulate()
+        else {
+            throw .illegalParameter("ML-KEM-768 encapsulation key")
+        }
+        var secretBytes = result.sharedSecret
+        defer { AemiKernels.secureZero(&secretBytes) }
+        return (result.ciphertext, SymmetricKey(data: secretBytes))
     }
 
     private static func mlkem768Decapsulate(
         seed: [UInt8], ciphertext: [UInt8]
     ) throws(TLSHandshakeError) -> SymmetricKey {
-        #if canImport(CryptoKit)
-            guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) else {
-                throw .internalError("ML-KEM-768 unavailable on this OS")
-            }
-            guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil),
-                let secret = try? key.decapsulate(ciphertext)
-            else {
-                throw .illegalParameter("ML-KEM-768 ciphertext")
-            }
-            return secret
-        #else
-            guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil),
-                let secret = try? key.decapsulate(ciphertext)
-            else {
-                throw .illegalParameter("ML-KEM-768 ciphertext")
-            }
-            return secret
-        #endif
+        guard let key = try? MLKEM.DecapsulationKey(variant: .mlkem768, seed: seed),
+            var secretBytes = try? key.decapsulate(ciphertext)
+        else {
+            throw .illegalParameter("ML-KEM-768 ciphertext")
+        }
+        defer { AemiKernels.secureZero(&secretBytes) }
+        return SymmetricKey(data: secretBytes)
     }
 }

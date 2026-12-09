@@ -5,8 +5,9 @@
 //  RFC 8446 §5.2/§5.3 — one direction's record protection. Sealing builds the
 //  `TLSInnerPlaintext` (content ∥ type ∥ zero padding, §5.4) in fixed scratch, forms the nonce
 //  as `write_iv XOR padded sequence` (§5.3), and AEAD-protects with the 5-octet record header
-//  as additional data; opening reverses it. All cryptography is swift-crypto's
-//  (`AES.GCM`/`ChaChaPoly`).
+//  as additional data; opening reverses it. AEAD runs directly on the in-house constant-time
+//  `AemiAEAD` kernels (ARM64 FEAT_AES+PMULL / NEON, x86-64 AES-NI+PCLMUL / AVX2, scalar oracle)
+//  with pre-expanded per-epoch key schedules and zero per-record `Data` allocations.
 //
 //  Two invariants are absolute:
 //    • UNIFORM deprotection failure — every open error is ``TLSRecordError/badRecordMac``
@@ -16,12 +17,26 @@
 //      drive the §4.6.3 KeyUpdate via ``ratchet()`` (§7.2) with margin to spare.
 //
 
+internal import AemiAEAD
 public import Crypto
-
-internal import struct Foundation.Data
 
 /// One direction's §5.2 record protection: seal/open, §5.3 nonces, §5.5 limits, §7.2 ratchet.
 public struct TLSRecordProtector: Sendable {
+    /// Pre-expanded AEAD key schedule for one TLS 1.3 traffic epoch.
+    private enum AEADKey: Sendable {
+        case aesGCM(AESGCM.Key)
+        case chaChaPoly(ChaCha20Poly1305.Key)
+
+        static func make(suite: TLSCipherSuite, keyBytes: [UInt8]) -> Self? {
+            switch suite {
+                case .aes128GcmSha256, .aes256GcmSha384:
+                    return (try? AESGCM.Key(rawKey: keyBytes)).map(Self.aesGCM)
+                case .chaCha20Poly1305Sha256:
+                    return (try? ChaCha20Poly1305.Key(rawKey: keyBytes)).map(Self.chaChaPoly)
+            }
+        }
+    }
+
     /// How many records before ``needsKeyUpdate`` trips — a 2^16-record margin under the §5.5
     /// hard bound so a KeyUpdate flight has room to complete.
     static let keyUpdateMargin: UInt64 = 65_536
@@ -32,13 +47,16 @@ public struct TLSRecordProtector: Sendable {
     private var trafficSecret: SymmetricKey
     /// The §7.3 key/IV pair derived from ``trafficSecret``.
     private var keys: TLSTrafficKeys
+    /// Pre-expanded `AemiAEAD` key schedule for the current traffic epoch.
+    private var aeadKey: AEADKey?
     /// The reused 12-octet §5.3 nonce buffer (`write_iv XOR sequence`, rebuilt per record).
     private var nonceScratch: [UInt8]
     /// The reused §5.4 `TLSInnerPlaintext` assembly buffer (capacity fixed at init).
     private var innerScratch: [UInt8]
-    /// Reused `nonce || ciphertext || tag` scratch for `open`, avoiding the temporary `Data`
-    /// allocation `SealedBox(nonce:ciphertext:tag:)` performs on every TLS record.
-    private var openScratch: [UInt8]
+    /// Reused ciphertext/plaintext scratch buffer for zero-copy AEAD seal/open.
+    private var cipherScratch: [UInt8]
+    /// Reused 16-octet AEAD tag scratch buffer.
+    private var tagScratch: [UInt8]
     /// The reused 5-octet header buffer (the AEAD's additional data, §5.2).
     private var headerScratch: [UInt8]
     /// The next record's sequence number (§5.3; starts at 0 on every key change).
@@ -52,12 +70,16 @@ public struct TLSRecordProtector: Sendable {
     public init(suite: TLSCipherSuite, trafficSecret: SymmetricKey) {
         self.suite = suite
         self.trafficSecret = trafficSecret
-        keys = TLSTrafficKeys(suite: suite, trafficSecret: trafficSecret)
+        let derived = TLSTrafficKeys(suite: suite, trafficSecret: trafficSecret)
+        keys = derived
+        let rawKeyBytes = unsafe derived.key.withUnsafeBytes { unsafe Array($0) }
+        aeadKey = AEADKey.make(suite: suite, keyBytes: rawKeyBytes)
         nonceScratch = [UInt8](repeating: 0, count: suite.ivLength)
         innerScratch = []
         innerScratch.reserveCapacity(TLSRecordLimits.maxInnerPlaintextLength)
-        openScratch = []
-        openScratch.reserveCapacity(suite.ivLength + TLSRecordLimits.maxCiphertextLength)
+        cipherScratch = []
+        cipherScratch.reserveCapacity(TLSRecordLimits.maxInnerPlaintextLength)
+        tagScratch = [UInt8](repeating: 0, count: suite.tagLength)
         headerScratch = [UInt8](repeating: 0, count: TLSRecordLimits.headerLength)
     }
 
@@ -72,6 +94,8 @@ public struct TLSRecordProtector: Sendable {
     public mutating func ratchet() {
         trafficSecret = TLSKeySchedule.nextTrafficSecret(after: trafficSecret, hash: suite.hash)
         keys = TLSTrafficKeys(suite: suite, trafficSecret: trafficSecret)
+        let rawKeyBytes = unsafe keys.key.withUnsafeBytes { unsafe Array($0) }
+        aeadKey = AEADKey.make(suite: suite, keyBytes: rawKeyBytes)
         sequenceNumber = 0
         generation += 1
     }
@@ -79,15 +103,6 @@ public struct TLSRecordProtector: Sendable {
     // MARK: Seal (§5.2 protect)
 
     /// Seals one record: appends header ∥ AEAD(content ∥ type ∥ padding) to `out` (§5.2–§5.4).
-    ///
-    /// - Parameters:
-    ///   - type: The real content type, carried as the §5.4 inner type octet.
-    ///   - fragment: The content (≤ 2^14 octets — the caller fragments).
-    ///   - paddedLength: Round the inner plaintext up to this many octets with §5.4 zero
-    ///     padding (clamped to the §5.2 cap; pass 0 for no padding).
-    ///   - out: The outbound byte queue the record is appended to.
-    /// - Throws: ``TLSRecordError/oversizeFragment``, ``TLSRecordError/recordLimitReached``
-    ///   (§5.5 — never wraps), or ``TLSRecordError/sealFailed``.
     public mutating func seal(
         type: TLSContentType,
         fragment: ArraySlice<UInt8>,
@@ -98,7 +113,10 @@ public struct TLSRecordProtector: Sendable {
             throw .oversizeFragment
         }
         guard sequenceNumber < suite.protectionSoftLimit else {
-            throw .recordLimitReached  // §5.5: rekey or terminate — never continue, never wrap
+            throw .recordLimitReached
+        }
+        guard let aeadKey else {
+            throw .sealFailed
         }
         innerScratch.removeAll(keepingCapacity: true)
         innerScratch.append(contentsOf: fragment)
@@ -107,25 +125,44 @@ public struct TLSRecordProtector: Sendable {
             max(paddedLength, innerScratch.count), TLSRecordLimits.maxInnerPlaintextLength
         )
         while innerScratch.count < target {
-            innerScratch.append(0)  // §5.4 zeros after the inner content type
+            innerScratch.append(0)
         }
         let bodyLength = innerScratch.count + suite.tagLength
-        headerScratch[0] = TLSContentType.applicationData.rawValue  // §5.2 opaque_type
+        headerScratch[0] = TLSContentType.applicationData.rawValue
         headerScratch[1] = TLSRecordLimits.legacyVersionMajor
         headerScratch[2] = TLSRecordLimits.legacyVersionMinor
         headerScratch[3] = UInt8(truncatingIfNeeded: bodyLength >> 8)
         headerScratch[4] = UInt8(truncatingIfNeeded: bodyLength)
         buildNonce()
-        let sealed: (ciphertext: Data, tag: Data)
+
+        cipherScratch.removeAll(keepingCapacity: true)
+        cipherScratch.append(contentsOf: repeatElement(0 as UInt8, count: innerScratch.count))
         do {
-            sealed = try sealAEAD()
+            switch aeadKey {
+                case .aesGCM(let key):
+                    try key.sealInto(
+                        nonce: nonceScratch,
+                        plaintext: innerScratch,
+                        aad: headerScratch,
+                        ciphertext: &cipherScratch,
+                        tag: &tagScratch
+                    )
+                case .chaChaPoly(let key):
+                    try key.sealInto(
+                        nonce: nonceScratch,
+                        plaintext: innerScratch,
+                        aad: headerScratch,
+                        ciphertext: &cipherScratch,
+                        tag: &tagScratch
+                    )
+            }
         }
         catch {
-            throw .sealFailed  // unreachable with §7.3 geometry; never force-try
+            throw .sealFailed
         }
         out.append(contentsOf: headerScratch)
-        out.append(contentsOf: sealed.ciphertext)
-        out.append(contentsOf: sealed.tag)
+        out.append(contentsOf: cipherScratch)
+        out.append(contentsOf: tagScratch)
         sequenceNumber += 1
     }
 
@@ -133,52 +170,62 @@ public struct TLSRecordProtector: Sendable {
 
     /// Opens one protected record body (everything after the 5-octet header) and returns the
     /// inner content type and content — or the SINGLE uniform ``TLSRecordError/badRecordMac``.
-    ///
-    /// - Parameters:
-    ///   - header: The record header exactly as received (the AEAD's additional data, §5.2).
-    ///   - body: The `encrypted_record` octets.
-    /// - Returns: The §5.4 inner content type and the content octets with padding stripped.
-    /// - Throws: ``TLSRecordError/badRecordMac`` for EVERY deprotection failure (§5.2),
-    ///   ``TLSRecordError/recordOverflow`` for either §5.2 length cap,
-    ///   ``TLSRecordError/missingContentType``/``TLSRecordError/unknownContentType(_:)`` for a
-    ///   §5.4 inner-type violation, or ``TLSRecordError/recordLimitReached`` at the §5.5 bound.
     public mutating func open(
         header: ArraySlice<UInt8>, body: ArraySlice<UInt8>
     ) throws(TLSRecordError) -> (type: TLSContentType, content: [UInt8]) {
         guard body.count <= TLSRecordLimits.maxCiphertextLength else {
-            throw .recordOverflow  // §5.2 length cap
+            throw .recordOverflow
         }
         guard sequenceNumber < suite.protectionSoftLimit else {
-            throw .recordLimitReached  // §5.5 — the peer must have rekeyed by now
+            throw .recordLimitReached
         }
-        // §5.2 UNIFORMITY: a too-short body, a bad tag, and bad padding all land in the one
-        // `badRecordMac` case below — nothing before the AEAD call distinguishes shapes either.
-        guard body.count >= suite.tagLength + 1 else {
+        guard body.count >= suite.tagLength + 1, let aeadKey else {
             throw .badRecordMac
         }
         buildNonce()
-        let plaintext: Data
+
+        let ctLen = body.count - suite.tagLength
+        let ctSlice = Array(body[body.startIndex ..< body.index(body.startIndex, offsetBy: ctLen)])
+        let tagSlice = Array(body[body.index(body.startIndex, offsetBy: ctLen) ..< body.endIndex])
+        let headerBytes = Array(header)
+
+        innerScratch.removeAll(keepingCapacity: true)
+        innerScratch.append(contentsOf: repeatElement(0 as UInt8, count: ctLen))
         do {
-            plaintext = try openAEAD(header: header, body: body)
+            switch aeadKey {
+                case .aesGCM(let key):
+                    try key.openInto(
+                        nonce: nonceScratch,
+                        ciphertext: ctSlice,
+                        tag: tagSlice,
+                        aad: headerBytes,
+                        plaintext: &innerScratch
+                    )
+                case .chaChaPoly(let key):
+                    try key.openInto(
+                        nonce: nonceScratch,
+                        ciphertext: ctSlice,
+                        tag: tagSlice,
+                        aad: headerBytes,
+                        plaintext: &innerScratch
+                    )
+            }
         }
         catch {
-            throw .badRecordMac  // §5.2: every deprotection failure is bad_record_mac
+            throw .badRecordMac
         }
-        guard plaintext.count <= TLSRecordLimits.maxInnerPlaintextLength else {
-            throw .recordOverflow  // §5.2: inner plaintext longer than 2^14 + 1
+        guard innerScratch.count <= TLSRecordLimits.maxInnerPlaintextLength else {
+            throw .recordOverflow
         }
-        // §5.4: scan back across the zero padding for the inner content type octet.
-        guard let typeIndex = plaintext.lastIndex(where: { $0 != 0 }) else {
-            throw .missingContentType  // §5.4: no non-zero octet → unexpected_message
+        guard let typeIndex = innerScratch.lastIndex(where: { $0 != 0 }) else {
+            throw .missingContentType
         }
-        guard let innerType = TLSContentType(rawValue: plaintext[typeIndex]) else {
-            throw .unknownContentType(plaintext[typeIndex])
+        guard let innerType = TLSContentType(rawValue: innerScratch[typeIndex]) else {
+            throw .unknownContentType(innerScratch[typeIndex])
         }
         sequenceNumber += 1
-        return (innerType, [UInt8](plaintext[plaintext.startIndex ..< typeIndex]))
+        return (innerType, Array(innerScratch[0 ..< typeIndex]))
     }
-
-    // MARK: AEAD dispatch (swift-crypto primitives only)
 
     /// §5.3: `nonce = write_iv XOR (0-padded big-endian sequence)`, built into fixed scratch.
     private mutating func buildNonce() {
@@ -189,45 +236,6 @@ public struct TLSRecordProtector: Sendable {
         for index in 0 ..< 8 {
             let shift = UInt64(56 - index * 8)
             nonceScratch[ivOffset + index] ^= UInt8(truncatingIfNeeded: sequenceNumber >> shift)
-        }
-    }
-
-    /// Runs the suite's AEAD over the assembled scratch (seal side).
-    private func sealAEAD() throws -> (ciphertext: Data, tag: Data) {
-        switch suite {
-            case .aes128GcmSha256, .aes256GcmSha384:
-                let box = try AES.GCM.seal(
-                    innerScratch,
-                    using: keys.key,
-                    nonce: AES.GCM.Nonce(data: nonceScratch),
-                    authenticating: headerScratch
-                )
-                return (box.ciphertext, box.tag)
-            case .chaCha20Poly1305Sha256:
-                let box = try ChaChaPoly.seal(
-                    innerScratch,
-                    using: keys.key,
-                    nonce: ChaChaPoly.Nonce(data: nonceScratch),
-                    authenticating: headerScratch
-                )
-                return (box.ciphertext, box.tag)
-        }
-    }
-
-    /// Runs the suite's AEAD over a received body (open side).
-    private mutating func openAEAD(
-        header: ArraySlice<UInt8>, body: ArraySlice<UInt8>
-    ) throws -> Data {
-        openScratch.removeAll(keepingCapacity: true)
-        openScratch.append(contentsOf: nonceScratch)
-        openScratch.append(contentsOf: body)
-        switch suite {
-            case .aes128GcmSha256, .aes256GcmSha384:
-                let box = try AES.GCM.SealedBox(combined: openScratch)
-                return try AES.GCM.open(box, using: keys.key, authenticating: header)
-            case .chaCha20Poly1305Sha256:
-                let box = try ChaChaPoly.SealedBox(combined: openScratch)
-                return try ChaChaPoly.open(box, using: keys.key, authenticating: header)
         }
     }
 }

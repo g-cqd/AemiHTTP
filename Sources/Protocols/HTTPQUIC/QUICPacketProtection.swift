@@ -3,20 +3,59 @@
 //  HTTPQUIC
 //
 //  RFC 9001 §5 — QUIC v1 packet protection (AEAD) and header protection (AES-ECB / ChaCha20).
-//  Verified bit-for-bit against RFC 9001 Appendix A.1/A.2 test vectors.
+//  Backed directly by the in-house constant-time `AemiAEAD` kernels (ARM64 FEAT_AES+PMULL / NEON,
+//  x86-64 AES-NI+PCLMUL / AVX2, scalar oracle) with pre-expanded per-epoch key schedules and zero
+//  BoringSSL / `_CryptoExtras` dependency. Verified bit-for-bit against RFC 9001 Appendix A.1/A.2.
 //
 
-// swiftlint:disable sorted_imports - swift-format sorts underscore-prefixed modules last
+internal import AemiAEAD
+internal import AemiKernels
 public import Crypto
 public import HTTPTLS
-internal import _CryptoExtras
 
 internal import struct Foundation.Data
 
-// swiftlint:enable sorted_imports
-
 /// One direction's RFC 9001 §5 packet + header protection keys (`quic key`, `quic iv`, `quic hp`).
 public struct QUICPacketProtection: Sendable {
+    /// Pre-expanded AEAD and header-protection key schedules for one QUIC key phase.
+    private enum AEADSchedule: Sendable {
+        case aesGCM(aead: AESGCM.Key, hp: AESGCM.Key)
+        case chaChaPoly(aead: ChaCha20Poly1305.Key, hp: ChaCha20Poly1305.Key)
+
+        static func make(suite: TLSCipherSuite, keyBytes: [UInt8], hpBytes: [UInt8]) -> Self? {
+            switch suite {
+                case .aes128GcmSha256, .aes256GcmSha384:
+                    guard
+                        let aead = try? AESGCM.Key(rawKey: keyBytes),
+                        let hp = try? AESGCM.Key(rawKey: hpBytes)
+                    else {
+                        return nil
+                    }
+                    return .aesGCM(aead: aead, hp: hp)
+                case .chaCha20Poly1305Sha256:
+                    guard
+                        let aead = try? ChaCha20Poly1305.Key(rawKey: keyBytes),
+                        let hp = try? ChaCha20Poly1305.Key(rawKey: hpBytes)
+                    else {
+                        return nil
+                    }
+                    return .chaChaPoly(aead: aead, hp: hp)
+            }
+        }
+
+        func withUpdatedAEADKey(keyBytes: [UInt8]) -> Self? {
+            switch self {
+                case .aesGCM(_, let hp):
+                    return (try? AESGCM.Key(rawKey: keyBytes)).map { .aesGCM(aead: $0, hp: hp) }
+                case .chaChaPoly(_, let hp):
+                    return (try? ChaCha20Poly1305.Key(rawKey: keyBytes))
+                        .map {
+                            .chaChaPoly(aead: $0, hp: hp)
+                        }
+            }
+        }
+    }
+
     /// RFC 9001 §5.2 QUIC v1 Initial salt (`0x38762cf7f55934b34d179ae6a4c80cadccbb7f0a`).
     public static let v1InitialSalt: [UInt8] = [
         0x38, 0x76, 0x2C, 0xF7, 0xF5, 0x59, 0x34, 0xB3, 0x4D, 0x17,
@@ -32,8 +71,7 @@ public struct QUICPacketProtection: Sendable {
     /// Raw header protection key bytes (`quic hp`).
     public let hpBytes: [UInt8]
     private let trafficSecret: SymmetricKey
-    private let aeadKey: SymmetricKey
-    private let hpKey: SymmetricKey
+    private let schedule: AEADSchedule?
 
     /// Derives `quic key`, `quic iv`, and `quic hp` from a TLS 1.3 traffic secret (RFC 9001 §5.1).
     public init(suite: TLSCipherSuite, trafficSecret: SymmetricKey) {
@@ -47,29 +85,30 @@ public struct QUICPacketProtection: Sendable {
         let hp = suite.hash.expandLabel(
             trafficSecret, label: "quic hp", context: [], length: keyLen
         )
+        let kBytes = unsafe k.withUnsafeBytes { unsafe Array($0) }
+        let iBytes = unsafe iv.withUnsafeBytes { unsafe Array($0) }
+        let hBytes = unsafe hp.withUnsafeBytes { unsafe Array($0) }
         self.trafficSecret = trafficSecret
-        self.aeadKey = k
-        self.hpKey = hp
-        self.keyBytes = unsafe k.withUnsafeBytes { unsafe Array($0) }
-        self.ivBytes = unsafe iv.withUnsafeBytes { unsafe Array($0) }
-        self.hpBytes = unsafe hp.withUnsafeBytes { unsafe Array($0) }
+        self.keyBytes = kBytes
+        self.ivBytes = iBytes
+        self.hpBytes = hBytes
+        self.schedule = AEADSchedule.make(suite: suite, keyBytes: kBytes, hpBytes: hBytes)
     }
 
     private init(
         suite: TLSCipherSuite,
         trafficSecret: SymmetricKey,
-        aeadKey: SymmetricKey,
+        keyBytes: [UInt8],
         ivBytes: [UInt8],
-        hpKey: SymmetricKey,
-        hpBytes: [UInt8]
+        hpBytes: [UInt8],
+        schedule: AEADSchedule?
     ) {
         self.suite = suite
         self.trafficSecret = trafficSecret
-        self.aeadKey = aeadKey
-        self.hpKey = hpKey
-        self.keyBytes = unsafe aeadKey.withUnsafeBytes { unsafe Array($0) }
+        self.keyBytes = keyBytes
         self.ivBytes = ivBytes
         self.hpBytes = hpBytes
+        self.schedule = schedule
     }
 
     /// RFC 9001 §6.1 Key Update: derives `secret_{n+1} = HKDF-Expand-Label(secret_n, "quic ku", "", Hash.length)`
@@ -87,23 +126,27 @@ public struct QUICPacketProtection: Sendable {
         let nextIV = suite.hash.expandLabel(
             nextSecret, label: "quic iv", context: [], length: suite.ivLength
         )
+        let nextKeyBytes = unsafe nextKey.withUnsafeBytes { unsafe Array($0) }
         let nextIVBytes = unsafe nextIV.withUnsafeBytes { unsafe Array($0) }
+        let nextSchedule =
+            schedule?.withUpdatedAEADKey(keyBytes: nextKeyBytes)
+            ?? AEADSchedule.make(suite: suite, keyBytes: nextKeyBytes, hpBytes: hpBytes)
         return Self(
             suite: suite,
             trafficSecret: nextSecret,
-            aeadKey: nextKey,
+            keyBytes: nextKeyBytes,
             ivBytes: nextIVBytes,
-            hpKey: hpKey,
-            hpBytes: hpBytes
+            hpBytes: hpBytes,
+            schedule: nextSchedule
         )
     }
 
     /// RFC 9001 §5.8 fixed Retry Integrity Tag key (`be0c690b9f66575a1d766b54e368c84e`) & nonce
     /// (`461599d35d632bf2239825bb`).
-    private static let retryKeyBytes: [UInt8] = [
+    private static let retryKey: AESGCM.Key? = try? AESGCM.Key(rawKey: [
         0xBE, 0x0C, 0x69, 0x0B, 0x9F, 0x66, 0x57, 0x5A,
         0x1D, 0x76, 0x6B, 0x54, 0xE3, 0x68, 0xC8, 0x4E
-    ]
+    ])
     private static let retryNonceBytes: [UInt8] = [
         0x46, 0x15, 0x99, 0xD3, 0x5D, 0x63, 0x2B, 0xF2,
         0x23, 0x98, 0x25, 0xBB
@@ -115,17 +158,13 @@ public struct QUICPacketProtection: Sendable {
         originalDestinationConnectionID: [UInt8],
         retryPacketWithoutTag: [UInt8]
     ) throws(QUICProtocolError) -> [UInt8] {
+        guard let retryKey else { throw .decryptionFailed }
         var pseudo: [UInt8] = [UInt8(originalDestinationConnectionID.count)]
         pseudo.append(contentsOf: originalDestinationConnectionID)
         pseudo.append(contentsOf: retryPacketWithoutTag)
         do {
-            let box = try AES.GCM.seal(
-                [UInt8](),
-                using: SymmetricKey(data: retryKeyBytes),
-                nonce: AES.GCM.Nonce(data: retryNonceBytes),
-                authenticating: pseudo
-            )
-            return Array(box.tag)
+            let box = try retryKey.seal(nonce: retryNonceBytes, plaintext: [], aad: pseudo)
+            return box.tag
         }
         catch {
             throw .decryptionFailed
@@ -148,9 +187,7 @@ public struct QUICPacketProtection: Sendable {
                 retryPacketWithoutTag: body
             )
         else { return false }
-        var diff: UInt8 = 0
-        for i in 0 ..< 16 { diff |= expected[i] ^ tag[i] }
-        return diff == 0
+        return AemiKernels.constantTimeEqual(expected, tag)
     }
 
     /// Derives the RFC 9001 §5.2 Initial client and server packet protectors for `destinationConnectionID`.
@@ -198,30 +235,35 @@ public struct QUICPacketProtection: Sendable {
         header: [UInt8],
         packetNumber: UInt64
     ) throws(QUICProtocolError) -> [UInt8] {
+        guard let schedule else { throw .decryptionFailed }
         let n = nonce(for: packetNumber)
+        var ciphertext = [UInt8](repeating: 0, count: plaintext.count)
+        var tag = [UInt8](repeating: 0, count: 16)
         do {
-            switch suite {
-                case .aes128GcmSha256, .aes256GcmSha384:
-                    let box = try AES.GCM.seal(
-                        plaintext,
-                        using: aeadKey,
-                        nonce: AES.GCM.Nonce(data: n),
-                        authenticating: header
+            switch schedule {
+                case .aesGCM(let aead, _):
+                    try aead.sealInto(
+                        nonce: n,
+                        plaintext: plaintext,
+                        aad: header,
+                        ciphertext: &ciphertext,
+                        tag: &tag
                     )
-                    return Array(box.ciphertext) + Array(box.tag)
-                case .chaCha20Poly1305Sha256:
-                    let box = try ChaChaPoly.seal(
-                        plaintext,
-                        using: aeadKey,
-                        nonce: ChaChaPoly.Nonce(data: n),
-                        authenticating: header
+                case .chaChaPoly(let aead, _):
+                    try aead.sealInto(
+                        nonce: n,
+                        plaintext: plaintext,
+                        aad: header,
+                        ciphertext: &ciphertext,
+                        tag: &tag
                     )
-                    return Array(box.ciphertext) + Array(box.tag)
             }
         }
         catch {
             throw .decryptionFailed
         }
+        ciphertext.append(contentsOf: tag)
+        return ciphertext
     }
 
     /// AEAD-decrypts `ciphertext` (ending with 16-byte tag) with `header` as AAD (RFC 9001 §5.3).
@@ -230,109 +272,56 @@ public struct QUICPacketProtection: Sendable {
         header: [UInt8],
         packetNumber: UInt64
     ) throws(QUICProtocolError) -> [UInt8] {
-        guard ciphertext.count >= 16 else { throw .decryptionFailed }
-        let ct = ciphertext.prefix(ciphertext.count - 16)
-        let tag = ciphertext.suffix(16)
+        guard ciphertext.count >= 16, let schedule else { throw .decryptionFailed }
+        let ctLen = ciphertext.count - 16
+        let ct = Array(ciphertext[0 ..< ctLen])
+        let tag = Array(ciphertext[ctLen ..< ciphertext.count])
         let n = nonce(for: packetNumber)
+        var plaintext = [UInt8](repeating: 0, count: ctLen)
         do {
-            switch suite {
-                case .aes128GcmSha256, .aes256GcmSha384:
-                    let box = try AES.GCM.SealedBox(
-                        nonce: AES.GCM.Nonce(data: n),
+            switch schedule {
+                case .aesGCM(let aead, _):
+                    try aead.openInto(
+                        nonce: n,
                         ciphertext: ct,
-                        tag: tag
+                        tag: tag,
+                        aad: header,
+                        plaintext: &plaintext
                     )
-                    return Array(try AES.GCM.open(box, using: aeadKey, authenticating: header))
-                case .chaCha20Poly1305Sha256:
-                    let box = try ChaChaPoly.SealedBox(
-                        nonce: ChaChaPoly.Nonce(data: n),
+                case .chaChaPoly(let aead, _):
+                    try aead.openInto(
+                        nonce: n,
                         ciphertext: ct,
-                        tag: tag
+                        tag: tag,
+                        aad: header,
+                        plaintext: &plaintext
                     )
-                    return Array(try ChaChaPoly.open(box, using: aeadKey, authenticating: header))
             }
         }
         catch {
             throw .decryptionFailed
         }
+        return plaintext
     }
 
     /// Computes the 5-byte RFC 9001 §5.4.3/§5.4.4 header-protection mask from a 16-byte `sample`.
-    ///
-    /// Uses AES-CTR with `IV = sample` on 16 zero bytes (mathematically identical to single-block
-    /// AES-ECB(hp_key, sample)) or pure RFC 8439 ChaCha20 block function for ChaCha20-Poly1305.
     public func headerProtectionMask(sample: [UInt8]) throws(QUICProtocolError) -> [UInt8] {
         guard sample.count == 16 else {
             throw .malformedPacket("header protection sample must be 16 bytes")
         }
-        switch suite {
-            case .aes128GcmSha256, .aes256GcmSha384:
-                do {
-                    let nonce = try AES._CTR.Nonce(nonceBytes: sample)
-                    let block = try AES._CTR.encrypt(
-                        [UInt8](repeating: 0, count: 16), using: hpKey, nonce: nonce
-                    )
-                    return Array(block.prefix(5))
-                }
-                catch {
-                    throw .decryptionFailed
-                }
-            case .chaCha20Poly1305Sha256:
-                return Self.chacha20HeaderMask(key: hpBytes, sample: sample)
+        guard let schedule else { throw .decryptionFailed }
+        do {
+            switch schedule {
+                case .aesGCM(_, let hp):
+                    let block = try hp.ecbBlock(sample)
+                    return Array(block[0 ..< 5])
+                case .chaChaPoly(_, let hp):
+                    return try hp.headerProtectionMask(sample)
+            }
         }
-    }
-
-    /// RFC 9001 §5.4.4: `counter = sample[0..<4]` (little-endian), `nonce = sample[4..<16]`,
-    /// 5 bytes of RFC 8439 ChaCha20 keystream.
-    private static func chacha20HeaderMask(key: [UInt8], sample: [UInt8]) -> [UInt8] {
-        func loadLE(_ b: [UInt8], _ o: Int) -> UInt32 {
-            UInt32(b[o]) | (UInt32(b[o + 1]) << 8) | (UInt32(b[o + 2]) << 16)
-                | (UInt32(b[o + 3]) << 24)
+        catch {
+            throw .decryptionFailed
         }
-        var state: [UInt32] = [
-            0x6170_7865, 0x3320_646E, 0x7962_2D32, 0x6B20_6574,
-            loadLE(key, 0), loadLE(key, 4), loadLE(key, 8), loadLE(key, 12),
-            loadLE(key, 16), loadLE(key, 20), loadLE(key, 24), loadLE(key, 28),
-            loadLE(sample, 0), loadLE(sample, 4), loadLE(sample, 8), loadLE(sample, 12)
-        ]
-        var working = state
-        @inline(__always)
-        func rotl(_ v: UInt32, _ n: UInt32) -> UInt32 { (v << n) | (v >> (32 - n)) }
-        @inline(__always)
-        func qr(_ a: Int, _ b: Int, _ c: Int, _ d: Int) {
-            working[a] &+= working[b]
-            working[d] ^= working[a]
-            working[d] = rotl(working[d], 16)
-            working[c] &+= working[d]
-            working[b] ^= working[c]
-            working[b] = rotl(working[b], 12)
-            working[a] &+= working[b]
-            working[d] ^= working[a]
-            working[d] = rotl(working[d], 8)
-            working[c] &+= working[d]
-            working[b] ^= working[c]
-            working[b] = rotl(working[b], 7)
-        }
-        for _ in 0 ..< 10 {
-            qr(0, 4, 8, 12)
-            qr(1, 5, 9, 13)
-            qr(2, 6, 10, 14)
-            qr(3, 7, 11, 15)
-            qr(0, 5, 10, 15)
-            qr(1, 6, 11, 12)
-            qr(2, 7, 8, 13)
-            qr(3, 4, 9, 14)
-        }
-        for i in 0 ..< 16 { state[i] &+= working[i] }
-        var out: [UInt8] = []
-        out.reserveCapacity(8)
-        for word in state.prefix(2) {
-            out.append(UInt8(truncatingIfNeeded: word))
-            out.append(UInt8(truncatingIfNeeded: word >> 8))
-            out.append(UInt8(truncatingIfNeeded: word >> 16))
-            out.append(UInt8(truncatingIfNeeded: word >> 24))
-        }
-        return Array(out.prefix(5))
     }
 
     /// Reconstructs the full packet number from a truncated `truncatedPN` of `pnLength` bytes (RFC 9000 Appendix
