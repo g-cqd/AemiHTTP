@@ -70,27 +70,13 @@ struct QUICGoInteropTests {
             #expect(group == .x25519MLKEM768)
         }
 
-        var configuration = HTTPClientConfiguration()
-        configuration.preferredProtocols = [.http3]
-        configuration.trustAnchors = anchors
-        configuration.quicDialer = dialer
-        let client = HTTPClient(configuration: configuration)
-        var failures: [String] = []
-        for _ in 0 ..< 20 {
-            do {
-                let response = try await client.get("https://127.0.0.1:\(server.port)/")
-                if response.status != .ok || response.httpVersion != .http3
-                    || response.body != Array("interop".utf8)
-                {
-                    let version = String(describing: response.httpVersion)
-                    failures.append("\(response.status) \(version)")
-                }
-            }
-            catch {
-                failures.append("\(error)")
-            }
-        }
-        await client.shutdown()
+        let failures = await PortableQUICLoopback.verifyHTTP3Requests(
+            url: "https://127.0.0.1:\(server.port)/",
+            anchors: anchors,
+            dialer: dialer,
+            expectedBody: "interop",
+            count: 20
+        )
         #expect(failures.isEmpty, "\(failures)")
     }
 }

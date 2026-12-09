@@ -52,6 +52,28 @@ public enum InteropTools {
         return nil
     }()
 
+    /// A curl built with HTTP/3 (ngtcp2 / quiche), or nil.
+    public static let curlHTTP3: String? = {
+        guard let candidate = curl,
+            let version = try? run(candidate, ["--version"], timeout: 10),
+            version.contains("HTTP3") || version.contains("ngtcp2") || version.contains("quiche")
+        else {
+            return nil
+        }
+        return candidate
+    }()
+
+    /// An nginx built with `http_v3_module` (nginx's C QUIC/HTTP/3 implementation), or nil.
+    public static let nginxHTTP3: String? = {
+        guard let candidate = which("nginx"),
+            let version = try? run(candidate, ["-V"], timeout: 10),
+            version.contains("http_v3_module")
+        else {
+            return nil
+        }
+        return candidate
+    }()
+
     /// ANY openssl-compatible s_client (OpenSSL or LibreSSL), or nil.
     public static let openssl: String? = which("openssl")
 

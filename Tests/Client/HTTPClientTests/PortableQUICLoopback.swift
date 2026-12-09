@@ -1,3 +1,4 @@
+import HTTPCore
 import HTTPTLS
 // swift-format sorts case-sensitively, SwiftLint does not; they disagree on this pair.
 // swiftlint:disable:next sorted_imports
@@ -61,5 +62,39 @@ enum PortableQUICLoopback {
         )
         let accepted = try await transport.start(admission: nil)
         return Server(transport: transport, accepted: accepted, certificateDER: certDER)
+    }
+
+    /// Drives `count` HTTP/3 GET requests against `url` through `HTTPClient` on the portable QUIC
+    /// dialer, returning a description of every response that was not HTTP/3 200 with `expectedBody`.
+    static func verifyHTTP3Requests(
+        url: String,
+        anchors: TLSTrustAnchors,
+        dialer: PortableQUICClientDialer,
+        expectedBody: String,
+        count: Int
+    ) async -> [String] {
+        var configuration = HTTPClientConfiguration()
+        configuration.preferredProtocols = [.http3]
+        configuration.trustAnchors = anchors
+        configuration.quicDialer = dialer
+        let client = HTTPClient(configuration: configuration)
+        var failures: [String] = []
+        let expected = Array(expectedBody.utf8)
+        for _ in 0 ..< count {
+            do {
+                let response = try await client.get(url)
+                if response.status != .ok || response.httpVersion != .http3
+                    || response.body != expected
+                {
+                    let version = String(describing: response.httpVersion)
+                    failures.append("\(response.status) \(version)")
+                }
+            }
+            catch {
+                failures.append("\(error)")
+            }
+        }
+        await client.shutdown()
+        return failures
     }
 }

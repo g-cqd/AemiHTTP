@@ -159,7 +159,7 @@ public enum QUICGoPeer {
     }
 
     /// `der` as a PEM certificate.
-    static func pemCertificate(_ der: [UInt8]) -> String {
+    public static func pemCertificate(_ der: [UInt8]) -> String {
         let base64 = Data(der)
             .base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
         return "-----BEGIN CERTIFICATE-----\n\(base64)\n-----END CERTIFICATE-----\n"
