@@ -66,13 +66,13 @@ extension TLSServerConnection {
             verifier: configuration.certificateVerifier,
             context: TLSCertificateVerify.clientContext
         )
-        try TLSCertificateVerify.verifyPeer(
+        let proof = try VerifiedPeerCertificateVerify.verify(
             message,
             expecting: expectation,
             chain: clientCertificateChain,
             transcript: &transcript
         )
-        try advanceState(to: .expectingClientFinished)
+        try advanceFromCertificateVerify(consuming: proof)
     }
 
     /// §4.4.4: the client Finished — constant-time verification, then the final §7 steps.
@@ -85,15 +85,13 @@ extension TLSServerConnection {
         else {
             throw .internalError("client Finished before the server flight")  // unreachable
         }
-        let verifyData = try TLSFinishedCodec.parseVerifyData(message, hash: suite.hash)
-        let verified = suite.hash.isValidAuthenticationCode(
-            verifyData,
-            key: ladder.finishedKey(for: clientSecret),
-            message: running.currentHash  // through everything before this Finished (§4.4.4)
+        let finishedProof = try VerifiedFinishedMAC.verifyClientFinished(
+            message,
+            suite: suite,
+            ladder: ladder,
+            clientSecret: clientSecret,
+            transcriptHash: running.currentHash  // through everything before this Finished (§4.4.4)
         )
-        guard verified else {
-            throw .invalidFinished  // §4.4.4 — decrypt_error
-        }
         running.append(message.raw)
         record.earlyDataSkipBudget = nil  // §4.2.10: the second flight has begun
         if configuration.quicTransportParameters == nil {
@@ -119,7 +117,7 @@ extension TLSServerConnection {
             peerRecordSizeLimit: peerRecordSizeLimit
         )
         negotiated = outcome
-        try advanceState(to: .connected)
+        try advanceToConnected(consuming: finishedProof)
         events.append(.handshakeCompleted(outcome))
     }
 }

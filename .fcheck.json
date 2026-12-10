@@ -1,7 +1,9 @@
 {
   "proofs": {
     "smt2": {
-      "paths": ["docs/formal"]
+      "paths": [
+        "docs/formal"
+      ]
     },
     "require": [
       "smt2:tls13_server_handshake",
@@ -18,7 +20,11 @@
       "smt2:quic_nonce_and_pn_decode!decoded",
       "smt2:quic_aead_limits_and_key_update",
       "smt2:quic_aead_limits_and_key_update!step_seal",
-      "smt2:quic_aead_limits_and_key_update!step_fail"
+      "smt2:quic_aead_limits_and_key_update!step_fail",
+      "smt2:tls13_server_handshake!step_ev2",
+      "smt2:tls13_server_handshake!step_ev3",
+      "smt2:tls13_client_handshake!s5",
+      "smt2:tls13_client_handshake!s6"
     ]
   }
 }

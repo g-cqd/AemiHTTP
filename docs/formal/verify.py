@@ -99,6 +99,8 @@ def check_fcheck_bidirectional_lock() -> None:
         if sibling.is_file():
             fcheck = str(sibling)
     if not fcheck:
+        if os.environ.get("REQUIRE_FCHECK") == "1":
+            sys.exit("FAIL: REQUIRE_FCHECK=1 set, but fcheck was not found on PATH")
         print("NOTE: fcheck not found on PATH; skipping bidirectional AST lock check locally")
         return
     proc = subprocess.run(

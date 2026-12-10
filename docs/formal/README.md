@@ -11,8 +11,8 @@ To eliminate model-code drift and vacuous proofs, four layers run together via `
    - Swift state-transition tables & RFC limit constants (`Sources/Protocols/HTTPTLS/Handshake/TLSHandshakeAutomaton+Generated.swift`, `Sources/Protocols/HTTPQUIC/QUICAeadLimits+Generated.swift`), and
    - All 5 standalone SMT-LIB2 proofs (`docs/formal/*.smt2`).
    `generate-formal-models.py --check` enforces byte-for-byte freshness in CI.
-2. **Compiler-enforced state confinement (`public private(set) var state`):**
-   `TLSServerConnection.state` and `TLSClientConnection.state` are `public private(set)` so no extension file can assign `state` directly; every handshake transition flows through `advanceState(to:)`, which validates against the generated formal `canTransition(to:)` edge table.
+2. **Compiler-enforced state confinement & `~Copyable` typestate witnesses:**
+   `TLSServerConnection.state` and `TLSClientConnection.state` are `public private(set)` so no extension file can assign `state` directly; unauthenticated edges flow through `advanceState(to:)` (validated against the generated `canTransition(to:)` edge table), while authenticated transitions (`CertificateVerify → Finished` and `Finished → .connected`) require consuming a single-use `~Copyable` cryptographic witness (`VerifiedPeerCertificateVerify` / `VerifiedFinishedMAC`) whose `private init()` can only be called after signature or constant-time MAC verification succeeds.
 3. **Non-vacuity witnesses + negative mutant testing (`docs/formal/verify.py`):**
    Every `.smt2` specification must return **`sat`** on its premises alone (proving non-vacuity) followed by **`unsat`** on the negated safety theorem, AND an intentional bug mutation of every `.smt2` spec must return **`sat`** (proving each spec catches real violations).
 4. **Bidirectional Swift AST & SMT-LIB2 locking (`.fcheck.json` + `.fcheck-proofs.json`):**
@@ -39,4 +39,4 @@ fcheck proofs Sources/Protocols/HTTPTLS Sources/Protocols/HTTPQUIC --strict
 ## Explicit Trusted Computing Base (TCB)
 
 - **Directly machine-checked / structurally bound:** TLS 1.3 transition tables & RFC limits (single-source generated Swift + `.smt2`), `TLSServerConnection`/`TLSClientConnection` state confinement (`private(set)` + `advanceState`), Z3 inductive & bit-vector theorems (`sat`-witness + `unsat` + mutants), bidirectional AST body-hash lock (`.fcheck-proofs.json`), and underlying `Aemi` crypto kernels (CBMC + `_Static_assert` + binary `-O3` CFG secret-taint audit).
-- **Assumed in the TCB (outside the formal proof boundary):** soundness of Z3 and Swift compiler/runtime; glue code deciding *when* to invoke `advanceState(to:)` after signature/MAC checks (covered by adversarial/RFC test suites & `TLSFormalInvariantTests`); `swift-crypto` / `swift-certificates` X25519, P-256, RSA, and X.509 path validation; OS CSPRNG.
+- **Assumed in the TCB (outside the formal proof boundary):** soundness of Z3 and Swift compiler/runtime; non-witness handshake glue (e.g. `ClientHello`/`ServerHello` extension & policy parsing, covered by RFC/adversarial test suites & `TLSFormalInvariantTests`); `swift-crypto` / `swift-certificates` X25519, P-256, RSA, and X.509 path validation; OS CSPRNG.

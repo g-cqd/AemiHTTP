@@ -42,14 +42,48 @@ public struct TLSServerConnection: Sendable {
     /// The machine state (§A.2), mutated only through the formally verified transition funnel.
     public private(set) var state: TLSServerHandshakeState = .expectingClientHello
 
-    /// Advances the server handshake state only along edges permitted by the generated formal
+    /// Advances the server handshake state along unauthenticated edges permitted by the generated
     /// RFC 8446 §A.2 automaton (`docs/formal/tls13_server_handshake.smt2`).
+    ///
+    /// Authenticated transitions (`.expectingClientCertificateVerify → .expectingClientFinished`
+    /// and `→ .connected`) require consuming a cryptographic witness via
+    /// ``advanceFromCertificateVerify(consuming:)`` or ``advanceToConnected(consuming:)``.
+    ///
     /// @fc:proof establishes smt2:tls13_server_handshake!allowed_edge
     mutating func advanceState(to next: TLSServerHandshakeState) throws(TLSHandshakeError) {
-        guard state.canTransition(to: next) else {
+        let requiresWitness =
+            next == .connected
+            || (state == .expectingClientCertificateVerify && next == .expectingClientFinished)
+        guard !requiresWitness, state.canTransition(to: next) else {
             throw .illegalParameter("illegal TLS server handshake state transition")
         }
         state = next
+    }
+
+    /// Consumes a verified client `CertificateVerify` witness to advance to `.expectingClientFinished`.
+    ///
+    /// @fc:proof establishes smt2:tls13_server_handshake!step_ev2
+    mutating func advanceFromCertificateVerify(
+        consuming _: consuming VerifiedPeerCertificateVerify
+    ) throws(TLSHandshakeError) {
+        guard state == .expectingClientCertificateVerify,
+            state.canTransition(to: .expectingClientFinished)
+        else {
+            throw .illegalParameter("illegal TLS server CertificateVerify state transition")
+        }
+        state = .expectingClientFinished
+    }
+
+    /// Consumes a verified client `Finished` MAC witness to advance to `.connected`.
+    ///
+    /// @fc:proof establishes smt2:tls13_server_handshake!step_ev3
+    mutating func advanceToConnected(
+        consuming _: consuming VerifiedFinishedMAC
+    ) throws(TLSHandshakeError) {
+        guard state == .expectingClientFinished, state.canTransition(to: .connected) else {
+            throw .illegalParameter("illegal TLS server Finished state transition")
+        }
+        state = .connected
     }
     /// The completed handshake's outcome (nil until `.handshakeCompleted` fires).
     public internal(set) var negotiated: TLSNegotiatedParameters?

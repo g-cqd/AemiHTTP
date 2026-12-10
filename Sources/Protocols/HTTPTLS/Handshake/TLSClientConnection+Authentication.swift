@@ -65,13 +65,13 @@ extension TLSClientConnection {
     mutating func processServerCertificateVerify(
         _ message: TLSHandshakeCoalescer.Message
     ) throws(TLSHandshakeError) {
-        try TLSCertificateVerify.verifyPeer(
+        let proof = try VerifiedPeerCertificateVerify.verify(
             message,
             expecting: serverSignatureExpectation,
             chain: serverCertificateChain,
             transcript: &transcript
         )
-        try advanceState(to: .expectingServerFinished)
+        try advanceFromCertificateVerify(consuming: proof)
     }
 
     /// §4.4.3: the server signs under a scheme we offered, with the server context.
@@ -93,14 +93,13 @@ extension TLSClientConnection {
         else {
             throw .internalError("server Finished without handshake secrets")
         }
-        let peerVerifyData = try TLSFinishedCodec.parseVerifyData(message, hash: suite.hash)
-        let expected = ladder.finishedVerifyData(
-            trafficSecret: serverSecret,
+        let finishedProof = try VerifiedFinishedMAC.verifyServerFinished(
+            message,
+            suite: suite,
+            ladder: ladder,
+            serverSecret: serverSecret,
             transcriptHash: beforeFinished
         )
-        guard Self.constantTimeEqual(Array(peerVerifyData), expected) else {
-            throw .invalidFinished  // §4.4.4 — decrypt_error
-        }
         transcript?.append(message.raw)
         let serverFinishedHash = transcript?.currentHash ?? []
         let applicationSecrets: (client: SymmetricKey, server: SymmetricKey)
@@ -141,7 +140,7 @@ extension TLSClientConnection {
             peerRecordSizeLimit: peerRecordSizeLimit
         )
         negotiated = parameters
-        try advanceState(to: .connected)
+        try advanceToConnected(consuming: finishedProof)
         events.append(.handshakeCompleted(parameters))
     }
 
