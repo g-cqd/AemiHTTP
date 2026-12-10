@@ -115,7 +115,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        revision: "cb20070e54b27e9c42ef7bec4c309b22e3451619"
+        revision: "df91542092c47b6d9c078564de661b729266be31"
     )
 }
 
