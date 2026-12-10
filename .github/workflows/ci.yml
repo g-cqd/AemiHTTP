@@ -64,18 +64,20 @@ jobs:
   formal-proofs:
     name: Verification · Formal SMT-LIB2 Proofs (TLS 1.3 & QUIC v1)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    container:
+      image: swift:6.4.1-noble
+    timeout-minutes: 10
     steps:
       - name: Setup · Check Out Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup · Install Z3 & fcheck 0.7.9 (SHA-256 Verified)
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq z3 >/dev/null
+          apt-get update -qq && apt-get install -y -qq z3 curl ca-certificates >/dev/null
           curl -fsSL -o /tmp/fcheck.tar.gz https://github.com/g-cqd/fcheck/releases/download/v0.7.9/fcheck-0.7.9-linux-x86_64.tar.gz
           echo "596276af03a5a38defa44df1cfec8b4722b04909e8403de976a5e8b92f17bde8  /tmp/fcheck.tar.gz" | sha256sum -c -
           mkdir -p /tmp/fcheck-bin
           tar -xzf /tmp/fcheck.tar.gz -C /tmp/fcheck-bin
-          find /tmp/fcheck-bin -type f -name fcheck -exec sudo install -m 0755 {} /usr/local/bin/fcheck \;
+          find /tmp/fcheck-bin -type f -name fcheck -exec install -m 0755 {} /usr/local/bin/fcheck \;
           fcheck --version
       - name: Verify · Codegen Freshness, Z3 Proofs + Mutants & Bidirectional fcheck Lock
         env:
