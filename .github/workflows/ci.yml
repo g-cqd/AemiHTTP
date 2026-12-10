@@ -72,7 +72,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup · Install Z3 & fcheck 0.7.9 (SHA-256 Verified)
         run: |
-          apt-get update -qq && apt-get install -y -qq z3 curl ca-certificates >/dev/null
+          apt-get update -qq && apt-get install -y -qq z3 python3 curl ca-certificates >/dev/null
           curl -fsSL -o /tmp/fcheck.tar.gz https://github.com/g-cqd/fcheck/releases/download/v0.7.9/fcheck-0.7.9-linux-x86_64.tar.gz
           echo "596276af03a5a38defa44df1cfec8b4722b04909e8403de976a5e8b92f17bde8  /tmp/fcheck.tar.gz" | sha256sum -c -
           mkdir -p /tmp/fcheck-bin
