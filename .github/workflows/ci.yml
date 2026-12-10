@@ -73,8 +73,9 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq z3 >/dev/null
           curl -fsSL -o /tmp/fcheck.tar.gz https://github.com/g-cqd/fcheck/releases/download/v0.7.9/fcheck-0.7.9-linux-x86_64.tar.gz
           echo "596276af03a5a38defa44df1cfec8b4722b04909e8403de976a5e8b92f17bde8  /tmp/fcheck.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/fcheck.tar.gz -C /tmp
-          find /tmp -maxdepth 3 -type f -name fcheck -exec install -m 0755 {} /usr/local/bin/fcheck \;
+          mkdir -p /tmp/fcheck-bin
+          tar -xzf /tmp/fcheck.tar.gz -C /tmp/fcheck-bin
+          find /tmp/fcheck-bin -type f -name fcheck -exec sudo install -m 0755 {} /usr/local/bin/fcheck \;
           fcheck --version
       - name: Verify · Codegen Freshness, Z3 Proofs + Mutants & Bidirectional fcheck Lock
         env:
