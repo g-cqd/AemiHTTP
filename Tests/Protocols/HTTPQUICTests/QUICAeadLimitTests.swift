@@ -1,5 +1,7 @@
 import Crypto
+import HTTPCore
 import HTTPTLS
+import HTTPTransport
 import Testing
 
 @testable import HTTPQUIC
@@ -146,6 +148,19 @@ struct QUICAeadLimitTests {
             TLSClientHandshakeState.expectingServerFinished.canTransition(to: .connected) == true)
     }
 
+    private static func stubStream(_ id: QUICStreamID) -> PortableQUICStream {
+        PortableQUICStream(
+            id: id,
+            direction: .bidirectional,
+            send: { _, _, _ in
+                // Unused in control-frame flood test.
+            },
+            reset: { _, _ in
+                // Unused in control-frame flood test.
+            }
+        )
+    }
+
     @Test("QUIC rolling control-frame flood budget closes with PROTOCOL_VIOLATION and redacts keys")
     func quicControlFrameFloodBudgetEnforcesCap() throws {
         var state = HarnessSendState(suite: .aes128GcmSha256)
@@ -156,14 +171,20 @@ struct QUICAeadLimitTests {
             controlFrameIntervalNanos: 1_000_000_000
         ) { 500 }
 
-        _ = try state.applyFrames([.ping, .ping, .ping], space: .application, role: .server) { _ in
-            PortableQUICStream()
-        }
+        _ = try state.applyFrames(
+            [.ping, .ping, .ping],
+            space: .application,
+            role: .server,
+            makeStream: Self.stubStream
+        )
 
         do {
-            _ = try state.applyFrames([.ping], space: .application, role: .server) { _ in
-                PortableQUICStream()
-            }
+            _ = try state.applyFrames(
+                [.ping],
+                space: .application,
+                role: .server,
+                makeStream: Self.stubStream
+            )
             Issue.record("expected PROTOCOL_VIOLATION on QUIC control-frame flood")
         }
         catch QUICProtocolError.transport(let code, _) {

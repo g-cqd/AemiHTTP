@@ -277,7 +277,7 @@ struct Phase4bMiddlewareTests {
         _ = fields.append("http://example.com", for: .origin)
         let req = HTTPRequest(method: .post, path: "/transfer", headerFields: fields)
         let secureContext = RequestContext(connection: .init(isSecure: true))
-        let res = await app.respond(to: req, body: .buffered([]), context: secureContext)
+        let res = await app.respond(to: req, body: .collected([]), context: secureContext)
         #expect(res.head.status == .forbidden)
     }
 }
