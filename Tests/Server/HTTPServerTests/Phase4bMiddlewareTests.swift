@@ -262,4 +262,26 @@ struct Phase4bMiddlewareTests {
         let oldID = String(bytes: r1.body, encoding: .utf8) ?? ""
         #expect(!(await store.validate(oldID)))
     }
+
+    @Test(
+        "CSRFMiddleware rejects http:// Origin on secure TLS connection when Sec-Fetch-Site is absent"
+    )
+    func csrfRejectsSchemeDowngradeOnSecureConnection() async {
+        let middleware = CSRFMiddleware()
+        var fields = HTTPFields()
+        _ = fields.append("example.com", for: .host)
+        _ = fields.append("http://example.com", for: .origin)
+        let req = HTTPRequest(method: .post, path: "/transfer", headerFields: fields)
+        let secureContext = RequestContext(
+            connection: .init(isSecure: true),
+            peer: nil
+        )
+        let res = await middleware.respond(
+            to: req,
+            body: RequestBody(bytes: []),
+            context: secureContext,
+            next: ClosureResponder { _, _, _ in ServerResponse(HTTPResponse(status: .ok)) }
+        )
+        #expect(res.head.status == .forbidden)
+    }
 }

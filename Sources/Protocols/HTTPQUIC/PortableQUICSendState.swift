@@ -379,14 +379,10 @@ extension PortableQUICSendState {
                     batch.streamGrants.append((bidirectional, maximum))
                 case .maxData, .maxStreamData:
                     try applyCreditFrame(frame)
-                case .pathChallenge(let payload):
-                    batch.pathChallenges.append(payload)
-                case .newToken, .handshakeDone:
-                    try applyServerOnlyFrame(frame, role: role)
                 case .connectionClose(_, let code, _, let reason):
                     throw .connectionClosed(errorCode: code, reason: reason)
                 default:
-                    break
+                    try applyControlFrame(frame, role: role, batch: &batch)
             }
         }
         return batch
@@ -408,7 +404,7 @@ extension PortableQUICSendState {
     }
 
     /// Applies NEW_TOKEN or HANDSHAKE_DONE, which only a server sends (RFC 9000 §19.7, §19.20).
-    private mutating func applyServerOnlyFrame(
+    mutating func applyServerOnlyFrame(
         _ frame: QUICFrame,
         role: QUICEndpointRole
     ) throws(QUICProtocolError) {

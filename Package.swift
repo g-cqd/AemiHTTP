@@ -115,7 +115,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        revision: "df91542092c47b6d9c078564de661b729266be31"
+        revision: "e8eed0a0d4daa442978e5f8c2efdd1a4506bbc57"
     )
 }
 
@@ -339,6 +339,7 @@ let package = Package(
             name: "HTTPQUIC",
             dependencies: [
                 "HTTPCore",
+                "HTTPConcurrency",
                 "HTTPTLS",
                 "HTTPTLSRSA",
                 "HTTPTransport",

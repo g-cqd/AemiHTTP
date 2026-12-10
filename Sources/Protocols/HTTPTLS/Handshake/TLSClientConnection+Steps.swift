@@ -165,7 +165,7 @@ extension TLSClientConnection {
     }
 
     /// Wipes every ephemeral private key held in `offeredKeys` via `AemiKernels.secureZero`.
-    private mutating func wipeOfferedKeys() {
+    mutating func wipeOfferedKeys() {
         for group in offeredKeys.keys {
             if var key = offeredKeys.removeValue(forKey: group) {
                 AemiKernels.secureZero(&key)

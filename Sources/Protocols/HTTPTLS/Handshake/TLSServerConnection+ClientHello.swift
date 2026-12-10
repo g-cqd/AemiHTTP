@@ -1,3 +1,6 @@
+internal import AemiKernels
+internal import Crypto
+
 //
 //  TLSServerConnection+ClientHello.swift
 //  HTTPTLS
@@ -7,8 +10,6 @@
 //  HelloRetryRequest round (at most once), and the retry-contract checks of §4.1.2. PSK
 //  resumption is +Resumption's; the flight that answers is +Flight's.
 //
-
-internal import Crypto
 
 extension TLSServerConnection {
     /// A ClientHello that passed every §4.1.2/§4.2 gate and has a usable key share — what
@@ -202,7 +203,7 @@ extension TLSServerConnection {
             guard let echoed = hello.cookie else {
                 throw .missingExtension(.cookie)  // §4.2.2: "MUST copy ... to the new hello"
             }
-            guard echoed == sentCookie else {
+            guard AemiKernels.constantTimeEqual(echoed, sentCookie) else {
                 throw .illegalParameter("cookie")
             }
         }

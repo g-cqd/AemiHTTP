@@ -66,7 +66,11 @@ public struct CSRFMiddleware: HTTPMiddleware {
         // its host[:port] must match the request's effective authority (Host / :authority).
         if let origin = request.headerFields[.origin] {
             guard let authority = request.effectiveAuthority,
-                Self.originMatchesAuthority(origin: origin, authority: authority)
+                Self.originMatchesAuthority(
+                    origin: origin,
+                    authority: authority,
+                    requireHTTPS: context.connection.isSecure
+                )
             else {
                 return ServerResponse(HTTPResponse(status: .forbidden))
             }
@@ -74,7 +78,11 @@ public struct CSRFMiddleware: HTTPMiddleware {
         return await next.respond(to: request, body: body, context: context)
     }
 
-    private static func originMatchesAuthority(origin: String, authority: String) -> Bool {
+    private static func originMatchesAuthority(
+        origin: String,
+        authority: String,
+        requireHTTPS: Bool
+    ) -> Bool {
         let utf8 = origin.utf8
         var cursor = utf8.startIndex
         let end = utf8.endIndex
@@ -84,6 +92,10 @@ public struct CSRFMiddleware: HTTPMiddleware {
                 if s1 < end, utf8[s1] == UInt8(ascii: "/") {
                     let s2 = utf8.index(after: s1)
                     if s2 < end, utf8[s2] == UInt8(ascii: "/") {
+                        let scheme = origin[..<cursor].lowercased()
+                        if requireHTTPS, scheme != "https" {
+                            return false
+                        }
                         let start = utf8.index(after: s2)
                         let originAuthority = origin[start...]
                         return originAuthority.lowercased() == authority.lowercased()

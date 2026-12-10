@@ -17,7 +17,7 @@ enum TLSRecordFormalLimits {
     static let keyUpdateMargin: UInt64 = 65_536
 }
 
-extension TLSServerHandshakeState {
+extension TLSServerHandshakeState: FormalAutomatonState {
     private static let allowedTransitionMasks: [UInt16] = [
         0x00D6, 0x00D4, 0x00D8, 0x00D0, 0x00E0, 0x00E0, 0x0040, 0x0080
     ]
@@ -52,7 +52,12 @@ extension TLSServerHandshakeState {
     }
 }
 
-extension TLSClientHandshakeState {
+extension TLSClientHandshakeState: FormalAutomatonState {
+    /// Whether `self` is an absorbing terminal state (`.closed`).
+    public var isTerminal: Bool {
+        self == .closed
+    }
+
     private static let allowedTransitionMasks: [UInt16] = [
         0x0202, 0x020C, 0x0208, 0x0290, 0x0260, 0x0240, 0x0280, 0x0300, 0x0300, 0x0200
     ]

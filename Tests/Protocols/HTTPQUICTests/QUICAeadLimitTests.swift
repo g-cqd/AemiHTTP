@@ -145,4 +145,34 @@ struct QUICAeadLimitTests {
         #expect(
             TLSClientHandshakeState.expectingServerFinished.canTransition(to: .connected) == true)
     }
+
+    @Test("QUIC rolling control-frame flood budget closes with PROTOCOL_VIOLATION and redacts keys")
+    func quicControlFrameFloodBudgetEnforcesCap() throws {
+        var state = HarnessSendState(suite: .aes128GcmSha256)
+        state.transport = PortableQUICTransportState(
+            isServer: true,
+            limits: QUICTransportParameters(),
+            maxControlFramesPerInterval: 3,
+            controlFrameIntervalNanos: 1_000_000_000
+        ) { 500 }
+
+        _ = try state.applyFrames([.ping, .ping, .ping], space: .application, role: .server) { _ in
+            PortableQUICStream()
+        }
+
+        do {
+            _ = try state.applyFrames([.ping], space: .application, role: .server) { _ in
+                PortableQUICStream()
+            }
+            Issue.record("expected PROTOCOL_VIOLATION on QUIC control-frame flood")
+        }
+        catch QUICProtocolError.transport(let code, _) {
+            #expect(code == .protocolViolation)
+        }
+
+        #expect(String(describing: state.initialSend).contains("redacted"))
+        #expect(TLSServerHandshakeState.closed.isTerminal)
+        #expect(TLSClientHandshakeState.closed.isTerminal)
+        #expect(!TLSClientHandshakeState.connected.isTerminal)
+    }
 }

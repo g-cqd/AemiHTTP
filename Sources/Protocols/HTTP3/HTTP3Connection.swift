@@ -230,14 +230,10 @@ public struct HTTP3Connection {
     var streamPriorities: [QUICStreamID: HTTPPriority] = [:]
     /// The injected monotonic clock the reset rolling window is measured against (RFC 9114 §8.1).
     let now: MonotonicNowProvider
-    /// The rolling window the reset budget decays over (`limits.streamResetInterval`).
-    var budgetWindow: RollingWindow
-    /// Stream resets charged in the current window — peer RESET_STREAM and engine-emitted alike, so
-    /// neither Rapid Reset (CVE-2023-44487) nor MadeYouReset (CVE-2025-8671) can bypass the cap.
-    var streamResetCount = 0
-    /// Cheap control-stream frames charged in the current window (repeated GOAWAY, MAX_PUSH_ID,
-    /// CANCEL_PUSH, and unknown/GREASE frames) — mirrors HTTP/2's `chargeControlFrame()` defense.
-    var controlFrameCount = 0
+    /// Rolling-window abuse budget for stream resets (Rapid Reset / MadeYouReset, RFC 9114 §8.1).
+    var streamResetBudget: RollingRateBudget
+    /// Rolling-window flood budget for cheap control-stream frames.
+    var controlFrameBudget: RollingRateBudget
 
     /// The dynamic QPACK table capacity advertised when the caller does not pin one (RFC 9204 §3.2.3) —
     /// a modest default that lets a peer encoder compress requests without unbounded decoder memory.
@@ -304,8 +300,17 @@ public struct HTTP3Connection {
             maxDataFrameSize: max(limits.maxBodySize, limits.effectiveWebSocketMessageSize)
         )
         self.now = now
-        self.budgetWindow = RollingWindow(
-            start: now(), interval: limits.streamResetInterval.monotonicNanoseconds
+        let startTime = now()
+        let interval = limits.streamResetInterval.monotonicNanoseconds
+        self.streamResetBudget = RollingRateBudget(
+            limit: limits.maxStreamResetsPerInterval,
+            interval: interval,
+            start: startTime
+        )
+        self.controlFrameBudget = RollingRateBudget(
+            limit: limits.maxControlFramesPerInterval,
+            interval: interval,
+            start: startTime
         )
         // RFC 9114 §6.2.1 — the control stream opens with its type byte (0x00) then the SETTINGS frame;
         // §4.2 / RFC 9204 §4.2 — the QPACK encoder (0x02) and decoder (0x03) streams open with just
@@ -378,7 +383,7 @@ public struct HTTP3Connection {
             trackedStreams: streams.count,
             blockedSections: streams.blockedSectionCount,
             bufferedRequestBodyBytes: streams.totalBufferedBody,
-            chargedStreamResets: streamResetCount
+            chargedStreamResets: streamResetBudget.count
         )
     }
 
@@ -436,9 +441,7 @@ public struct HTTP3Connection {
     /// engine-emitted resets too mirrors the HTTP/2 abuse budget — so neither Rapid Reset
     /// (CVE-2023-44487) nor MadeYouReset (CVE-2025-8671) can bypass it.
     mutating func chargeStreamReset() {
-        decayBudgetsIfElapsed()
-        streamResetCount += 1
-        if streamResetCount > limits.maxStreamResetsPerInterval {
+        if !streamResetBudget.charge(at: now()) {
             actions.append(.closeConnection(errorCode: HTTP3ErrorCode.h3ExcessiveLoad.rawValue))
         }
     }
@@ -446,19 +449,9 @@ public struct HTTP3Connection {
     /// Charges one cheap control-stream frame (GOAWAY, CANCEL_PUSH, MAX_PUSH_ID, or unknown/GREASE
     /// frame) against the rolling flood budget, tripping `H3_EXCESSIVE_LOAD` past the cap.
     mutating func chargeControlFrame() throws(HTTP3Error) {
-        decayBudgetsIfElapsed()
-        controlFrameCount += 1
-        guard controlFrameCount <= limits.maxControlFramesPerInterval else {
+        guard controlFrameBudget.charge(at: now()) else {
             throw .connection(.h3ExcessiveLoad, "excessive control-stream frames")
         }
-    }
-
-    private mutating func decayBudgetsIfElapsed() {
-        guard budgetWindow.rolledOver(at: now()) else {
-            return
-        }
-        streamResetCount = 0
-        controlFrameCount = 0
     }
 
     /// Dispatches buffered stream bytes to the handler for the stream's classified kind.

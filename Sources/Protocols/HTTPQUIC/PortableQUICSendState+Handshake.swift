@@ -1,4 +1,5 @@
 public import Crypto
+internal import HTTPConcurrency
 public import HTTPTLS
 
 //
@@ -208,6 +209,37 @@ extension PortableQUICSendState {
             )
         }
         return activeProtector
+    }
+
+    /// Applies control/path/server-only frames while charging the RFC 9000 §21.4 flood budget.
+    mutating func applyControlFrame(
+        _ frame: QUICFrame,
+        role: QUICEndpointRole,
+        batch: inout PortableQUICFrameBatch
+    ) throws(QUICProtocolError) {
+        switch frame {
+            case .ping, .newConnectionID, .retireConnectionID:
+                try chargeControlFrameFloodBudget()
+            case .pathChallenge(let payload):
+                try chargeControlFrameFloodBudget()
+                batch.pathChallenges.append(payload)
+            case .newToken, .handshakeDone:
+                try chargeControlFrameFloodBudget()
+                try applyServerOnlyFrame(frame, role: role)
+            default:
+                break
+        }
+    }
+
+    /// Charges one cheap QUIC control frame against the rolling flood budget (RFC 9000 §21.4 /
+    /// §21.11), closing with `PROTOCOL_VIOLATION` when a peer floods control frames.
+    mutating func chargeControlFrameFloodBudget() throws(QUICProtocolError) {
+        guard transport.controlFrameBudget.charge(at: transport.clock()) else {
+            throw .transport(
+                .protocolViolation,
+                "excessive QUIC control-plane frames (RFC 9000 §21.4)"
+            )
+        }
     }
 
     /// Records `count` failed 1-RTT AEAD packet authentication attempts and closes the connection

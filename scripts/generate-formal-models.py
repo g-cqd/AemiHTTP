@@ -66,7 +66,7 @@ enum TLSRecordFormalLimits {{
     static let keyUpdateMargin: UInt64 = {swift_int(rec["keyUpdateMargin"])}
 }}
 
-extension TLSServerHandshakeState {{
+extension TLSServerHandshakeState: FormalAutomatonState {{
     private static let allowedTransitionMasks: [UInt16] = [
         {srv_masks}
     ]
@@ -86,7 +86,12 @@ extension TLSServerHandshakeState {{
     }}
 }}
 
-extension TLSClientHandshakeState {{
+extension TLSClientHandshakeState: FormalAutomatonState {{
+    /// Whether `self` is an absorbing terminal state (`.closed`).
+    public var isTerminal: Bool {{
+        self == .closed
+    }}
+
     private static let allowedTransitionMasks: [UInt16] = [
         {cli_masks}
     ]

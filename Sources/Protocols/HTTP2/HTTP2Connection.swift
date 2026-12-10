@@ -168,7 +168,8 @@ public struct HTTP2Connection {
     private var closedStreamOrder = RingQueue<HTTP2StreamID>()
     // The abuse-budget state below is internal (not private) so the charge/decay helpers can live in
     // HTTP2Connection+AbuseBudget.swift.
-    var activeStreamResets = 0
+    /// Rolling-window budget for stream resets (Rapid Reset / MadeYouReset, RFC 9113).
+    var streamResetBudget: RollingRateBudget
     /// Monotonic clock and rolling-window start for the abuse budgets (Rapid-Reset / MadeYouReset
     /// rate limiting, RFC 9113).
     ///
@@ -235,8 +236,13 @@ public struct HTTP2Connection {
         )
         self.frameDecoder = HTTP2FrameDecoder(maxFrameSize: advertised.maxFrameSize)
         self.now = now
-        self.budgetWindow = RollingWindow(
-            start: now(), interval: limits.streamResetInterval.monotonicNanoseconds
+        let startTime = now()
+        let interval = limits.streamResetInterval.monotonicNanoseconds
+        self.budgetWindow = RollingWindow(start: startTime, interval: interval)
+        self.streamResetBudget = RollingRateBudget(
+            limit: limits.maxStreamResetsPerInterval,
+            interval: interval,
+            start: startTime
         )
         writer.writeFrame(.settings, payload: advertised.encodePayload())
         // RFC 9113 §6.9.2: the CONNECTION receive window's initial value is fixed at 65,535 and

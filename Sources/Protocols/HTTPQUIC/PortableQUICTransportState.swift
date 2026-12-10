@@ -1,3 +1,4 @@
+public import HTTPConcurrency
 public import HTTPCore
 
 //
@@ -52,11 +53,36 @@ public final class PortableQUICTransportState {
     public var applicationPacketsEncrypted: UInt64 = 0
     /// Connection-lifetime count of packets that failed AEAD authentication (RFC 9001 §6.6).
     public var failedDecryptions: UInt64 = 0
+    /// Rolling-window flood budget for cheap QUIC control frames (`PING`, `PATH_CHALLENGE`,
+    /// `NEW_CONNECTION_ID`, `RETIRE_CONNECTION_ID`, `NEW_TOKEN`; RFC 9000 §21.4 / §21.11).
+    public var controlFrameBudget: RollingRateBudget
+    /// Monotonic clock driving ``controlFrameBudget`` rollover (injectable for deterministic tests).
+    public let clock: MonotonicNowProvider
     /// Stream admission, flow-control credit and stream lifetime.
     public var ledger: QUICStreamLedger
 
+    /// Default per-second rolling cap for cheap QUIC control frames before closing with
+    /// `PROTOCOL_VIOLATION` (RFC 9000 §21.4 / §21.11).
+    public static let defaultControlFramesPerInterval = 1_000
+    /// Default rolling interval (`1` second in nanoseconds).
+    public static let defaultControlFrameIntervalNanos: MonotonicNanoseconds = 1_000_000_000
+
     /// Creates the state of a connection that advertised `limits`, as client or server.
-    public init(isServer: Bool, limits: QUICTransportParameters) {
+    public init(
+        isServer: Bool,
+        limits: QUICTransportParameters,
+        maxControlFramesPerInterval: Int = PortableQUICTransportState
+            .defaultControlFramesPerInterval,
+        controlFrameIntervalNanos: MonotonicNanoseconds = PortableQUICTransportState
+            .defaultControlFrameIntervalNanos,
+        now: @escaping MonotonicNowProvider = LiveClock.monotonicNanoseconds
+    ) {
+        self.clock = now
+        self.controlFrameBudget = RollingRateBudget(
+            limit: maxControlFramesPerInterval,
+            interval: controlFrameIntervalNanos,
+            start: now()
+        )
         ledger = QUICStreamLedger(isServer: isServer, limits: limits)
     }
 

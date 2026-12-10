@@ -72,6 +72,7 @@ public struct TLSClientConnection: Sendable {
     /// Transitions cleanly to `.closed` from any state (terminal absorption).
     /// @fc:proof establishes smt2:tls13_client_handshake!term_ok
     mutating func markClosed() {
+        wipeOfferedKeys()
         state = .closed
     }
     /// Negotiated handshake parameters once `.connected`.

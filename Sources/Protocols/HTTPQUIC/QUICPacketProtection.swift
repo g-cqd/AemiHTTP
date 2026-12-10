@@ -16,7 +16,14 @@ public import HTTPTLS
 internal import struct Foundation.Data
 
 /// One direction's RFC 9001 §5 packet + header protection keys (`quic key`, `quic iv`, `quic hp`).
-public struct QUICPacketProtection: Sendable {
+public struct QUICPacketProtection: Sendable, CustomStringConvertible, CustomDebugStringConvertible
+{
+    /// Redacted textual description (never exposes QUIC packet/header protection keys or IVs).
+    public var description: String { "<QUICPacketProtection(\(suite)) redacted>" }
+
+    /// Redacted debug description.
+    public var debugDescription: String { description }
+
     /// Pre-expanded AEAD and header-protection key schedules for one QUIC key phase.
     private enum AEADSchedule: Sendable {
         case aesGCM(aead: AESGCM.Key, hp: AESGCM.Key)
@@ -98,14 +105,26 @@ public struct QUICPacketProtection: Sendable {
 
     /// Negotiated TLS 1.3 cipher suite.
     public let suite: TLSCipherSuite
-    /// Raw AEAD packet protection key bytes (`quic key`).
-    public let keyBytes: [UInt8]
-    /// Raw AEAD packet protection IV bytes (`quic iv`).
-    public let ivBytes: [UInt8]
-    /// Raw header protection key bytes (`quic hp`).
-    public let hpBytes: [UInt8]
+    private let keyBox: SecretBox
+    private let ivSequencer: XORNonceSequencer?
+    private let hpBox: SecretBox
     private let trafficSecret: SymmetricKey
     private let schedule: AEADSchedule?
+
+    /// Raw AEAD packet protection key bytes (`quic key`), copied on demand from locked `SecretBox`.
+    public var keyBytes: [UInt8] { Self.copyBox(keyBox) }
+    /// Raw AEAD packet protection IV bytes (`quic iv`), derived at sequence 0 from `XORNonceSequencer`.
+    public var ivBytes: [UInt8] { ivSequencer?.deriveNonce(for: 0) ?? [] }
+    /// Raw header protection key bytes (`quic hp`), copied on demand from locked `SecretBox`.
+    public var hpBytes: [UInt8] { Self.copyBox(hpBox) }
+
+    private static func copyBox(_ box: SecretBox) -> [UInt8] {
+        box.withSpan { span in
+            var out = [UInt8](repeating: 0, count: span.count)
+            for i in 0 ..< span.count { out[i] = span[i] }
+            return out
+        }
+    }
 
     /// Derives `quic key`, `quic iv`, and `quic hp` from a TLS 1.3 traffic secret (RFC 9001 §5.1).
     public init(suite: TLSCipherSuite, trafficSecret: SymmetricKey) {
@@ -119,29 +138,32 @@ public struct QUICPacketProtection: Sendable {
         let hp = suite.hash.expandLabel(
             trafficSecret, label: "quic hp", context: [], length: keyLen
         )
-        let kBytes = unsafe k.withUnsafeBytes { unsafe Array($0) }
-        let iBytes = unsafe iv.withUnsafeBytes { unsafe Array($0) }
-        let hBytes = unsafe hp.withUnsafeBytes { unsafe Array($0) }
+        var kBytes = unsafe k.withUnsafeBytes { unsafe Array($0) }
+        var iBytes = unsafe iv.withUnsafeBytes { unsafe Array($0) }
+        var hBytes = unsafe hp.withUnsafeBytes { unsafe Array($0) }
         self.trafficSecret = trafficSecret
-        self.keyBytes = kBytes
-        self.ivBytes = iBytes
-        self.hpBytes = hBytes
         self.schedule = AEADSchedule.make(suite: suite, keyBytes: kBytes, hpBytes: hBytes)
+        self.keyBox = SecretBox(taking: &kBytes)
+        self.ivSequencer = try? XORNonceSequencer(
+            takingIV: &iBytes,
+            sequenceLimit: Self.maxPacketNumber
+        )
+        self.hpBox = SecretBox(taking: &hBytes)
     }
 
     private init(
         suite: TLSCipherSuite,
         trafficSecret: SymmetricKey,
-        keyBytes: [UInt8],
-        ivBytes: [UInt8],
-        hpBytes: [UInt8],
+        keyBox: SecretBox,
+        ivSequencer: XORNonceSequencer?,
+        hpBox: SecretBox,
         schedule: AEADSchedule?
     ) {
         self.suite = suite
         self.trafficSecret = trafficSecret
-        self.keyBytes = keyBytes
-        self.ivBytes = ivBytes
-        self.hpBytes = hpBytes
+        self.keyBox = keyBox
+        self.ivSequencer = ivSequencer
+        self.hpBox = hpBox
         self.schedule = schedule
     }
 
@@ -160,17 +182,20 @@ public struct QUICPacketProtection: Sendable {
         let nextIV = suite.hash.expandLabel(
             nextSecret, label: "quic iv", context: [], length: suite.ivLength
         )
-        let nextKeyBytes = unsafe nextKey.withUnsafeBytes { unsafe Array($0) }
-        let nextIVBytes = unsafe nextIV.withUnsafeBytes { unsafe Array($0) }
+        var nextKeyBytes = unsafe nextKey.withUnsafeBytes { unsafe Array($0) }
+        var nextIVBytes = unsafe nextIV.withUnsafeBytes { unsafe Array($0) }
         let nextSchedule =
             schedule?.withUpdatedAEADKey(keyBytes: nextKeyBytes)
             ?? AEADSchedule.make(suite: suite, keyBytes: nextKeyBytes, hpBytes: hpBytes)
         return Self(
             suite: suite,
             trafficSecret: nextSecret,
-            keyBytes: nextKeyBytes,
-            ivBytes: nextIVBytes,
-            hpBytes: hpBytes,
+            keyBox: SecretBox(taking: &nextKeyBytes),
+            ivSequencer: try? XORNonceSequencer(
+                takingIV: &nextIVBytes,
+                sequenceLimit: Self.maxPacketNumber
+            ),
+            hpBox: hpBox,
             schedule: nextSchedule
         )
     }
@@ -255,12 +280,7 @@ public struct QUICPacketProtection: Sendable {
 
     /// Computes the 12-byte packet nonce `iv XOR packetNumber` (RFC 9001 §5.3).
     private func nonce(for packetNumber: UInt64) -> [UInt8] {
-        var n = ivBytes
-        let count = n.count
-        for i in 0 ..< 8 {
-            n[count - 1 - i] ^= UInt8(truncatingIfNeeded: packetNumber >> (i * 8))
-        }
-        return n
+        ivSequencer?.deriveNonce(for: packetNumber) ?? [UInt8](repeating: 0, count: 12)
     }
 
     /// AEAD-encrypts `plaintext` with `header` as AAD, returning `ciphertext || 16-byte tag` (RFC 9001 §5.3).

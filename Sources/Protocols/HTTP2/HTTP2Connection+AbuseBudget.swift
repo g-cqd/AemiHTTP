@@ -31,9 +31,7 @@ extension HTTP2Connection {
     /// engine emitted one for a stream-scoped violation — tripping ENHANCE_YOUR_CALM past the cap
     /// (Rapid Reset CVE-2023-44487 / MadeYouReset CVE-2025-8671).
     mutating func chargeStreamReset() throws(HTTP2Error) {
-        decayBudgetsIfElapsed()
-        activeStreamResets += 1
-        guard activeStreamResets <= limits.maxStreamResetsPerInterval else {
+        guard streamResetBudget.charge(at: now()) else {
             throw .connection(
                 .enhanceYourCalm,
                 "excessive stream resets (Rapid Reset / MadeYouReset)"
@@ -41,14 +39,11 @@ extension HTTP2Connection {
         }
     }
 
-    /// Resets the abuse budgets once the rolling window has elapsed, so each cap is a rate over
-    /// `streamResetInterval` rather than a monotonic per-connection total — fixing both the long-window
-    /// bypass and the false positive on a legitimately long-lived connection.
+    /// Resets the control-frame budget once the rolling window has elapsed.
     private mutating func decayBudgetsIfElapsed() {
         guard budgetWindow.rolledOver(at: now()) else {
             return
         }
-        activeStreamResets = 0
         controlFrameBudget = 0
     }
 }

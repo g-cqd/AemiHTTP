@@ -1,3 +1,5 @@
+internal import AemiKernels
+
 //
 //  ContentDigest.swift
 //  HTTPCore
@@ -144,15 +146,8 @@ public enum ContentDigest {
         return best?.algorithm
     }
 
-    /// Constant-time byte comparison for digest verification (prevents timing side-channels).
+    /// Constant-time byte comparison for digest verification (delegates to `CAemiKernels/adf_ct_memeq`).
     public static func constantTimeEqual(_ lhs: [UInt8], _ rhs: [UInt8]) -> Bool {
-        guard lhs.count == rhs.count else {
-            return false
-        }
-        var diff: UInt8 = 0
-        for i in lhs.indices {
-            diff |= lhs[i] ^ rhs[i]
-        }
-        return diff == 0
+        AemiKernels.constantTimeEqual(lhs, rhs)
     }
 }

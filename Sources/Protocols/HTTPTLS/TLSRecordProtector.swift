@@ -22,7 +22,15 @@ internal import AemiKernels
 public import Crypto
 
 /// One direction's §5.2 record protection: seal/open, §5.3 nonces, §5.5 limits, §7.2 ratchet.
-public struct TLSRecordProtector: Sendable {
+public struct TLSRecordProtector: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    /// Redacted textual description (never exposes traffic secrets or IVs).
+    public var description: String {
+        "<TLSRecordProtector(\(suite)) gen=\(generation) seq=\(sequenceNumber)>"
+    }
+
+    /// Redacted debug description.
+    public var debugDescription: String { description }
+
     /// Pre-expanded AEAD key schedule for one TLS 1.3 traffic epoch.
     private enum AEADKey: Sendable {
         case aesGCM(AESGCM.Key)
@@ -49,6 +57,8 @@ public struct TLSRecordProtector: Sendable {
     private var trafficSecret: SymmetricKey
     /// The §7.3 key/IV pair derived from ``trafficSecret``.
     private var keys: TLSTrafficKeys
+    /// Shared RFC 8446 §5.3 XOR nonce deriver holding an auto-zeroizing IV.
+    private var nonceSequencer: XORNonceSequencer?
     /// Pre-expanded `AemiAEAD` key schedule for the current traffic epoch.
     private var aeadKey: AEADKey?
     /// The reused 12-octet §5.3 nonce buffer (`write_iv XOR sequence`, rebuilt per record).
@@ -74,6 +84,12 @@ public struct TLSRecordProtector: Sendable {
         self.trafficSecret = trafficSecret
         let derived = TLSTrafficKeys(suite: suite, trafficSecret: trafficSecret)
         keys = derived
+        var ivCopy = derived.ivBytes
+        nonceSequencer = try? XORNonceSequencer(
+            takingIV: &ivCopy,
+            sequenceLimit: suite.protectionSoftLimit,
+            rotationMargin: Self.keyUpdateMargin
+        )
         var rawKeyBytes = unsafe derived.key.withUnsafeBytes { unsafe Array($0) }
         defer { AemiKernels.secureZero(&rawKeyBytes) }
         aeadKey = AEADKey.make(suite: suite, keyBytes: rawKeyBytes)
@@ -98,6 +114,12 @@ public struct TLSRecordProtector: Sendable {
     public mutating func ratchet() {
         trafficSecret = TLSKeySchedule.nextTrafficSecret(after: trafficSecret, hash: suite.hash)
         keys = TLSTrafficKeys(suite: suite, trafficSecret: trafficSecret)
+        var ivCopy = keys.ivBytes
+        nonceSequencer = try? XORNonceSequencer(
+            takingIV: &ivCopy,
+            sequenceLimit: suite.protectionSoftLimit,
+            rotationMargin: Self.keyUpdateMargin
+        )
         var rawKeyBytes = unsafe keys.key.withUnsafeBytes { unsafe Array($0) }
         defer { AemiKernels.secureZero(&rawKeyBytes) }
         aeadKey = AEADKey.make(suite: suite, keyBytes: rawKeyBytes)
@@ -234,15 +256,8 @@ public struct TLSRecordProtector: Sendable {
         return (innerType, Array(innerScratch[0 ..< typeIndex]))
     }
 
-    /// §5.3: `nonce = write_iv XOR (0-padded big-endian sequence)`, built into fixed scratch.
+    /// §5.3: `nonce = write_iv XOR (0-padded big-endian sequence)`, delegated to `XORNonceSequencer`.
     private mutating func buildNonce() {
-        let ivOffset = suite.ivLength - 8
-        for index in 0 ..< suite.ivLength {
-            nonceScratch[index] = keys.ivBytes[index]
-        }
-        for index in 0 ..< 8 {
-            let shift = UInt64(56 - index * 8)
-            nonceScratch[ivOffset + index] ^= UInt8(truncatingIfNeeded: sequenceNumber >> shift)
-        }
+        nonceSequencer?.deriveNonce(for: sequenceNumber, into: &nonceScratch)
     }
 }

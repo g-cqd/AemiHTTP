@@ -13,7 +13,7 @@
     "TLSClientConnection.advanceFromCertificateVerify(consuming:)|smt2:tls13_client_handshake!s5" : "586b0a7a4ae1b1dbaed3f25c874e8e5ce5485d8679f98e90f7871673cebd8abd",
     "TLSClientConnection.advanceState(to:)|smt2:tls13_client_handshake!allowed_edge" : "8f4c14b3dadf44ddb646f32d819dab8c21e45370d13a7dbc67e150924db43d47",
     "TLSClientConnection.advanceToConnected(consuming:)|smt2:tls13_client_handshake!s6" : "e8fb00ab2958894605984021f1f7cb23a0393a2fdee435728336984c8293dc2f",
-    "TLSClientConnection.markClosed()|smt2:tls13_client_handshake!term_ok" : "e142c5c45491a9a51b415c7a82976b1e15ed797dacc02271c15e1ec4597ad15d",
+    "TLSClientConnection.markClosed()|smt2:tls13_client_handshake!term_ok" : "4893984c79864e7101d83506cc7dc8bd89d8304e6ebfef25bc6a8c8afd510460",
     "TLSClientHandshakeState.canTransition(to:)|smt2:tls13_client_handshake" : "00830e8f0a849750e0babaffcc16be2a52e89fc5c7ebf139b0953fd1ce7115a3",
     "TLSRecordProtector.keyUpdateMargin|smt2:tls13_record_nonce_limits!margin" : "828424686cdd0ad66ab6b99160dcab1d085f859f2a6a0cade49d97c2e087e94e",
     "TLSRecordProtector.needsKeyUpdate|smt2:tls13_record_nonce_limits!margin_ok" : "603911e9843a420a1fbaef700e05ae85cf4a66cc0f68619e499733fa32128165",
