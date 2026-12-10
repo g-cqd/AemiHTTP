@@ -267,21 +267,17 @@ struct Phase4bMiddlewareTests {
         "CSRFMiddleware rejects http:// Origin on secure TLS connection when Sec-Fetch-Site is absent"
     )
     func csrfRejectsSchemeDowngradeOnSecureConnection() async {
-        let middleware = CSRFMiddleware()
+        let app = ClosureResponder { _, _, _ in
+            ServerResponse(HTTPResponse(status: .ok))
+        }
+        .wrapped(by: CSRFMiddleware())
+
         var fields = HTTPFields()
         _ = fields.append("example.com", for: .host)
         _ = fields.append("http://example.com", for: .origin)
         let req = HTTPRequest(method: .post, path: "/transfer", headerFields: fields)
-        let secureContext = RequestContext(
-            connection: .init(isSecure: true),
-            peer: nil
-        )
-        let res = await middleware.respond(
-            to: req,
-            body: RequestBody(bytes: []),
-            context: secureContext,
-            next: ClosureResponder { _, _, _ in ServerResponse(HTTPResponse(status: .ok)) }
-        )
+        let secureContext = RequestContext(connection: .init(isSecure: true))
+        let res = await app.respond(to: req, body: .buffered([]), context: secureContext)
         #expect(res.head.status == .forbidden)
     }
 }
