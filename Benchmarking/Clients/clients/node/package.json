@@ -2,5 +2,5 @@
   "name": "undici-bench",
   "private": true,
   "description": "undici (Node's fetch) under the client benchmark's contract",
-  "dependencies": { "undici": "7.16.0" }
+  "dependencies": { "undici": "7.30.1" }
 }

@@ -87,7 +87,7 @@ SERVERS=ours SCENARIOS="json echo" OURS_JSON=adjson      ./run.sh
 
 The main `HTTP` package is deliberately **SwiftNIO-free, Apple-only, near-zero-dependency** (its
 first-party `HTTPRequest`/`HTTPResponse`/`HTTPFields` exist precisely to avoid pulling in anything).
-AemiJSON brings `Aemi`/`ADFCore` + `OrderedCollections` (and resolves, though doesn't compile,
+AemiJSON brings `Aemi`/`AemiKernel` + `OrderedCollections` (and resolves, though doesn't compile,
 swift-syntax). That's fine for an *application/bench* target that opts in, but it would violate the
 core library's dependency policy. So the right home for an AemiJSON dependency is the **consumer layer**
 (an app, or this bench) — not `HTTPCore`/`HTTPServer`. The library should keep returning `[UInt8]` and
