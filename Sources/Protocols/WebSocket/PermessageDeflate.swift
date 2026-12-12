@@ -22,28 +22,29 @@ final class PermessageDeflate {
         private static let deflators = Mutex<[Deflator]>([])
         private static let inflators = Mutex<[Inflator]>([])
 
-        static func withDeflator<R>(_ body: (inout Deflator) -> R) -> R {
-            var codec = deflators.withLock { pool in
-                pool.isEmpty ? Deflator() : pool.removeLast()
+        private static func borrow<Codec: Sendable, R>(
+            from storage: borrowing Mutex<[Codec]>,
+            make: () -> Codec,
+            reset: (inout Codec) -> Void,
+            _ body: (inout Codec) -> R
+        ) -> R {
+            var codec = storage.withLock { pool in
+                pool.isEmpty ? make() : pool.removeLast()
             }
-            codec.reset()
+            reset(&codec)
             let result = body(&codec)
-            deflators.withLock { pool in
+            storage.withLock { pool in
                 if pool.count < maxPooled { pool.append(codec) }
             }
             return result
         }
 
+        static func withDeflator<R>(_ body: (inout Deflator) -> R) -> R {
+            borrow(from: deflators, make: { Deflator() }, reset: { $0.reset() }, body)
+        }
+
         static func withInflator<R>(_ body: (inout Inflator) -> R) -> R {
-            var codec = inflators.withLock { pool in
-                pool.isEmpty ? Inflator() : pool.removeLast()
-            }
-            codec.reset()
-            let result = body(&codec)
-            inflators.withLock { pool in
-                if pool.count < maxPooled { pool.append(codec) }
-            }
-            return result
+            borrow(from: inflators, make: { Inflator() }, reset: { $0.reset() }, body)
         }
     }
 

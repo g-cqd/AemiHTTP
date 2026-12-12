@@ -12,11 +12,22 @@ public import HTTPCore
 
 /// A ``WebSocketHandler`` backed by closures.
 public struct ClosureWebSocketHandler: WebSocketHandler {
-    private let upgrade: @Sendable (SanitizedRequest) -> Bool
-    private let originAllowed: @Sendable (String?) -> Bool
-    private let openHandler: (@Sendable () async -> [WebSocketAction])?
-    private let closeHandler: (@Sendable () async -> Void)?
-    private let onEvent: @Sendable (WebSocketConnection.Event) async -> [WebSocketAction]
+    /// Predicate deciding whether a sanitized HTTP request may upgrade to WebSocket.
+    public typealias UpgradePredicate = @Sendable (SanitizedRequest) -> Bool
+    /// Predicate deciding whether a browser `Origin` header is permitted (RFC 6455 §10.2).
+    public typealias OriginPredicate = @Sendable (String?) -> Bool
+    /// Lifecycle hook invoked once the upgrade completes.
+    public typealias OpenHandler = @Sendable () async -> [WebSocketAction]
+    /// Lifecycle hook invoked once when the connection closes.
+    public typealias CloseHandler = @Sendable () async -> Void
+    /// Per-event callback returning frames to emit.
+    public typealias EventHandler = @Sendable (WebSocketConnection.Event) async -> [WebSocketAction]
+
+    private let upgrade: UpgradePredicate
+    private let originAllowed: OriginPredicate
+    private let openHandler: OpenHandler?
+    private let closeHandler: CloseHandler?
+    private let onEvent: EventHandler
 
     /// Creates a handler from an optional upgrade predicate, an optional `Origin` allowlist predicate
     /// (defaults to the secure ``WebSocketHandler`` policy — admit only a no-`Origin` non-browser
@@ -26,11 +37,11 @@ public struct ClosureWebSocketHandler: WebSocketHandler {
     /// The upgrade predicate is handed a ``SanitizedRequest``: it is an authorization decision, so the
     /// fields it reads must be ones a client could not have supplied (audit R5-SEC1).
     public init(
-        shouldUpgrade: @escaping @Sendable (SanitizedRequest) -> Bool = { _ in true },
-        isOriginAllowed: @escaping @Sendable (String?) -> Bool = { $0 == nil },
-        onOpen: (@Sendable () async -> [WebSocketAction])? = nil,
-        onClose: (@Sendable () async -> Void)? = nil,
-        handle: @escaping @Sendable (WebSocketConnection.Event) async -> [WebSocketAction]
+        shouldUpgrade: @escaping UpgradePredicate = { _ in true },
+        isOriginAllowed: @escaping OriginPredicate = { $0 == nil },
+        onOpen: OpenHandler? = nil,
+        onClose: CloseHandler? = nil,
+        handle: @escaping EventHandler
     ) {
         self.upgrade = shouldUpgrade
         self.originAllowed = isOriginAllowed

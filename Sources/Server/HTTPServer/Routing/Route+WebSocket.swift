@@ -30,29 +30,33 @@ extension Route {
     }
 
     /// A WebSocket route at `pattern` built from closures — a convenience over ``webSocket(_:handler:)``
-    /// that wraps a ``ClosureWebSocketHandler`` (RFC 6455).
+    /// and ``webSocket(_:hub:topic:handler:)`` wrapping a ``ClosureWebSocketHandler`` (RFC 6455).
     ///
-    /// The defaults match `ClosureWebSocketHandler`: every upgrade is accepted, and the secure origin
-    /// policy admits only a no-`Origin` (non-browser) client — override `isOriginAllowed` to allowlist
-    /// trusted browser origins (RFC 6455 §10.2).
-    public static func webSocket(
+    /// Pass `hub` and `topic` to bind the route to a broadcast ``WebSocketHub``; omit them for a
+    /// standalone connection. Defaults match ``ClosureWebSocketHandler``: every upgrade is accepted,
+    /// and the secure origin policy admits only no-`Origin` clients (override `isOriginAllowed` for
+    /// trusted browser origins, RFC 6455 §10.2).
+    public static func webSocket(  // swiftlint:disable:this function_parameter_count
         _ pattern: String,
-        shouldUpgrade: @escaping @Sendable (SanitizedRequest) -> Bool = { _ in true },
-        isOriginAllowed: @escaping @Sendable (String?) -> Bool = { $0 == nil },
-        onOpen: (@Sendable () async -> [WebSocketAction])? = nil,
-        onClose: (@Sendable () async -> Void)? = nil,
-        handle: @escaping @Sendable (WebSocketConnection.Event) async -> [WebSocketAction]
+        hub: WebSocketHub? = nil,
+        topic: String? = nil,
+        shouldUpgrade: @escaping ClosureWebSocketHandler.UpgradePredicate = { _ in true },
+        isOriginAllowed: @escaping ClosureWebSocketHandler.OriginPredicate = { $0 == nil },
+        onOpen: ClosureWebSocketHandler.OpenHandler? = nil,
+        onClose: ClosureWebSocketHandler.CloseHandler? = nil,
+        handle: @escaping ClosureWebSocketHandler.EventHandler
     ) -> Self {
-        webSocket(
-            pattern,
-            handler: ClosureWebSocketHandler(
-                shouldUpgrade: shouldUpgrade,
-                isOriginAllowed: isOriginAllowed,
-                onOpen: onOpen,
-                onClose: onClose,
-                handle: handle
-            )
+        let handler = ClosureWebSocketHandler(
+            shouldUpgrade: shouldUpgrade,
+            isOriginAllowed: isOriginAllowed,
+            onOpen: onOpen,
+            onClose: onClose,
+            handle: handle
         )
+        if let hub, let topic {
+            return webSocket(pattern, hub: hub, topic: topic, handler: handler)
+        }
+        return webSocket(pattern, handler: handler)
     }
 
     /// A WebSocket route at `pattern` bound to a broadcast `hub` (Phase 2.7).
@@ -71,35 +75,6 @@ extension Route {
             webSocketHandler: handler,
             webSocketHub: hub,
             webSocketTopic: topic
-        )
-    }
-
-    /// A hub-backed WebSocket route built from closures — a convenience over
-    /// ``webSocket(_:hub:topic:handler:)`` wrapping a ``ClosureWebSocketHandler`` (Phase 2.7).
-    ///
-    /// The `handle` closure typically publishes to the hub (`hub.publish(…, to: topic)`) and returns
-    /// `[]`.
-    public static func webSocket(  // swiftlint:disable:this function_parameter_count
-        _ pattern: String,
-        hub: WebSocketHub,
-        topic: String,
-        shouldUpgrade: @escaping @Sendable (SanitizedRequest) -> Bool = { _ in true },
-        isOriginAllowed: @escaping @Sendable (String?) -> Bool = { $0 == nil },
-        onOpen: (@Sendable () async -> [WebSocketAction])? = nil,
-        onClose: (@Sendable () async -> Void)? = nil,
-        handle: @escaping @Sendable (WebSocketConnection.Event) async -> [WebSocketAction]
-    ) -> Self {
-        webSocket(
-            pattern,
-            hub: hub,
-            topic: topic,
-            handler: ClosureWebSocketHandler(
-                shouldUpgrade: shouldUpgrade,
-                isOriginAllowed: isOriginAllowed,
-                onOpen: onOpen,
-                onClose: onClose,
-                handle: handle
-            )
         )
     }
 
