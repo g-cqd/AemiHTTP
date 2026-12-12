@@ -1,11 +1,11 @@
-# Investigation — ADJSON vs Foundation for the JSON work
+# Investigation — AemiJSON vs Foundation for the JSON work
 
 **Question.** Does swapping the `/json` + `/echo` JSON work on *our* side from Foundation's
-`JSONSerialization` to the local sibling library **ADJSON** (its Foundation-free `ADJSONCore`: a
+`JSONSerialization` to the local sibling library **AemiJSON** (its Foundation-free `AemiJSONCore`: a
 single-pass tape parser + cursor re-encoder) make the Swift server faster?
 
 **Answer.** At the tiny payloads of the main matrix it's a **wash** (JSON isn't the bottleneck there).
-At **realistic payload sizes (tens of KB) ADJSON is ~1.7× faster** on `/echo` (parse + re-serialize),
+At **realistic payload sizes (tens of KB) AemiJSON is ~1.7× faster** on `/echo` (parse + re-serialize),
 with ~40% lower per-request latency — and it's *more correct*: it preserves object key order, which
 Foundation does not. Recommendation: **adopt it for the JSON-heavy paths**, behind the bench layer (not
 the core library — see Caveat).
@@ -19,7 +19,7 @@ loopback, every cell `ok=100%`.
 `/json` encodes `{"message":"Hello, World!"}`; `/echo` parses + re-emits a ~90-byte object. ours-only,
 back-to-back (controls for thermal drift).
 
-| scenario | metric | Foundation | ADJSON | Δ |
+| scenario | metric | Foundation | AemiJSON | Δ |
 |---|---|---:|---:|:--:|
 | json | ceiling rps (`-c64`) | 145,849 | 145,661 | ~0% |
 | json | per-request p50 (`-c1`) | 0.041 ms | 0.040 ms | ~0% |
@@ -38,14 +38,14 @@ arrays, nested objects) — i.e. a full parse + re-serialize per request.
 | backend | calibration | rps | p50 | vs Foundation |
 |---|---|---:|---:|:--:|
 | Foundation | per-request (`-c1`) | 1,268 | 0.785 ms | — |
-| **ADJSON** | per-request (`-c1`) | **2,090** | **0.472 ms** | **1.65× rps · −40% latency** |
+| **AemiJSON** | per-request (`-c1`) | **2,090** | **0.472 ms** | **1.65× rps · −40% latency** |
 | Foundation | ceiling (`-c64`) | 5,629 | 11.29 ms | — |
-| **ADJSON** | ceiling (`-c64`) | **9,689** | **6.42 ms** | **1.72× rps · −43% latency** |
+| **AemiJSON** | ceiling (`-c64`) | **9,689** | **6.42 ms** | **1.72× rps · −43% latency** |
 
-ADJSON's tape parser (no intermediate `NSDictionary`/`NSArray` object graph; re-encode walks the tape
+AemiJSON's tape parser (no intermediate `NSDictionary`/`NSArray` object graph; re-encode walks the tape
 straight to UTF-8 bytes) is where the ~1.7× comes from. The bigger the JSON, the wider the gap.
 
-## Correctness — ADJSON is also more faithful
+## Correctness — AemiJSON is also more faithful
 
 Both backends round-trip the 42 KB body to a **semantically-equal** document. But on key ordering they
 differ, visible on any object:
@@ -53,27 +53,27 @@ differ, visible on any object:
 ```
 sent:        {"message":"Hello, World!","numbers":[1,2,3,4,5],"flag":true,"nested":{…}}
 Foundation:  {"flag":true,"message":"Hello, World!","nested":{…},"numbers":[…]}   ← keys re-sorted
-ADJSON:      {"message":"Hello, World!","numbers":[1,2,3,4,5],"flag":true,"nested":{…}}  ← order preserved
+AemiJSON:      {"message":"Hello, World!","numbers":[1,2,3,4,5],"flag":true,"nested":{…}}  ← order preserved
 ```
 
-`JSONSerialization` round-trips through an unordered dictionary and **re-sorts keys**; ADJSON's
+`JSONSerialization` round-trips through an unordered dictionary and **re-sorts keys**; AemiJSON's
 `OrderedDictionary`-backed values **preserve insertion order** — matching the input *and* Django's
 `json` module. For an echo/proxy/pass-through endpoint, order preservation is the correct behavior.
 
 ## How it's wired ("locally only")
 
-- `ours/Package.swift` adds `.package(path: "../../../../ADJSON")` and depends on the **Foundation-free
-  `ADJSONCore`** product only (tape parse + `JSONValue` + cursor `encodedBytes`). The umbrella's
+- `ours/Package.swift` adds `.package(path: "../../../../AemiJSON")` and depends on the **Foundation-free
+  `AemiJSONCore`** product only (tape parse + `JSONValue` + cursor `encodedBytes`). The umbrella's
   Codable/Schema/macros are not pulled into the build.
-- ADJSON resolves its own **ADFoundation** sibling from `github.com/g-cqd@main`
-  (run.sh sets it to `…/g-cqd/ADFoundation` automatically) — **no git fetch of the AD-family**.
+- AemiJSON resolves its own **Aemi** sibling from `github.com/g-cqd@main`
+  (run.sh sets it to `…/g-cqd/Aemi` automatically) — **no git fetch of the AD-family**.
 - The hot paths (`ours/Sources/ours-bench/main.swift`):
   ```swift
   // /json — build + encode, no Foundation:
   let value: JSONValue = .object(["message": .string("Hello, World!")])
   return .json(try value.encodedBytes())
   // /echo — tape parse, then re-encode straight from the cursor (no value tree built):
-  let document = try ADJSON.parse(body)
+  let document = try AemiJSON.parse(body)
   return .json(try document.root.encodedBytes())
   ```
 
@@ -87,9 +87,9 @@ SERVERS=ours SCENARIOS="json echo" OURS_JSON=adjson      ./run.sh
 
 The main `HTTP` package is deliberately **SwiftNIO-free, Apple-only, near-zero-dependency** (its
 first-party `HTTPRequest`/`HTTPResponse`/`HTTPFields` exist precisely to avoid pulling in anything).
-ADJSON brings `ADFoundation`/`ADFCore` + `OrderedCollections` (and resolves, though doesn't compile,
+AemiJSON brings `Aemi`/`ADFCore` + `OrderedCollections` (and resolves, though doesn't compile,
 swift-syntax). That's fine for an *application/bench* target that opts in, but it would violate the
-core library's dependency policy. So the right home for an ADJSON dependency is the **consumer layer**
+core library's dependency policy. So the right home for an AemiJSON dependency is the **consumer layer**
 (an app, or this bench) — not `HTTPCore`/`HTTPServer`. The library should keep returning `[UInt8]` and
 let the application choose its JSON engine. This investigation lives entirely in the bench package and
 leaves the core untouched.
@@ -98,7 +98,7 @@ leaves the core untouched.
 
 | | tiny payloads | ~42 KB payloads | correctness |
 |---|---|---|---|
-| **ADJSON vs Foundation** | tie (within noise) | **~1.7× faster, −40% latency** | **key order preserved** (Foundation re-sorts) |
+| **AemiJSON vs Foundation** | tie (within noise) | **~1.7× faster, −40% latency** | **key order preserved** (Foundation re-sorts) |
 
 Worth adopting wherever JSON bodies are non-trivial; immaterial where they're a few bytes. Either way,
 keep the dependency in the application/bench layer, not the core HTTP library.

@@ -15,7 +15,7 @@
 //    HTTPD_MAX_CONN=N    → raise the per-client + global connection caps (a loopback load test trips
 //                          the default single-IP DoS guard).
 //    BENCH_JSON=adjson   → use the AemiJSON sibling for /json + /echo. Only available when the package
-//                          was BUILT with BENCH_ADJSON set (see Package.swift); otherwise the value is
+//                          was BUILT with BENCH_AemiJSON set (see Package.swift); otherwise the value is
 //                          ignored and Foundation is used, because the dependency is not linked in.
 //
 //  Routes (mirrored 1:1 by djangoapp/benchsite/views.py):
@@ -32,7 +32,7 @@ import HTTPServer
 import HTTPTransport
 
 // The AemiJSON sibling is an opt-in dependency (see Package.swift), so its import is too.
-#if BENCH_ADJSON
+#if BENCH_AemiJSON
     import AemiJSONCore
 #endif
 
@@ -53,14 +53,14 @@ let payload = String(repeating: "from-scratch swift http server. ", count: 32)
 //
 // BENCH_JSON=adjson swaps the /json + /echo JSON work from Foundation's JSONSerialization to the local
 // AemiJSON sibling library (its Foundation-free AemiJSONCore: tape parse + cursor re-encode). Both code
-// paths are compiled in WHEN the package was built with BENCH_ADJSON; the env var then picks one at
+// paths are compiled in WHEN the package was built with BENCH_AemiJSON; the env var then picks one at
 // startup so the harness can A/B the two back-to-back. Without that build flag the AemiJSON sibling is
 // not a dependency at all (it is an unpublished local checkout — see Package.swift), so the backend
 // collapses to Foundation and the enum has one case.
 
 enum JSONBackend: String {
     case foundation
-    #if BENCH_ADJSON
+    #if BENCH_AemiJSON
         case adjson
     #endif
 }
@@ -75,7 +75,7 @@ func encodeHelloJSON() -> [UInt8]? {
         case .foundation:
             return (try? JSONSerialization.data(withJSONObject: ["message": "Hello, World!"]))
                 .map(Array.init)
-        #if BENCH_ADJSON
+        #if BENCH_AemiJSON
             case .adjson:
                 // An order-preserving value serialized straight to UTF-8 bytes (no Foundation).
                 let value: JSONValue = .object(["message": .string("Hello, World!")])
@@ -101,7 +101,7 @@ func echoJSON(_ body: [UInt8]) -> [UInt8]? {
                 return nil
             }
             return Array(data)
-        #if BENCH_ADJSON
+        #if BENCH_AemiJSON
             case .adjson:
                 // Tape-parse, then re-encode from the cursor — no intermediate value tree built.
                 guard let document = try? AemiJSON.parse(body),

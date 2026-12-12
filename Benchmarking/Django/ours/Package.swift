@@ -5,7 +5,7 @@
 import PackageDescription
 
 // Keep the JSON adapter opt-in; both dependencies resolve from their published main branch.
-let aemiJSON = Context.environment["BENCH_ADJSON"] != nil
+let aemiJSON = Context.environment["BENCH_AemiJSON"] != nil
 
 var dependencies: [Package.Dependency] = [
     .package(name: "AemiHTTP", path: "../../..")
@@ -26,7 +26,7 @@ if aemiJSON {
     benchDependencies.append(.product(name: "AemiJSONCore", package: "AemiJSON"))
     // The `.adjson` backend in main.swift compiles only under this flag, so the default build has no
     // dangling `import AemiJSONCore`.
-    benchSettings.append(.define("BENCH_ADJSON"))
+    benchSettings.append(.define("BENCH_AemiJSON"))
 }
 
 let package = Package(

@@ -146,7 +146,7 @@ public enum ContentDigest {
         return best?.algorithm
     }
 
-    /// Constant-time byte comparison for digest verification (delegates to `CAemiKernels/adf_ct_memeq`).
+    /// Constant-time byte comparison for digest verification (delegates to `CAemiKernels/aemi_ct_memeq`).
     public static func constantTimeEqual(_ lhs: [UInt8], _ rhs: [UInt8]) -> Bool {
         AemiKernels.constantTimeEqual(lhs, rhs)
     }

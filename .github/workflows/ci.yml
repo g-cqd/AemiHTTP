@@ -219,7 +219,7 @@ jobs:
   # configuration the harness ever builds (debug benchmark numbers are fiction) and it is where the
   # optimizer-visible API breaks surface.
   #
-  # BENCH_ADJSON is deliberately NOT set: the optional AemiJSON backend is toggled at build time,
+  # BENCH_AemiJSON is deliberately NOT set: the optional AemiJSON backend is toggled at build time,
   # so the default graph is this repository alone. That is what makes this job possible at all.
   # ---------------------------------------------------------------------------
   django-bench:

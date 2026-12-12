@@ -16,6 +16,7 @@
 //  Standards: fdopendir()/readdir()/fstatat() per POSIX.1-2017 (IEEE Std 1003.1-2017).
 //
 
+internal import AemiKernel
 internal import HTTPCore
 
 #if canImport(Darwin)
@@ -127,24 +128,9 @@ extension FileResponder {
         requestPath.hasSuffix("/") ? requestPath + name : requestPath + "/" + name
     }
 
-    /// HTML-escapes `&`, `<`, `>`, `"` so a crafted filename cannot inject markup (XSS).
+    /// HTML-escapes `&`, `<`, `>`, `"`, `'` via SIMD `AemiKernel.HTMLEscape` so a crafted filename
+    /// cannot inject markup (XSS).
     private static func htmlEscaped(_ string: String) -> String {
-        var out = ""
-        out.reserveCapacity(string.count)
-        for character in string {
-            switch character {
-                case "&":
-                    out += "&amp;"
-                case "<":
-                    out += "&lt;"
-                case ">":
-                    out += "&gt;"
-                case "\"":
-                    out += "&quot;"
-                default:
-                    out.append(character)
-            }
-        }
-        return out
+        HTMLEscape.escapeAttribute(string)
     }
 }

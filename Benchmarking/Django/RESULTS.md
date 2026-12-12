@@ -66,8 +66,8 @@ Neither side uses extra cores here, so this isolates **per-request framework cos
 - **Echo is Django's best scenario relative to ours** (7.2× at the ceiling) — JSON parsing is C-backed
   (`json` module) on Django's side and `JSONSerialization`/Foundation on ours, so more of the work
   happens in compiled code for both, narrowing the gap. Swapping ours' JSON engine to the local
-  **ADJSON** library makes our JSON work ~1.7× faster on realistic (tens-of-KB) bodies — see
-  [ADJSON.md](ADJSON.md) — though at these tiny payloads it's a wash.
+  **AemiJSON** library makes our JSON work ~1.7× faster on realistic (tens-of-KB) bodies — see
+  [AemiJSON.md](AemiJSON.md) — though at these tiny payloads it's a wash.
 
 ## Caveats (full list in README)
 

@@ -30,50 +30,44 @@ public enum BrotliCodec {
         #if canImport(CBrotli)
             let q = Int32(min(max(quality, 0), 11))
             let bound = cbrotli_compress_bound(input.count)
-            guard bound > 0 else {
-                return nil
+            return encodeOneShot(input: input, capacity: bound) { dst, cap, src, len in
+                Int(unsafe cbrotli_compress(dst, cap, src, len, q))
             }
-            var destination = [UInt8](repeating: 0, count: bound)
-            let written: Int = input.withUnsafeBufferPointer { src in
-                destination.withUnsafeMutableBufferPointer { dst in
-                    guard let srcBase = src.baseAddress, let dstBase = dst.baseAddress else {
-                        return 0
-                    }
-                    return Int(unsafe cbrotli_compress(dstBase, bound, srcBase, src.count, q))
-                }
-            }
-            guard written > 0 else {
-                return nil
-            }
-            destination.removeSubrange(written ..< destination.count)
-            return destination
         #elseif canImport(Compression)
             _ = quality
             let capacity = input.count + (input.count / 2) + 64
+            return encodeOneShot(input: input, capacity: capacity) { dst, cap, src, len in
+                unsafe compression_encode_buffer(dst, cap, src, len, nil, COMPRESSION_BROTLI)
+            }
+        #else
+            _ = quality
+            return nil
+        #endif
+    }
+
+    #if canImport(CBrotli) || canImport(Compression)
+        private static func encodeOneShot(
+            input: [UInt8],
+            capacity: Int,
+            body: (UnsafeMutablePointer<UInt8>, Int, UnsafePointer<UInt8>, Int) -> Int
+        ) -> [UInt8]? {
+            guard capacity > 0 else {
+                return nil
+            }
             var destination = [UInt8](repeating: 0, count: capacity)
             let written: Int = input.withUnsafeBufferPointer { src in
                 destination.withUnsafeMutableBufferPointer { dst in
                     guard let srcBase = src.baseAddress, let dstBase = dst.baseAddress else {
                         return 0
                     }
-                    return unsafe compression_encode_buffer(
-                        dstBase,
-                        capacity,
-                        srcBase,
-                        src.count,
-                        nil,
-                        COMPRESSION_BROTLI
-                    )
+                    return body(dstBase, capacity, srcBase, src.count)
                 }
             }
             guard written > 0 else {
                 return nil
             }
-            destination.removeSubrange(written ..< destination.count)
+            destination.removeLast(destination.count - written)
             return destination
-        #else
-            _ = quality
-            return nil
-        #endif
-    }
+        }
+    #endif
 }

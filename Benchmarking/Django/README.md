@@ -87,7 +87,7 @@ Knobs (all env vars):
 | `CEIL_CONN` | `64` | ceiling concurrency (`oha -c`) |
 | `CEIL_WORKERS` | `$(sysctl hw.ncpu)` | Django workers for the ceiling run |
 | `GUNICORN_WORKER_CLASS` | `sync` | `sync` (classic) or `gthread` (adds keep-alive) |
-| `OURS_JSON` | `foundation` | our `/json`+`/echo` JSON engine: `foundation` or `adjson` (see [ADJSON.md](ADJSON.md)) |
+| `OURS_JSON` | `foundation` | our `/json`+`/echo` JSON engine: `foundation` or `adjson` (see [AemiJSON.md](AemiJSON.md)) |
 
 ```sh
 # just the floor, both calibrations:

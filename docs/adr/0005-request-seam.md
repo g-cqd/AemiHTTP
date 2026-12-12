@@ -14,7 +14,7 @@ client-certificate subject was smuggled to handlers by **stamping it onto the re
 `X-Client-Cert-Subject` header** (`HTTPServer+ClientCert.swift`), and a matched route's captured
 parameters were flowed to group middleware through a **`Route.currentParameters` task-local**.
 
-A downstream framework (ADServe) re-basing onto this package needs all of that context, plus a streamable
+A downstream framework (AemiHTTP) re-basing onto this package needs all of that context, plus a streamable
 body and per-route configuration. The seam is the linchpin: widening it unblocks per-request context,
 streaming bodies, per-route body limits, body codecs, and per-request timeouts at once.
 
