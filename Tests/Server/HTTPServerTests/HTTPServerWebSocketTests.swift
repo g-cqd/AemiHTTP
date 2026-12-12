@@ -277,6 +277,44 @@ struct HTTPServerWebSocketTests {
         #expect(closes.count == 1)
     }
 
+    @Test("Route.webSocket closure overloads forward onOpen and onClose lifecycle hooks")
+    func closureRouteLifecycleHooksFire() async {
+        let closes = CloseCounter()
+        var wire = upgradeRequest()
+        wire += maskedTextFrame("hi")
+        let connection = FakeConnection(id: TransportConnectionID(15), inbound: wire)
+        let server = HTTPServer(
+            transport: FakeTransport(),
+            responder: Router {
+                Route.webSocket(
+                    "/chat",
+                    onOpen: { [.sendText("welcome")] },
+                    onClose: { closes.bump() },
+                    handle: { event in
+                        guard case .message(let opcode, let payload) = event, opcode == .text else {
+                            return []
+                        }
+                        return [.sendText(String(decoding: payload, as: Unicode.UTF8.self))]
+                    }
+                )
+            }
+        )
+        await server.serve(connection)
+
+        let sent = await connection.sentBytes()
+        #expect(String(decoding: sent, as: Unicode.UTF8.self).hasPrefix("HTTP/1.1 101 "))
+        let welcome: [UInt8] = [0x81, 0x07] + Array("welcome".utf8)
+        let echo: [UInt8] = [0x81, 0x02] + Array("hi".utf8)
+        let welcomeAt = firstIndex(of: welcome, in: sent)
+        let echoAt = firstIndex(of: echo, in: sent)
+        #expect(welcomeAt != nil)
+        #expect(echoAt != nil)
+        if let welcomeAt, let echoAt {
+            #expect(welcomeAt < echoAt)
+        }
+        #expect(closes.count == 1)
+    }
+
     // MARK: Fixtures
 
     /// Counts ``WebSocketHandler/onClose()`` invocations (exactly-once assertion).

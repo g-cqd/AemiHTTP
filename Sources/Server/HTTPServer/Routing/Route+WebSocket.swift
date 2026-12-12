@@ -39,6 +39,8 @@ extension Route {
         _ pattern: String,
         shouldUpgrade: @escaping @Sendable (SanitizedRequest) -> Bool = { _ in true },
         isOriginAllowed: @escaping @Sendable (String?) -> Bool = { $0 == nil },
+        onOpen: (@Sendable () async -> [WebSocketAction])? = nil,
+        onClose: (@Sendable () async -> Void)? = nil,
         handle: @escaping @Sendable (WebSocketConnection.Event) async -> [WebSocketAction]
     ) -> Self {
         webSocket(
@@ -46,6 +48,8 @@ extension Route {
             handler: ClosureWebSocketHandler(
                 shouldUpgrade: shouldUpgrade,
                 isOriginAllowed: isOriginAllowed,
+                onOpen: onOpen,
+                onClose: onClose,
                 handle: handle
             )
         )
@@ -75,12 +79,14 @@ extension Route {
     ///
     /// The `handle` closure typically publishes to the hub (`hub.publish(…, to: topic)`) and returns
     /// `[]`.
-    public static func webSocket(
+    public static func webSocket(  // swiftlint:disable:this function_parameter_count
         _ pattern: String,
         hub: WebSocketHub,
         topic: String,
         shouldUpgrade: @escaping @Sendable (SanitizedRequest) -> Bool = { _ in true },
         isOriginAllowed: @escaping @Sendable (String?) -> Bool = { $0 == nil },
+        onOpen: (@Sendable () async -> [WebSocketAction])? = nil,
+        onClose: (@Sendable () async -> Void)? = nil,
         handle: @escaping @Sendable (WebSocketConnection.Event) async -> [WebSocketAction]
     ) -> Self {
         webSocket(
@@ -90,6 +96,8 @@ extension Route {
             handler: ClosureWebSocketHandler(
                 shouldUpgrade: shouldUpgrade,
                 isOriginAllowed: isOriginAllowed,
+                onOpen: onOpen,
+                onClose: onClose,
                 handle: handle
             )
         )
