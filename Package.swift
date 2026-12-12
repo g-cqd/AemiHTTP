@@ -115,7 +115,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        from: "0.1.5"
+        from: "0.1.6"
     )
 }
 
@@ -174,7 +174,8 @@ let package = Package(
             name: "HTTPCore",
             dependencies: [
                 .product(name: "AemiKernels", package: "Aemi"),
-                .product(name: "AemiKernel", package: "Aemi")
+                .product(name: "AemiKernel", package: "Aemi"),
+                .target(name: "CBrotli", condition: .when(traits: ["Brotli"]))
             ],
             path: "Sources/Core/HTTPCore"
         ),

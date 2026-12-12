@@ -21,7 +21,7 @@ extension Deflator {
                 processStore()
             case .fast:
                 processGreedy(draining: draining)
-            case .balanced:
+            case .balanced, .best:
                 processLazy(draining: draining)
         }
     }
