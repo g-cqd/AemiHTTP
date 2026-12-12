@@ -10,8 +10,10 @@
 /// Single-use, zero-cost typestate proof that a peer's RFC 8446 §4.4.3 `CertificateVerify`
 /// signature verified against the leaf certificate and running handshake transcript.
 ///
-/// @fc:proof establishes smt2:tls13_client_handshake!s5
-/// @fc:proof establishes smt2:tls13_server_handshake!step_ev2
+internal import Contracts
+
+@Proof(.establishes, .smt2("tls13_client_handshake!s5"))
+@Proof(.establishes, .smt2("tls13_server_handshake!step_ev2"))
 struct VerifiedPeerCertificateVerify: ~Copyable {
     private init() {
         // Witness token: constructible exclusively by `verify(_:expecting:chain:transcript:)`.

@@ -2,10 +2,16 @@
   "proofs": {
     "smt2": {
       "paths": [
-        "docs/formal"
-      ]
+        "docs/formal",
+        "Proofs/smt"
+      ],
+      "solver": "aemiformal"
     },
     "require": [
+      "smt2:isValidQUICPNByteLength",
+      "smt2:isValidQUICPacketNumber",
+      "smt2:isWithinTLSRecordLimit",
+      "smt2:tlsKeyUpdateThreshold",
       "smt2:tls13_server_handshake",
       "smt2:tls13_server_handshake!allowed_edge",
       "smt2:tls13_server_handshake!term_ok",

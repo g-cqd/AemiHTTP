@@ -7,6 +7,8 @@
 //  Regenerate with: `python3 scripts/generate-formal-models.py`
 //
 
+internal import Contracts
+
 /// RFC 8446 §5.5 record-layer protection limits generated from the formal protocol specification.
 enum TLSRecordFormalLimits {
     /// AES-128-GCM / AES-256-GCM soft record limit (⌊2^24.5⌋ full-size records, RFC 8446 §5.5).
@@ -46,7 +48,7 @@ extension TLSServerHandshakeState: FormalAutomatonState {
     /// Whether transitioning from `self` to `next` is permitted by the formally verified
     /// RFC 8446 §A.2 server handshake automaton (`docs/formal/tls13_server_handshake.smt2`).
     ///
-    /// @fc:proof realizes smt2:tls13_server_handshake
+    @Proof(.realizes, .smt2("tls13_server_handshake"))
     public func canTransition(to next: Self) -> Bool {
         (Self.allowedTransitionMasks[formalOrdinal] & (UInt16(1) << next.formalOrdinal)) != 0
     }
@@ -90,7 +92,7 @@ extension TLSClientHandshakeState: FormalAutomatonState {
     /// Whether transitioning from `self` to `next` is permitted by the formally verified
     /// RFC 8446 §A.1 client handshake automaton (`docs/formal/tls13_client_handshake.smt2`).
     ///
-    /// @fc:proof realizes smt2:tls13_client_handshake
+    @Proof(.realizes, .smt2("tls13_client_handshake"))
     public func canTransition(to next: Self) -> Bool {
         (Self.allowedTransitionMasks[formalOrdinal] & (UInt16(1) << next.formalOrdinal)) != 0
     }

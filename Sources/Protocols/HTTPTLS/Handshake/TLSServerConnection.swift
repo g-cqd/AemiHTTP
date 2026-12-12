@@ -22,6 +22,7 @@
 //  second flight in +ClientFlight, and §4.6 post-handshake traffic in +PostHandshake.
 //
 
+internal import Contracts
 public import Crypto
 
 /// A sans-I/O TLS 1.3 server connection (RFC 8446): records in, events out, one exit funnel.
@@ -49,7 +50,7 @@ public struct TLSServerConnection: Sendable {
     /// and `→ .connected`) require consuming a cryptographic witness via
     /// ``advanceFromCertificateVerify(consuming:)`` or ``advanceToConnected(consuming:)``.
     ///
-    /// @fc:proof establishes smt2:tls13_server_handshake!allowed_edge
+    @Proof(.establishes, .smt2("tls13_server_handshake!allowed_edge"))
     mutating func advanceState(to next: TLSServerHandshakeState) throws(TLSHandshakeError) {
         let requiresWitness =
             next == .connected
@@ -62,7 +63,7 @@ public struct TLSServerConnection: Sendable {
 
     /// Consumes a verified client `CertificateVerify` witness to advance to `.expectingClientFinished`.
     ///
-    /// @fc:proof establishes smt2:tls13_server_handshake!step_ev2
+    @Proof(.establishes, .smt2("tls13_server_handshake!step_ev2"))
     mutating func advanceFromCertificateVerify(
         consuming _: consuming VerifiedPeerCertificateVerify
     ) throws(TLSHandshakeError) {
@@ -76,7 +77,7 @@ public struct TLSServerConnection: Sendable {
 
     /// Consumes a verified client `Finished` MAC witness to advance to `.connected`.
     ///
-    /// @fc:proof establishes smt2:tls13_server_handshake!step_ev3
+    @Proof(.establishes, .smt2("tls13_server_handshake!step_ev3"))
     mutating func advanceToConnected(
         consuming _: consuming VerifiedFinishedMAC
     ) throws(TLSHandshakeError) {
@@ -258,7 +259,7 @@ public struct TLSServerConnection: Sendable {
     ///
     /// Legal after the peer's own `close_notify` too (§6.1: "each party MUST send a
     /// close_notify ... before closing its write side"); a no-op once failed or already sent.
-    /// @fc:proof establishes smt2:tls13_server_handshake!term_ok
+    @Proof(.establishes, .smt2("tls13_server_handshake!term_ok"))
     public mutating func close() {
         if case .failed = state {
             return
@@ -278,7 +279,7 @@ public struct TLSServerConnection: Sendable {
     /// state, and hands back the typed error for the caller's throw.
     ///
     /// Idempotent — a second failure cannot re-alert or overwrite the first.
-    /// @fc:proof establishes smt2:tls13_server_handshake!term_ok
+    @Proof(.establishes, .smt2("tls13_server_handshake!term_ok"))
     mutating func fail(_ error: TLSHandshakeError) -> TLSHandshakeError {
         guard !state.isTerminal else {
             return error

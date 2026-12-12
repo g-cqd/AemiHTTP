@@ -8,13 +8,14 @@
 //
 
 internal import AemiKernels
+internal import Contracts
 internal import Crypto
 
 /// Single-use, zero-cost typestate proof that a peer's RFC 8446 §4.4.4 `Finished` HMAC matched
 /// the handshake transcript in constant time.
 ///
-/// @fc:proof establishes smt2:tls13_client_handshake!s6
-/// @fc:proof establishes smt2:tls13_server_handshake!step_ev3
+@Proof(.establishes, .smt2("tls13_client_handshake!s6"))
+@Proof(.establishes, .smt2("tls13_server_handshake!step_ev3"))
 struct VerifiedFinishedMAC: ~Copyable {
     private init() {
         // Witness token: constructible exclusively by `verifyClientFinished` / `verifyServerFinished`.

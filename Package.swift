@@ -159,6 +159,10 @@ let package = Package(
             url: "https://github.com/g-cqd/AemiJSON.git",
             from: "0.2.5"
         ),
+        .package(
+            url: "https://github.com/g-cqd/Contracts.git",
+            from: "0.1.0"
+        ),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.8.1"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.16.2"),
         .package(url: "https://github.com/apple/swift-metrics.git", from: "2.12.0"),
@@ -318,6 +322,7 @@ let package = Package(
         .target(
             name: "HTTPTLS",
             dependencies: [
+                .product(name: "Contracts", package: "Contracts"),
                 .product(name: "AemiAEAD", package: "Aemi"),
                 .product(name: "AemiKernels", package: "Aemi"),
                 .product(name: "AemiMLKEM", package: "Aemi"),
@@ -339,6 +344,7 @@ let package = Package(
         .target(
             name: "HTTPQUIC",
             dependencies: [
+                .product(name: "Contracts", package: "Contracts"),
                 "HTTPCore",
                 "HTTPConcurrency",
                 "HTTPTLS",

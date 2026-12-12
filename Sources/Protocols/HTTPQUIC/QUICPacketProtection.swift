@@ -10,6 +10,7 @@
 
 internal import AemiAEAD
 internal import AemiKernels
+internal import Contracts
 public import Crypto
 public import HTTPTLS
 
@@ -64,12 +65,36 @@ public struct QUICPacketProtection: Sendable, CustomStringConvertible, CustomDeb
     }
 
     /// RFC 9000 §12.3 maximum valid QUIC packet number (`2^62 - 1`).
-    /// @fc:proof realizes smt2:quic_nonce_and_pn_decode!max_pn
+    @Proof(.realizes, .smt2("quic_nonce_and_pn_decode!max_pn"))
     public static let maxPacketNumber: UInt64 = QUICFormalLimits.maxPacketNumber
+
+    /// Returns `true` iff `pn` is within the RFC 9000 §12.3 62-bit packet number ceiling.
+    @Proof(.realizes, .smt2("isValidQUICPacketNumber"))
+    @Spec(
+        ensures: [
+            "implies(result, pn <= 4611686018427387903)",
+            "implies(pn > 4611686018427387903, !result)"
+        ]
+    )
+    public static func isValidQUICPacketNumber(_ pn: UInt64) -> Bool {
+        pn <= 4_611_686_018_427_387_903
+    }
+
+    /// Returns `true` iff `length` is a valid RFC 9000 §17.1 packet number byte width (`1...4`).
+    @Proof(.realizes, .smt2("isValidQUICPNByteLength"))
+    @Spec(
+        ensures: [
+            "implies(result, length >= 1 && length <= 4)",
+            "implies(length < 1 || length > 4, !result)"
+        ]
+    )
+    public static func isValidQUICPNByteLength(_ length: Int) -> Bool {
+        length >= 1 && length <= 4
+    }
 
     /// RFC 9001 §6.6 per-key-phase AEAD confidentiality limit (max encrypted packets before Key Update).
     ///
-    /// @fc:proof realizes smt2:quic_aead_limits_and_key_update
+    @Proof(.realizes, .smt2("quic_aead_limits_and_key_update"))
     public static func confidentialityLimit(for suite: TLSCipherSuite) -> UInt64 {
         switch suite {
             case .aes128GcmSha256, .aes256GcmSha384:
@@ -81,7 +106,7 @@ public struct QUICPacketProtection: Sendable, CustomStringConvertible, CustomDeb
 
     /// RFC 9001 §6.6 connection-lifetime AEAD integrity limit (max failed packet decryptions).
     ///
-    /// @fc:proof realizes smt2:quic_aead_limits_and_key_update
+    @Proof(.realizes, .smt2("quic_aead_limits_and_key_update"))
     public static func integrityLimit(for suite: TLSCipherSuite) -> UInt64 {
         switch suite {
             case .aes128GcmSha256, .aes256GcmSha384:
@@ -386,7 +411,7 @@ public struct QUICPacketProtection: Sendable, CustomStringConvertible, CustomDeb
 
     /// Reconstructs the full packet number from a truncated `truncatedPN` of `pnLength` bytes (RFC 9000 Appendix
     /// A.3).
-    /// @fc:proof realizes smt2:quic_nonce_and_pn_decode!decoded
+    @Proof(.realizes, .smt2("quic_nonce_and_pn_decode!decoded"))
     public static func decodePacketNumber(
         truncated: UInt64,
         lengthBytes: Int,

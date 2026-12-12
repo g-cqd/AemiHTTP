@@ -10,7 +10,9 @@
 /// RFC 9000 §12.3 & RFC 9001 §6.6 packet-number and AEAD safety bounds generated from the
 /// canonical formal specification (`docs/formal/quic_aead_limits_and_key_update.smt2`).
 ///
-/// @fc:proof realizes smt2:quic_aead_limits_and_key_update
+internal import Contracts
+
+@Proof(.realizes, .smt2("quic_aead_limits_and_key_update"))
 enum QUICFormalLimits {
     /// RFC 9000 §12.3 maximum valid packet number (`2^62 - 1`).
     static let maxPacketNumber: UInt64 = 4_611_686_018_427_387_903

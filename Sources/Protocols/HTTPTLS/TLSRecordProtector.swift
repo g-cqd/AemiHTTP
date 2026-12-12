@@ -19,6 +19,7 @@
 
 internal import AemiAEAD
 internal import AemiKernels
+internal import Contracts
 public import Crypto
 
 /// One direction's §5.2 record protection: seal/open, §5.3 nonces, §5.5 limits, §7.2 ratchet.
@@ -48,8 +49,29 @@ public struct TLSRecordProtector: Sendable, CustomStringConvertible, CustomDebug
 
     /// How many records before ``needsKeyUpdate`` trips — a 2^16-record margin under the §5.5
     /// hard bound so a KeyUpdate flight has room to complete.
-    /// @fc:proof realizes smt2:tls13_record_nonce_limits!margin
+    @Proof(.realizes, .smt2("tls13_record_nonce_limits!margin"))
     static let keyUpdateMargin: UInt64 = TLSRecordFormalLimits.keyUpdateMargin
+
+    @Proof(.realizes, .smt2("tlsKeyUpdateThreshold"))
+    @Spec(
+        ensures: [
+            "result <= limit",
+            "implies(margin <= limit, result + margin == limit)",
+            "implies(margin > limit, result == 0)"
+        ]
+    )
+    static func tlsKeyUpdateThreshold(limit: UInt64, margin: UInt64) -> UInt64 {
+        limit >= margin ? limit - margin : 0
+    }
+
+    @Proof(.realizes, .smt2("isWithinTLSRecordLimit"))
+    @Spec(
+        requires: ["sequence >= 0", "limit >= 0"],
+        ensures: ["implies(result, sequence < limit)", "implies(sequence >= limit, !result)"]
+    )
+    static func isWithinTLSRecordLimit(sequence: Int, limit: Int) -> Bool {
+        sequence < limit
+    }
 
     /// The suite whose AEAD and geometry protect this direction.
     public let suite: TLSCipherSuite
@@ -104,7 +126,7 @@ public struct TLSRecordProtector: Sendable, CustomStringConvertible, CustomDebug
 
     /// Whether this direction is close enough to the §5.5 limit that the peer must be asked to
     /// rekey (Phase 3b sends KeyUpdate and calls ``ratchet()``).
-    /// @fc:proof establishes smt2:tls13_record_nonce_limits!margin_ok
+    @Proof(.establishes, .smt2("tls13_record_nonce_limits!margin_ok"))
     public var needsKeyUpdate: Bool {
         sequenceNumber >= suite.protectionSoftLimit - Self.keyUpdateMargin
     }

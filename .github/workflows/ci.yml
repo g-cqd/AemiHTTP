@@ -70,11 +70,11 @@ jobs:
     steps:
       - name: Setup · Check Out Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup · Install Z3 & fcheck 0.10.0 (SHA-256 Verified)
+      - name: Setup · Install Z3 & fcheck 0.11.0 (SHA-256 Verified)
         run: |
           apt-get update -qq && apt-get install -y -qq z3 python3 curl ca-certificates >/dev/null
-          curl -fsSL -o /tmp/fcheck.tar.gz https://github.com/g-cqd/fcheck/releases/download/v0.10.0/fcheck-0.10.0-linux-x86_64.tar.gz
-          echo "5ef39226419e1b043892cd36cc27d530aaedf73b301fe09c5b64bbc27a757ec9  /tmp/fcheck.tar.gz" | sha256sum -c -
+          curl -fsSL -o /tmp/fcheck.tar.gz https://github.com/g-cqd/fcheck/releases/download/v0.11.0/fcheck-0.11.0-linux-x86_64.tar.gz
+          echo "d0da2c3e24e550a87e1ae4bdf74b9598a12c9586d887594a426ca22ee963b6f8  /tmp/fcheck.tar.gz" | sha256sum -c -
           mkdir -p /tmp/fcheck-bin
           tar -xzf /tmp/fcheck.tar.gz -C /tmp/fcheck-bin
           find /tmp/fcheck-bin -type f -name fcheck -exec install -m 0755 {} /usr/local/bin/fcheck \;

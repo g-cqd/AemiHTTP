@@ -1,0 +1,5 @@
+name = "AemiHTTPSpec"
+defaultTargets = ["AemiHTTPSpec"]
+
+[[lean_lib]]
+name = "AemiHTTPSpec"

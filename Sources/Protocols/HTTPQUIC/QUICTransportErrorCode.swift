@@ -1,4 +1,8 @@
 /// The RFC 9000 §20.1 transport error codes this stack raises against a misbehaving peer.
+internal import Contracts
+
+/// RFC 9000 §20.1 QUIC transport error codes.
+@Proof(.realizes, .smt2("quic_aead_limits_and_key_update"))
 public enum QUICTransportErrorCode: UInt64, Sendable, Equatable {
     /// A local limit or failure that no more specific code describes.
     case internalError = 0x01
@@ -23,6 +27,5 @@ public enum QUICTransportErrorCode: UInt64, Sendable, Equatable {
     /// The peer sent more CRYPTO data than the receiver buffers (RFC 9000 §7.5).
     case cryptoBufferExceeded = 0x0D
     /// The connection reached the RFC 9001 §6.6 AEAD confidentiality or integrity limit (RFC 9000 §20.1).
-    /// @fc:proof realizes smt2:quic_aead_limits_and_key_update
     case aeadLimitReached = 0x0F
 }

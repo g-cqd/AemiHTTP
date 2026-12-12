@@ -10,6 +10,7 @@
 //  releasing any application keys, and emits the client's `Finished` flight.
 //
 
+internal import Contracts
 public import Crypto
 
 /// A sans-I/O TLS 1.3 client connection (RFC 8446): records in, events out, one exit funnel.
@@ -32,7 +33,7 @@ public struct TLSClientConnection: Sendable {
     /// and `→ .connected`) require consuming a cryptographic witness via
     /// ``advanceFromCertificateVerify(consuming:)`` or ``advanceToConnected(consuming:)``.
     ///
-    /// @fc:proof establishes smt2:tls13_client_handshake!allowed_edge
+    @Proof(.establishes, .smt2("tls13_client_handshake!allowed_edge"))
     mutating func advanceState(to next: TLSClientHandshakeState) throws(TLSHandshakeError) {
         let requiresWitness =
             next == .connected
@@ -45,7 +46,7 @@ public struct TLSClientConnection: Sendable {
 
     /// Consumes a verified server `CertificateVerify` witness to advance to `.expectingServerFinished`.
     ///
-    /// @fc:proof establishes smt2:tls13_client_handshake!s5
+    @Proof(.establishes, .smt2("tls13_client_handshake!s5"))
     mutating func advanceFromCertificateVerify(
         consuming _: consuming VerifiedPeerCertificateVerify
     ) throws(TLSHandshakeError) {
@@ -59,7 +60,7 @@ public struct TLSClientConnection: Sendable {
 
     /// Consumes a verified server `Finished` MAC witness to advance to `.connected`.
     ///
-    /// @fc:proof establishes smt2:tls13_client_handshake!s6
+    @Proof(.establishes, .smt2("tls13_client_handshake!s6"))
     mutating func advanceToConnected(
         consuming _: consuming VerifiedFinishedMAC
     ) throws(TLSHandshakeError) {
@@ -70,7 +71,7 @@ public struct TLSClientConnection: Sendable {
     }
 
     /// Transitions cleanly to `.closed` from any state (terminal absorption).
-    /// @fc:proof establishes smt2:tls13_client_handshake!term_ok
+    @Proof(.establishes, .smt2("tls13_client_handshake!term_ok"))
     mutating func markClosed() {
         wipeOfferedKeys()
         state = .closed

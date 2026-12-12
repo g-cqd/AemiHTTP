@@ -10,6 +10,9 @@
 //
 
 /// A TLS 1.3 cipher suite (RFC 8446 §B.4), with its key geometry and record limits.
+internal import Contracts
+
+/// RFC 8446 §B.4 TLS 1.3 AEAD cipher suites.
 public enum TLSCipherSuite: UInt16, Sendable, Equatable, CaseIterable {
     /// `TLS_AES_128_GCM_SHA256` — mandatory to implement (RFC 8446 §9.1).
     case aes128GcmSha256 = 0x1301
@@ -54,8 +57,8 @@ public enum TLSCipherSuite: UInt16, Sendable, Equatable, CaseIterable {
     /// ChaCha20-Poly1305's §5.5 limit exceeds the sequence-number space, so for it the hard
     /// 2^64 − 1 sequence bound (never wrapped — ``TLSRecordError/recordLimitReached``) governs
     /// and the soft limit is set just below that bound.
-    /// @fc:proof realizes smt2:tls13_record_nonce_limits!limit_gcm
-    /// @fc:proof realizes smt2:tls13_record_nonce_limits!limit_cc
+    @Proof(.realizes, .smt2("tls13_record_nonce_limits!limit_gcm"))
+    @Proof(.realizes, .smt2("tls13_record_nonce_limits!limit_cc"))
     public var protectionSoftLimit: UInt64 {
         switch self {
             case .aes128GcmSha256, .aes256GcmSha384:
