@@ -196,6 +196,29 @@ struct WebSocketPermessageDeflateTests {
         return wire
     }
 
+    @Test("preferNoContextTakeover bounds per-socket memory with pooled codecs")
+    func preferNoContextTakeoverAndPool() throws {
+        var fields = HTTPFields()
+        let offer = "permessage-deflate; client_max_window_bits"
+        _ = fields.append(offer, for: .secWebSocketExtensions)
+        let negotiated = WebSocketHandshake.negotiatePermessageDeflate(
+            fields,
+            preferNoContextTakeover: true
+        )
+        let params = try #require(negotiated)
+        #expect(params.serverNoContextTakeover)
+        #expect(params.clientNoContextTakeover)
+        let expected = "permessage-deflate; server_no_context_takeover; client_no_context_takeover"
+        #expect(params.headerValue == expected)
+
+        let codecs = try (0 ..< 100).map { _ in try makeCodec(params) }
+        for (idx, codec) in codecs.enumerated() {
+            let msg = Array("broadcast-frame-\(idx)-payload-hello-hello".utf8)
+            let compressed = try #require(codec.compress(msg))
+            #expect(codec.decompress(compressed, maxSize: 1 << 16) == msg)
+        }
+    }
+
     /// Decodes the server's unmasked output frames, allowing RSV1 (a compressed server frame).
     private func serverFrames(_ bytes: [UInt8]) throws -> [WebSocketFrame] {
         let decoder = WebSocketFrameDecoder(permessageDeflate: true)

@@ -15,7 +15,7 @@
 //
 
 /// The sans-I/O raw-DEFLATE (RFC 1951) decompressor: `Span` in, `OutputSpan` out, typed errors.
-public struct Inflator {
+public struct Inflator: Sendable {
     /// The DEFLATE history window size — `2^15` octets (RFC 1951 §3.2.1's maximum distance).
     static let windowSize = 32_768
     /// The index mask of the ring the window is kept in.

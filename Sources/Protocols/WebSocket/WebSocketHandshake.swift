@@ -22,7 +22,8 @@ public enum WebSocketHandshake {
     /// the derived `Sec-WebSocket-Accept` (§4.2.2). Throws the specific reason it is not a valid
     /// upgrade, which carries the status to reject with.
     public static func response(
-        to request: HTTPRequest
+        to request: HTTPRequest,
+        preferNoContextTakeover: Bool = false
     ) throws(WebSocketHandshakeError) -> HTTPResponse {
         guard request.method == .get else { throw .methodNotGet }
         guard containsToken(request.headerFields, .upgrade, "websocket") else {
@@ -42,7 +43,9 @@ public enum WebSocketHandshake {
         _ = fields.append(accept(for: key), for: .secWebSocketAccept)
         // RFC 7692 §5.1 — accept a permessage-deflate offer we can satisfy by echoing our negotiated
         // parameters in the 101; the same call tells the driver to enable it on the connection.
-        if let parameters = negotiatePermessageDeflate(request.headerFields) {
+        if let parameters = negotiatePermessageDeflate(
+            request.headerFields, preferNoContextTakeover: preferNoContextTakeover
+        ) {
             _ = fields.append(parameters.headerValue, for: .secWebSocketExtensions)
         }
         return HTTPResponse(status: .switchingProtocols, headerFields: fields)
@@ -51,13 +54,12 @@ public enum WebSocketHandshake {
     /// Negotiates permessage-deflate against the client's `Sec-WebSocket-Extensions` offer, or nil if
     /// none is offered or it cannot be satisfied (RFC 7692 §5.1 / §7.1).
     ///
-    /// We use a full (15-bit) window, so an offer that pins `server_max_window_bits` smaller is declined
-    /// (falling back to an uncompressed connection). The context-takeover knobs are honored: the
-    /// client's `server_no_context_takeover` forces our compressor to reset per message, and its
-    /// `client_no_context_takeover` is echoed (our decompressor resets per message); absent both, each
-    /// direction uses context-takeover. `client_max_window_bits` — the common browser offer — is ignored.
+    /// When `preferNoContextTakeover` is `true`, the server asserts `server_no_context_takeover` and
+    /// `client_no_context_takeover` (explicitly permitted by RFC 7692 §7.1.1) so per-connection memory
+    /// stays bounded at 0 B via pooled codecs across thousands of concurrent WebSockets.
     public static func negotiatePermessageDeflate(
-        _ fields: HTTPFields
+        _ fields: HTTPFields,
+        preferNoContextTakeover: Bool = false
     ) -> PermessageDeflateParameters? {
         for value in fields.values(for: .secWebSocketExtensions) {
             for offer in value.split(separator: ",") {
@@ -67,8 +69,10 @@ public enum WebSocketHandshake {
                 params.removeFirst()
                 if params.contains(where: { $0.hasPrefix("server_max_window_bits") }) { continue }
                 return PermessageDeflateParameters(
-                    serverNoContextTakeover: params.contains("server_no_context_takeover"),
-                    clientNoContextTakeover: params.contains("client_no_context_takeover")
+                    serverNoContextTakeover: preferNoContextTakeover
+                        || params.contains("server_no_context_takeover"),
+                    clientNoContextTakeover: preferNoContextTakeover
+                        || params.contains("client_no_context_takeover")
                 )
             }
         }

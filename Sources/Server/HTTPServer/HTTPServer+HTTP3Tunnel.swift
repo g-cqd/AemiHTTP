@@ -127,7 +127,9 @@ extension HTTPServer {
             )
             return nil
         }
-        let permessageDeflate = WebSocketHandshake.negotiatePermessageDeflate(request.headerFields)
+        let permessageDeflate = WebSocketHandshake.negotiatePermessageDeflate(
+            request.headerFields, preferNoContextTakeover: true
+        )
         guard
             let accept = await scope.engine.acceptTunnel(
                 id, secWebSocketExtensions: permessageDeflate?.headerValue

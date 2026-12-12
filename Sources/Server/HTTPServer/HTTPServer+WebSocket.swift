@@ -52,7 +52,7 @@ extension HTTPServer {
         }
         let accepted: HTTPResponse
         do {
-            accepted = try WebSocketHandshake.response(to: request)
+            accepted = try WebSocketHandshake.response(to: request, preferNoContextTakeover: true)
         }
         catch {
             let rejection = ResponseSerializer.serialize(
@@ -64,8 +64,11 @@ extension HTTPServer {
         guard (try? await connection.send(ResponseSerializer.serialize(accepted))) != nil else {
             return
         }
-        // The 101 already echoed permessage-deflate when offered; enable it on the engine too (§5.1).
-        let permessageDeflate = WebSocketHandshake.negotiatePermessageDeflate(request.headerFields)
+        // The 101 already echoed permessage-deflate (with no_context_takeover to bound per-socket RAM);
+        // enable matching parameters on the engine too (§5.1 / §7.1.1).
+        let permessageDeflate = WebSocketHandshake.negotiatePermessageDeflate(
+            request.headerFields, preferNoContextTakeover: true
+        )
         await driveWebSocket(
             connection,
             deadline: deadline,
@@ -472,7 +475,9 @@ extension HTTPServer {
     ) {
         // Negotiate permessage-deflate over the RFC 8441 tunnel: echo it on the 200 and enable it on
         // the engine when the Extended CONNECT offered it (RFC 7692 §5.1 / RFC 9220).
-        let permessageDeflate = WebSocketHandshake.negotiatePermessageDeflate(request.headerFields)
+        let permessageDeflate = WebSocketHandshake.negotiatePermessageDeflate(
+            request.headerFields, preferNoContextTakeover: true
+        )
         try? state.engine.acceptTunnel(  // 200, no END_STREAM (RFC 8441 §5)
             streamID,
             secWebSocketExtensions: permessageDeflate?.headerValue
