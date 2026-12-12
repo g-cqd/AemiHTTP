@@ -30,13 +30,13 @@ public enum BrotliCodec {
         #if canImport(CBrotli)
             let q = Int32(min(max(quality, 0), 11))
             let bound = cbrotli_compress_bound(input.count)
-            return encodeOneShot(input: input, capacity: bound) { dst, cap, src, len in
+            return unsafe encodeOneShot(input: input, capacity: bound) { dst, cap, src, len in
                 Int(unsafe cbrotli_compress(dst, cap, src, len, q))
             }
         #elseif canImport(Compression)
             _ = quality
             let capacity = input.count + (input.count / 2) + 64
-            return encodeOneShot(input: input, capacity: capacity) { dst, cap, src, len in
+            return unsafe encodeOneShot(input: input, capacity: capacity) { dst, cap, src, len in
                 unsafe compression_encode_buffer(dst, cap, src, len, nil, COMPRESSION_BROTLI)
             }
         #else
@@ -46,6 +46,7 @@ public enum BrotliCodec {
     }
 
     #if canImport(CBrotli) || canImport(Compression)
+        @unsafe
         private static func encodeOneShot(
             input: [UInt8],
             capacity: Int,
@@ -60,7 +61,7 @@ public enum BrotliCodec {
                     guard let srcBase = src.baseAddress, let dstBase = dst.baseAddress else {
                         return 0
                     }
-                    return body(dstBase, capacity, srcBase, src.count)
+                    return unsafe body(dstBase, capacity, srcBase, src.count)
                 }
             }
             guard written > 0 else {
