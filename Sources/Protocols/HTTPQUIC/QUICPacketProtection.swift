@@ -314,7 +314,7 @@ public struct QUICPacketProtection: Sendable, CustomStringConvertible, CustomDeb
         header: [UInt8],
         packetNumber: UInt64
     ) throws(QUICProtocolError) -> [UInt8] {
-        guard packetNumber <= Self.maxPacketNumber else {
+        guard Self.isValidQUICPacketNumber(packetNumber) else {
             throw .transport(.aeadLimitReached, "packet number exceeds 2^62 - 1 (RFC 9000 §12.3)")
         }
         guard let schedule else { throw .decryptionFailed }
@@ -354,7 +354,7 @@ public struct QUICPacketProtection: Sendable, CustomStringConvertible, CustomDeb
         header: [UInt8],
         packetNumber: UInt64
     ) throws(QUICProtocolError) -> [UInt8] {
-        guard packetNumber <= Self.maxPacketNumber else {
+        guard Self.isValidQUICPacketNumber(packetNumber) else {
             throw .transport(.aeadLimitReached, "packet number exceeds 2^62 - 1 (RFC 9000 §12.3)")
         }
         guard ciphertext.count >= 16, let schedule else { throw .decryptionFailed }
@@ -417,8 +417,9 @@ public struct QUICPacketProtection: Sendable, CustomStringConvertible, CustomDeb
         lengthBytes: Int,
         largestReceived: UInt64
     ) -> UInt64 {
+        let clampedLength = Self.isValidQUICPNByteLength(lengthBytes) ? lengthBytes : 4
         let expected = largestReceived &+ 1
-        let nbits = UInt64(lengthBytes * 8)
+        let nbits = UInt64(clampedLength * 8)
         let win: UInt64 = 1 << nbits
         let half = win >> 1
         let mask = win &- 1

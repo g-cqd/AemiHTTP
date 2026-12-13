@@ -128,7 +128,9 @@ public struct TLSRecordProtector: Sendable, CustomStringConvertible, CustomDebug
     /// rekey (Phase 3b sends KeyUpdate and calls ``ratchet()``).
     @Proof(.establishes, .smt2("tls13_record_nonce_limits!margin_ok"))
     public var needsKeyUpdate: Bool {
-        sequenceNumber >= suite.protectionSoftLimit - Self.keyUpdateMargin
+        let limit = suite.protectionSoftLimit
+        return sequenceNumber
+            >= Self.tlsKeyUpdateThreshold(limit: limit, margin: Self.keyUpdateMargin)
     }
 
     /// §7.2's KeyUpdate ratchet: `traffic_secret_N+1 = HKDF-Expand-Label(traffic_secret_N,
@@ -161,7 +163,9 @@ public struct TLSRecordProtector: Sendable, CustomStringConvertible, CustomDebug
         guard fragment.count <= TLSRecordLimits.maxPlaintextLength else {
             throw .oversizeFragment
         }
-        guard sequenceNumber < suite.protectionSoftLimit else {
+        let seqInt = Int(clamping: sequenceNumber)
+        let limInt = Int(clamping: suite.protectionSoftLimit)
+        guard Self.isWithinTLSRecordLimit(sequence: seqInt, limit: limInt) else {
             throw .recordLimitReached
         }
         guard let aeadKey else {
@@ -226,7 +230,9 @@ public struct TLSRecordProtector: Sendable, CustomStringConvertible, CustomDebug
         guard body.count <= TLSRecordLimits.maxCiphertextLength else {
             throw .recordOverflow
         }
-        guard sequenceNumber < suite.protectionSoftLimit else {
+        let seqInt = Int(clamping: sequenceNumber)
+        let limInt = Int(clamping: suite.protectionSoftLimit)
+        guard Self.isWithinTLSRecordLimit(sequence: seqInt, limit: limInt) else {
             throw .recordLimitReached
         }
         guard body.count >= suite.tagLength + 1, let aeadKey else {
