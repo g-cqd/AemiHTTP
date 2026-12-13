@@ -236,6 +236,154 @@ struct HTTP2ConsumptionWindowTests {
         #expect(H2Window.windowUpdates(connection.outboundBytes()).contains(returned))
     }
 
+    // MARK: Formal TLA+ conservation & anti-stall regression guards
+
+    @Test(
+        "stream-scoped flowControlError on gated DATA returns credit to the connection window (§6.9.1)"
+    )
+    func streamFlowControlErrorReturnsConnectionCredit() throws {
+        var connection = try H2Window.gated(
+            streamWindow: 2 * H2Window.frame,
+            connectionWindow: 4 * H2Window.frame
+        )
+        _ = try connection.receive(H2Wire.openStream(streamID: 1))
+        _ = try connection.receive(H2Window.dataFrames(streamID: 1, total: 2 * H2Window.frame))
+        _ = connection.outboundBytes()
+        #expect(connection.outstandingReceiveCredit == 2 * H2Window.frame)
+
+        // One extra byte exceeds stream 1's window (stream-scoped FLOW_CONTROL_ERROR); stream 1 is
+        // reset, the connection stays alive, and its 2-frame credit must return to the connection window.
+        H2Wire.expectStreamError(
+            .flowControlError,
+            on: 1,
+            feeding: H2Window.dataFrame(streamID: 1, count: 1),
+            connection: &connection
+        )
+        #expect(connection.outstandingReceiveCredit == 0)
+        #expect(!connection.isStreamOpen(HTTP2StreamID(1)))
+        #expect(connection.connectionReceiveWindow == 4 * H2Window.frame)
+    }
+
+    @Test(
+        "stream-scoped route body limit error on streaming DATA returns credit to the connection window"
+    )
+    func streamingBodyLimitErrorReturnsConnectionCredit() throws {
+        let limits = HTTPLimits(
+            maxBodySize: 2 * H2Window.frame,
+            streamReceiveWindow: 4 * H2Window.frame,
+            connectionReceiveWindow: 4 * H2Window.frame
+        )
+        var settings = HTTP2Settings()
+        settings.initialWindowSize = 4 * H2Window.frame
+        let policy = RequestBodyPolicy(isStreaming: true)
+        var connection = try H2Wire.handshaked(
+            localSettings: settings,
+            limits: limits
+        ) { _, _ in policy }
+        _ = try connection.receive(H2Wire.openStream(streamID: 1))
+        _ = try connection.receive(H2Window.dataFrames(streamID: 1, total: 2 * H2Window.frame))
+        _ = connection.outboundBytes()
+        #expect(connection.outstandingReceiveCredit == 2 * H2Window.frame)
+
+        // Next chunk exceeds maxBodySize (stream-scoped ENHANCE_YOUR_CALM) before returning the record
+        // to the table — must still return the 2 frames of outstanding connection credit.
+        H2Wire.expectStreamError(
+            .enhanceYourCalm,
+            on: 1,
+            feeding: H2Window.dataFrame(streamID: 1, count: 1),
+            connection: &connection
+        )
+        #expect(connection.outstandingReceiveCredit == 0)
+        #expect(!connection.isStreamOpen(HTTP2StreamID(1)))
+    }
+
+    @Test("malformed trailers on a streaming upload return credit to the connection window")
+    func malformedTrailersReturnConnectionCredit() throws {
+        var connection = try H2Window.gated(connectionWindow: 4 * H2Window.frame)
+        _ = try connection.receive(H2Wire.openStream(streamID: 1))
+        _ = try connection.receive(H2Window.dataFrames(streamID: 1, total: 2 * H2Window.frame))
+        _ = connection.outboundBytes()
+        #expect(connection.outstandingReceiveCredit == 2 * H2Window.frame)
+
+        // Uppercase trailer name is a stream-scoped PROTOCOL_ERROR (§8.2.1); must return credit.
+        let badTrailer = H2Wire.headers(
+            streamID: 1,
+            fields: [HPACKField(name: "Bad-Trailer", value: "1")],
+            endStream: true
+        )
+        H2Wire.expectStreamError(
+            .protocolError,
+            on: 1,
+            feeding: badTrailer,
+            connection: &connection
+        )
+        #expect(connection.outstandingReceiveCredit == 0)
+        #expect(!connection.isStreamOpen(HTTP2StreamID(1)))
+    }
+
+    @Test("closeTunnel on a closed tunnel returns unconsumed credit to the connection window")
+    func closeTunnelReturnsConnectionCredit() throws {
+        var settings = HTTP2Settings()
+        settings.enableConnectProtocol = true
+        settings.initialWindowSize = H2Window.streamWindow
+        var connection = try H2Window.gated(
+            connectionWindow: 4 * H2Window.frame,
+            localSettings: settings,
+            streamsBody: false
+        )
+        _ = try connection.receive(
+            H2Wire.headers(
+                streamID: 1,
+                fields: H2Wire.requestFields(method: "CONNECT", path: "/ws")
+                    + [HPACKField(name: ":protocol", value: "websocket")],
+                endStream: false
+            )
+        )
+        try connection.acceptTunnel(HTTP2StreamID(1))
+        _ = try connection.receive(H2Window.dataFrame(streamID: 1, count: H2Window.frame))
+        _ = try connection.receive(
+            H2Wire.data(
+                streamID: 1,
+                payload: [UInt8](repeating: 0x61, count: H2Window.frame),
+                endStream: true
+            )
+        )
+        _ = connection.outboundBytes()
+        #expect(connection.outstandingReceiveCredit == 2 * H2Window.frame)
+
+        try connection.closeTunnel(HTTP2StreamID(1))
+        #expect(connection.outstandingReceiveCredit == 0)
+        #expect(!connection.isStreamOpen(HTTP2StreamID(1)))
+        let updates = H2Window.windowUpdates(connection.outboundBytes())
+        #expect(
+            updates.contains(H2Window.Update(streamID: .connection, increment: 2 * H2Window.frame)))
+    }
+
+    @Test(
+        "debiting below half window flushes previously accrued connection credit (TLA+ anti-stall)")
+    func debitBelowHalfWindowFlushesAccruedConnectionCredit() throws {
+        // Exact 5-step trace surfaced by HTTP2FlowControl.tla (ConnCap=4, StreamCap=2):
+        // 1 frame received + consumed accrues below half; 2 more frames drive remaining to 1 (< 4/2),
+        // which must immediately flush the 1-frame accrued credit instead of letting it sit stranded.
+        var connection = try H2Window.gated(
+            streamWindow: 2 * H2Window.frame,
+            connectionWindow: 4 * H2Window.frame
+        )
+        _ = try connection.receive(H2Wire.openStream(streamID: 1))
+        _ = connection.outboundBytes()
+
+        _ = try connection.receive(H2Window.dataFrame(streamID: 1, count: H2Window.frame))
+        connection.replenishReceiveWindow(HTTP2StreamID(1), consumed: H2Window.frame)
+        let beforeDebit = H2Window.windowUpdates(connection.outboundBytes())
+        #expect(!beforeDebit.contains { $0.streamID == .connection })
+
+        // Next 2 frames arrive without consumption, driving connectionReceiveWindow from 3 -> 1 (< 2).
+        _ = try connection.receive(H2Window.dataFrames(streamID: 1, total: 2 * H2Window.frame))
+        let updates = H2Window.windowUpdates(connection.outboundBytes())
+        #expect(updates.contains(H2Window.Update(streamID: .connection, increment: H2Window.frame)))
+        #expect(connection.connectionReceiveWindow == 2 * H2Window.frame)
+    }
+
     // MARK: The buffered path is unchanged
 
     @Test("a buffered route's WINDOW_UPDATE cadence is byte-identical to arrival-replenish")

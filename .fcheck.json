@@ -7,6 +7,12 @@
       ],
       "solver": "aemiformal"
     },
+    "tla": {
+      "paths": [
+        "docs/formal"
+      ],
+      "verify": true
+    },
     "require": [
       "smt2:availableBytes",
       "smt2:canIncreaseWindow",
@@ -37,7 +43,12 @@
       "smt2:tls13_server_handshake!step_ev2",
       "smt2:tls13_server_handshake!step_ev3",
       "smt2:tls13_client_handshake!s5",
-      "smt2:tls13_client_handshake!s6"
+      "smt2:tls13_client_handshake!s6",
+      "tla:HTTP2FlowControl!AntiStallThreshold",
+      "tla:HTTP2FlowControl!BoundedUnconsumedMemory",
+      "tla:HTTP2FlowControl!ConnectionWindowConservation",
+      "tla:HTTP2FlowControl!OutstandingMatchesActiveStreams",
+      "tla:HTTP2FlowControl!StreamWindowConservation"
     ]
   }
 }

@@ -104,7 +104,17 @@ def check_fcheck_bidirectional_lock() -> None:
         print("NOTE: fcheck not found on PATH; skipping bidirectional AST lock check locally")
         return
     proc = subprocess.run(
-        [fcheck, "proofs", "Sources/Protocols/HTTPTLS", "Sources/Protocols/HTTPQUIC", "--strict"],
+        [
+            fcheck,
+            "proofs",
+            "Sources/Core/HTTPCore",
+            "Sources/Protocols/HPACK",
+            "Sources/Protocols/HTTP2",
+            "Sources/Protocols/HTTPTLS",
+            "Sources/Protocols/HTTPQUIC",
+            "--verify-tla",
+            "--strict",
+        ],
         cwd=ROOT,
         text=True,
         capture_output=True,

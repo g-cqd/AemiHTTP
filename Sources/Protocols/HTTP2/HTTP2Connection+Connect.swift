@@ -45,7 +45,9 @@ extension HTTP2Connection {
     /// Queues `bytes` as DATA on a tunnel stream (RFC 8441 §5), flow-controlled like any body and
     /// deferred past the send window until a WINDOW_UPDATE opens it (RFC 9113 §6.9).
     public mutating func sendTunnelData(_ streamID: HTTP2StreamID, _ bytes: [UInt8]) {
-        guard var record = streams.removeValue(forKey: streamID), record.isTunnel else {
+        guard streams[streamID]?.isTunnel == true,
+            var record = streams.removeValue(forKey: streamID)
+        else {
             return
         }
         record.pending.append(contentsOf: bytes)
@@ -57,7 +59,13 @@ extension HTTP2Connection {
         guard var record = streams.removeValue(forKey: streamID) else {
             return
         }
-        try record.stream.sendData(endStream: true)
+        do {
+            try record.stream.sendData(endStream: true)
+        }
+        catch {
+            streams[streamID] = record
+            throw error
+        }
         record.pendingEndStream = true
         guard record.pendingOffset >= record.pending.count else {
             flushStream(streamID, &record)  // END_STREAM rides the last queued DATA frame
@@ -69,9 +77,8 @@ extension HTTP2Connection {
             streams[streamID] = record
             return
         }
-        // Record the clean close so a later frame on this id is scoped per RFC 9113 §5.1 (matching
-        // flushStream); without it a reuse of this tunnel's id would read as an idle-stream error.
-        streams[streamID] = nil
-        markStreamClosed(streamID, reason: .endStream)
+        // Record the clean close and return any unconsumed receive credit to the connection window
+        // (RFC 9113 §5.1 / §6.9.1, matching flushStream).
+        retire(streamID, &record, reason: .endStream)
     }
 }

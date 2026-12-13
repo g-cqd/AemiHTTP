@@ -15,7 +15,7 @@ def varintPrefixLength_post (firstByte : UInt8) (result : Int64) : Prop :=
 
 /-- Executable Lean 4 model lifted from `QUICVarint.varintPrefixLength(_:)`. -/
 def varintPrefixLength (firstByte : UInt8) : Int64 :=
-  let prefix := (firstByte >>> 6); if (prefix = 0) then 1 else if (prefix = 1) then 2 else if (prefix = 2) then 4 else 8
+  let «prefix» := (firstByte >>> 6); if («prefix» = 0) then 1 else if («prefix» = 1) then 2 else if («prefix» = 2) then 4 else 8
 
 /-- Kernel-checked functional specification theorem for `QUICVarint.varintPrefixLength(_:)`. -/
 theorem varintPrefixLength_spec (firstByte : UInt8) :

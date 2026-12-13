@@ -45,8 +45,15 @@ extension HTTP2Connection {
             throw .connection(.internalError, "response for an unknown stream")
         }
         let hasBody = !body.isEmpty
-        // Advance the state machine before touching the encoder, so a bad state never desyncs HPACK.
-        try record.stream.sendHeaders(endStream: !hasBody)
+        // Advance the state machine before touching the encoder, so a bad state never desyncs HPACK
+        // and never drops the stream record with unreturned receive credit.
+        do {
+            try record.stream.sendHeaders(endStream: !hasBody)
+        }
+        catch {
+            streams[streamID] = record
+            throw error
+        }
         let block = encodeResponseSection(response)
         var headerFlags: HTTP2FrameFlags = [.endHeaders]
         if !hasBody { headerFlags.insert(.endStream) }

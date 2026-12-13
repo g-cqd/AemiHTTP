@@ -2,6 +2,11 @@
   "declarations" : {
     "HPACKDynamicTable.dynamicRingSlot(position:count:)|smt2:dynamicRingSlot" : "50ab92bab27aa42c1fe998045e9a2b34878086cb0e9a307f35c37c7d35afac70",
     "HPACKDynamicTable.relativeIndex(insertCount:sequence:)|smt2:relativeIndex" : "a18e03c75238f0d8c8b5f476ad7f01169a1b716be2e170785592aa6db943c230",
+    "HTTP2Connection.creditConnectionReceiveWindow(by:)|tla:HTTP2FlowControl!ConnectionWindowConservation" : "3943be70ffc4e8a29647c69def7ca6ae25efb1fe06711ab00788530faeb419fa",
+    "HTTP2Connection.creditReceiveWindows(_:_:by:endStream:)|tla:HTTP2FlowControl!StreamWindowConservation" : "cff6a3e9aa57def8f5b2b7fd5a8b80fbeec94ec0f37a0b1a25468db464078158",
+    "HTTP2Connection.flushAccruedReceiveWindows(_:_:endStream:)|tla:HTTP2FlowControl!AntiStallThreshold" : "6c0edc183d3c19a1ae8fb915a14057a43df0fa2ecdbaf94a7dfd842e9cb1ad4d",
+    "HTTP2Connection.receiveData(_:into:)|tla:HTTP2FlowControl!BoundedUnconsumedMemory" : "6c31582e906a2090f95e8a8a9895e605bd2d6087c429e85a6b27df5e432eb0f9",
+    "HTTP2Connection.receiveData(_:into:)|tla:HTTP2FlowControl!OutstandingMatchesActiveStreams" : "6c31582e906a2090f95e8a8a9895e605bd2d6087c429e85a6b27df5e432eb0f9",
     "HTTP2FlowControlWindow.availableBytes(size:)|smt2:availableBytes" : "bdb391e95b3957c61f407ca736cb894426075c647545aaa5c6299b6ec1378830",
     "HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)|smt2:canIncreaseWindow" : "e1c93954dd7492e388b67fd35e4dc74878296ed3a62ca42138c5ec3eaca7e72d",
     "HTTP2FlowControlWindow.grantReservation(requested:available:)|smt2:grantReservation" : "cae0aa4d6bab5e55af395033fccdcfc5ae816ae41496f211dd12ab0b53a76a26",

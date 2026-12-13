@@ -19,9 +19,21 @@
 //
 
 internal import AemiKernel
+internal import Contracts
 internal import HTTPCore
 
 extension HTTP2Connection {
+    @Proof(
+        .realizes,
+        .tla("HTTP2FlowControl!OutstandingMatchesActiveStreams"),
+        note:
+            "restores StreamRecord on every stream-scoped throw so retireStream returns receiveOutstanding"
+    )
+    @Proof(
+        .realizes,
+        .tla("HTTP2FlowControl!BoundedUnconsumedMemory"),
+        note: "DATA payload bounded by both connection and stream receive windows"
+    )
     mutating func receiveData(
         _ frame: BorrowedFrame<HTTP2FrameHeader>,
         into events: inout [Event]
@@ -30,7 +42,8 @@ extension HTTP2Connection {
         // `removeValue` (not a subscript read) hands sole ownership of the record's body buffer to
         // `record`, so the append below mutates it in place. A subscript read would leave the dict
         // sharing the buffer, making every DATA frame copy the whole accumulated body — O(n²) over a
-        // streamed upload. On any throw the record is simply dropped (the connection is closing).
+        // streamed upload. Any thrown error before `record` is stored back must restore it so a
+        // stream-scoped error's `retireStream` still returns `record.receiveOutstanding` (§6.9.1).
         guard var record = streams.removeValue(forKey: streamID) else {
             // DATA on a recently-closed stream is a STREAM_CLOSED stream error (§5.1); on a
             // never-opened (idle) stream it is a connection PROTOCOL_ERROR (audit F1).
@@ -39,6 +52,23 @@ extension HTTP2Connection {
             }
             throw .connection(.protocolError, "DATA on an unopened stream")
         }
+        do {
+            try applyDataFrame(streamID, &record, frame: frame, into: &events)
+        }
+        catch {
+            if streams[streamID] == nil {
+                streams[streamID] = record
+            }
+            throw error
+        }
+    }
+
+    private mutating func applyDataFrame(
+        _ streamID: HTTP2StreamID,
+        _ record: inout StreamRecord,
+        frame: BorrowedFrame<HTTP2FrameHeader>,
+        into events: inout [Event]
+    ) throws(HTTP2Error) {
         // The entire DATA payload (incl. any padding) is flow-controlled (RFC 9113 §6.9.1).
         let length = frame.payload.byteCount
         guard length <= connectionReceiveWindow else {
@@ -63,6 +93,7 @@ extension HTTP2Connection {
         // and the driver credits it back through `replenishReceiveWindow` as that handler takes bytes.
         if record.isTunnel {
             debitReceiveWindows(&record, by: length)
+            flushAccruedReceiveWindows(streamID, &record, endStream: endStream)
             streams[streamID] = record
             if body.byteCount > 0 {
                 // The one copy that has to exist: the event outlives the borrowed buffer.
@@ -128,6 +159,7 @@ extension HTTP2Connection {
             throw .stream(streamID, .enhanceYourCalm, "request body exceeds the route limit")
         }
         debitReceiveWindows(&record, by: length)
+        flushAccruedReceiveWindows(streamID, &record, endStream: endStream)
         streams[streamID] = record
         if body.byteCount > 0 {
             // The one copy that has to exist: the chunk is handed to the driver and outlives the
@@ -175,6 +207,40 @@ extension HTTP2Connection {
         record.receiveOutstanding += length
     }
 
+    /// Releases previously accrued credit if debiting just drove remaining headroom below half the
+    /// window, preserving the anti-stall invariant on gated streams (RFC 9113 §6.9).
+    @Proof(
+        .realizes,
+        .tla("HTTP2FlowControl!AntiStallThreshold"),
+        note: "flushes accrued credit whenever debiting drives remaining window below half"
+    )
+    private mutating func flushAccruedReceiveWindows(
+        _ streamID: HTTP2StreamID,
+        _ record: inout StreamRecord,
+        endStream: Bool
+    ) {
+        if Self.shouldRelease(
+            accrued: connectionReceiveConsumed,
+            remaining: connectionReceiveWindow,
+            window: limits.connectionReceiveWindow
+        ) {
+            writer.writeWindowUpdate(.connection, increment: connectionReceiveConsumed)
+            connectionReceiveWindow += connectionReceiveConsumed
+            connectionReceiveConsumed = 0
+        }
+        if !endStream,
+            Self.shouldRelease(
+                accrued: record.receiveConsumed,
+                remaining: record.receiveWindow,
+                window: localSettings.initialWindowSize
+            )
+        {
+            writer.writeWindowUpdate(streamID, increment: record.receiveConsumed)
+            record.receiveWindow += record.receiveConsumed
+            record.receiveConsumed = 0
+        }
+    }
+
     /// Credits `consumed` octets back to both receive windows, emitting a WINDOW_UPDATE for each once
     /// half that window has accrued so a large upload keeps flowing (RFC 9113 §6.9).
     ///
@@ -182,6 +248,11 @@ extension HTTP2Connection {
     /// this stream actually still owes, so a mis-reporting consumer can never manufacture window. The
     /// stream window is not credited after END_STREAM — no further DATA can arrive on it — but the
     /// *connection* window always is: it outlives every stream (§6.9.1).
+    @Proof(
+        .realizes,
+        .tla("HTTP2FlowControl!StreamWindowConservation"),
+        note: "clamped credit preserves stream window + outstanding + consumed conservation"
+    )
     mutating func creditReceiveWindows(
         _ streamID: HTTP2StreamID,
         _ record: inout StreamRecord,
@@ -231,6 +302,11 @@ extension HTTP2Connection {
     /// Split out because a retired stream must still return its outstanding credit here — the
     /// connection window is shared and outlives any single stream, so leaking a reset upload's octets
     /// would permanently shrink every future stream's headroom.
+    @Proof(
+        .realizes,
+        .tla("HTTP2FlowControl!ConnectionWindowConservation"),
+        note: "connection window + outstanding + consumed always equals connectionReceiveWindow"
+    )
     mutating func creditConnectionReceiveWindow(by consumed: Int) {
         guard consumed > 0 else {
             return
