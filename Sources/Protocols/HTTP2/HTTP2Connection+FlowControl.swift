@@ -350,6 +350,17 @@ extension HTTP2Connection {
     /// WINDOW_UPDATE. Each chunk's payload is appended as a slice — no per-frame intermediate `Array`.
     /// The stream is dropped only once fully flushed and closed; otherwise it is written back so its
     /// pending tail and windows survive.
+    @Proof(
+        .realizes,
+        .tla("HTTP2SendFlowControl!SendByteConservation"),
+        note:
+            "every queued byte is either written to the wire or preserved in pending[pendingOffset...]"
+    )
+    @Proof(
+        .realizes,
+        .tla("HTTP2SendFlowControl!BoundedSendWindows"),
+        note: "reserve never exceeds available connection or stream send window"
+    )
     mutating func flushStream(_ streamID: HTTP2StreamID, _ record: inout StreamRecord) {
         let maxFrame = max(1, remoteSettings.maxFrameSize)
         while record.pendingOffset < record.pending.count {
@@ -395,6 +406,17 @@ extension HTTP2Connection {
     /// drained — so a congested connection serves a more urgent response ahead of a less urgent one
     /// competing for the same window. (HTTP/3 needs no equivalent: its streams are independent tasks
     /// with per-stream transport backpressure, so there is no shared flush to order.)
+    @Proof(
+        .realizes,
+        .tla("HTTP2SendFlowControl!PriorityUrgencyOrder"),
+        note:
+            "flushes ready streams in ascending RFC 9218 urgency order with deterministic stream-id tiebreak"
+    )
+    @Proof(
+        .realizes,
+        .tla("HTTP2SendFlowControl!NoStalledReadyStream"),
+        note: "drains every ready stream until pending bytes or connectionSendWindow are exhausted"
+    )
     @discardableResult
     mutating func flushAll() -> Bool {
         // Collect only streams with pending DATA, so a WINDOW_UPDATE that unblocks nothing (e.g. an
@@ -471,17 +493,27 @@ extension HTTP2Connection {
     }
 
     /// Shifts every open stream's send window by `delta` after SETTINGS_INITIAL_WINDOW_SIZE changes
-    /// (RFC 9113 §6.9.2), flushing any DATA a positive shift unblocks.
+    /// (RFC 9113 §6.9.2), flushing any DATA a positive shift unblocks in RFC 9218 urgency order.
+    ///
+    /// Two-phase atomic check: validates every open stream before mutating or flushing so an overflow
+    /// on any stream rejects the SETTINGS frame without partially emitting DATA frames.
     mutating func shiftStreamSendWindows(by delta: Int) throws(HTTP2Error) {
+        if delta > 0 {
+            for (_, record) in streams
+            where !HTTP2FlowControlWindow.canIncreaseWindow(
+                size: record.sendWindow.size,
+                delta: delta
+            ) {
+                throw .connection(.flowControlError, "stream send window exceeded 2^31-1")
+            }
+        }
         for streamID in Array(streams.keys) {
             guard var record = streams.removeValue(forKey: streamID) else { continue }
-            switch record.sendWindow.shiftInitial(by: delta) {
-                case .applied, .zeroIncrement:
-                    flushStream(streamID, &record)
-                case .overflow:
-                    streams[streamID] = record
-                    throw .connection(.flowControlError, "stream send window exceeded 2^31-1")
-            }
+            _ = record.sendWindow.shiftInitial(by: delta)
+            streams[streamID] = record
+        }
+        if delta > 0 {
+            _ = flushAll()
         }
     }
 }

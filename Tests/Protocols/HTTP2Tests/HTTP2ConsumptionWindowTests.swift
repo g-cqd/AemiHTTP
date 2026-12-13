@@ -384,6 +384,42 @@ struct HTTP2ConsumptionWindowTests {
         #expect(connection.connectionReceiveWindow == 2 * H2Window.frame)
     }
 
+    @Test(
+        "SETTINGS_INITIAL_WINDOW_SIZE overflow is atomic and emits zero partial DATA frames (§6.9.2)"
+    )
+    func settingsInitialWindowOverflowEmitsNoPartialData() throws {
+        var connection = try H2Wire.handshaked()
+        // Shrink peer initial window to 0 so stream 1 queues pending response DATA.
+        _ = try connection.receive(H2Wire.settings([(id: 0x04, value: 0)]))
+        _ = try connection.receive(H2Wire.headers(streamID: 1, fields: H2Wire.requestFields()))
+        _ = try connection.receive(H2Wire.headers(streamID: 3, fields: H2Wire.requestFields()))
+        try connection.respond(
+            to: HTTP2StreamID(1),
+            HTTPResponse(status: .ok),
+            body: [UInt8](repeating: 0x41, count: 16)
+        )
+        // Push stream 3's send window to Int32.max so ANY positive SETTINGS increase overflows it.
+        _ = try connection.receive(
+            H2Wire.frame(.windowUpdate, streamID: 3, payload: [0x7F, 0xFF, 0xFF, 0xFF])
+        )
+        _ = connection.outboundBytes()
+
+        // Increasing SETTINGS_INITIAL_WINDOW_SIZE by +100 would unblock stream 1, but overflows
+        // stream 3 — must reject atomically with FLOW_CONTROL_ERROR without emitting DATA for stream 1.
+        let overflowSettings = H2Wire.settings([(id: 0x04, value: 100)])
+        do {
+            _ = try connection.receive(overflowSettings)
+            Issue.record(
+                "expected connection flowControlError on SETTINGS_INITIAL_WINDOW_SIZE overflow"
+            )
+        }
+        catch {
+            #expect(error.code == .flowControlError)
+        }
+        let emitted = H2Wire.frames(in: connection.outboundBytes())
+        #expect(!emitted.contains { $0.header.type == .data })
+    }
+
     // MARK: The buffered path is unchanged
 
     @Test("a buffered route's WINDOW_UPDATE cadence is byte-identical to arrival-replenish")

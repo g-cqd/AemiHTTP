@@ -1,3 +1,4 @@
+internal import Contracts
 internal import Crypto
 internal import HTTPCore
 internal import HTTPTLS
@@ -201,17 +202,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
                     }
 
                 case .shortHeader(let pn, let keyPhase, let frames):
-                    core.withLock { st in
-                        if keyPhase != st.receiveKeyPhase, let nextC = st.applicationReceiveNext {
-                            st.applicationReceive = nextC
-                            st.applicationReceiveNext = nextC.updatedKeyPhase()
-                            st.receiveKeyPhase = keyPhase
-                            if let curS = st.applicationSend {
-                                st.applicationSend = curS.updatedKeyPhase()
-                                st.sendKeyPhase.toggle()
-                            }
-                        }
-                    }
+                    applyServerKeyPhaseUpdate(packetNumber: pn, keyPhase: keyPhase)
                     try await processIfFresh(pn, in: .application, frames: frames)
 
                 case .retry:
@@ -253,6 +244,27 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
             authenticated: !decoded.isEmpty,
             becameReady: !wasComplete && core.withLock(\.handshakeComplete)
         )
+    }
+
+    @Proof(
+        .realizes,
+        .tla("QUICKeyPhase!AEADLimitBound"),
+        note: "resets applicationPacketsEncrypted to 0 on every RFC 9001 §6.1 key-phase rotation"
+    )
+    private func applyServerKeyPhaseUpdate(packetNumber pn: UInt64, keyPhase: Bool) {
+        core.withLock { st in
+            let isHigherPN = st.transport.largestRecvPN[.application].map { pn > $0 } ?? true
+            if isHigherPN, keyPhase != st.receiveKeyPhase, let nextC = st.applicationReceiveNext {
+                st.applicationReceive = nextC
+                st.applicationReceiveNext = nextC.updatedKeyPhase()
+                st.receiveKeyPhase = keyPhase
+                if let curS = st.applicationSend {
+                    st.applicationSend = curS.updatedKeyPhase()
+                    st.sendKeyPhase.toggle()
+                    st.transport.applicationPacketsEncrypted = 0
+                }
+            }
+        }
     }
 
     deinit {

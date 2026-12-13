@@ -6,6 +6,7 @@
 //  and applies all frames, stream coalescing, and ACK/credit sealing in one lock acquisition.
 //
 
+internal import Contracts
 internal import HTTPCore
 
 /// Internal transfer structs for ``PortableQUICConnectionCore/processApplicationBatch(_:)``.
@@ -16,13 +17,14 @@ private enum PortableQUICBatchSupport {
         let appRecvNext: QUICPacketProtection?
         let recvKeyPhase: Bool
         let largestAppPN: UInt64
+        let hasReceivedAppPN: Bool
     }
 
     struct Decoded: Sendable {
         var recv: QUICPacketProtection
         var nextRecv: QUICPacketProtection?
         var keyPhase: Bool
-        var keyPhaseUpdated = false
+        var keyPhaseUpdates = 0
         var failedCount: UInt64 = 0
         var packets: [(pn: UInt64, frames: [QUICFrame])] = []
     }
@@ -71,7 +73,8 @@ extension PortableQUICConnectionCore {
                 appRecv: appRecv,
                 appRecvNext: st.applicationReceiveNext,
                 recvKeyPhase: st.receiveKeyPhase,
-                largestAppPN: st.transport.largestRecvPN[.application] ?? 0
+                largestAppPN: st.transport.largestRecvPN[.application] ?? 0,
+                hasReceivedAppPN: st.transport.largestRecvPN[.application] != nil
             )
         }
         guard let snapshot else {
@@ -84,6 +87,7 @@ extension PortableQUICConnectionCore {
             keyPhase: snapshot.recvKeyPhase
         )
         var largestPN = snapshot.largestAppPN
+        var hasReceived = snapshot.hasReceivedAppPN
         result.packets.reserveCapacity(datagrams.count)
         do {
             for dgram in datagrams {
@@ -100,13 +104,17 @@ extension PortableQUICConnectionCore {
                     result.failedCount &+= 1
                     continue
                 }
-                if pkt.keyPhase != result.keyPhase, let next = result.nextRecv {
+                let isHigherPN = !hasReceived || pkt.packetNumber > largestPN
+                if isHigherPN, pkt.keyPhase != result.keyPhase, let next = result.nextRecv {
                     result.recv = next
                     result.nextRecv = next.updatedKeyPhase()
                     result.keyPhase = pkt.keyPhase
-                    result.keyPhaseUpdated = true
+                    result.keyPhaseUpdates += 1
                 }
-                if pkt.packetNumber > largestPN { largestPN = pkt.packetNumber }
+                if !hasReceived || pkt.packetNumber > largestPN {
+                    largestPN = pkt.packetNumber
+                    hasReceived = true
+                }
                 if let misplaced = QUICFrame.packetTypeViolation(
                     in: pkt.frames, space: .application
                 ) {
@@ -122,6 +130,37 @@ extension PortableQUICConnectionCore {
         return result
     }
 
+    @Proof(
+        .realizes,
+        .tla("QUICKeyPhase!GenerationSynchronized"),
+        note:
+            "advances send keys by exact keyPhaseUpdates count so even multi-update batches stay synchronized"
+    )
+    @Proof(
+        .realizes,
+        .tla("QUICKeyPhase!PhaseMatchesGeneration"),
+        note: "toggles sendKeyPhase once per generation advance to match recvKeyPhase"
+    )
+    private static func applyBatchKeyUpdates(
+        _ decoded: PortableQUICBatchSupport.Decoded,
+        to st: inout SendState
+    ) {
+        guard decoded.keyPhaseUpdates > 0 else {
+            return
+        }
+        st.applicationReceive = decoded.recv
+        st.applicationReceiveNext = decoded.nextRecv
+        st.receiveKeyPhase = decoded.keyPhase
+        if var curSend = st.applicationSend {
+            for _ in 0 ..< decoded.keyPhaseUpdates {
+                curSend = curSend.updatedKeyPhase()
+                st.sendKeyPhase.toggle()
+            }
+            st.applicationSend = curSend
+            st.transport.applicationPacketsEncrypted = 0
+        }
+    }
+
     private func applyApplicationBatch(
         _ decoded: PortableQUICBatchSupport.Decoded
     ) async throws -> PortableQUICBatchSupport.Outcome {
@@ -131,16 +170,7 @@ extension PortableQUICConnectionCore {
                 if decoded.failedCount > 0 {
                     try st.recordDecryptionFailures(decoded.failedCount, suite: decoded.recv.suite)
                 }
-                if decoded.keyPhaseUpdated, decoded.keyPhase != st.receiveKeyPhase {
-                    st.applicationReceive = decoded.recv
-                    st.applicationReceiveNext = decoded.nextRecv
-                    st.receiveKeyPhase = decoded.keyPhase
-                    if let curSend = st.applicationSend {
-                        st.applicationSend = curSend.updatedKeyPhase()
-                        st.sendKeyPhase.toggle()
-                        st.transport.applicationPacketsEncrypted = 0
-                    }
-                }
+                Self.applyBatchKeyUpdates(decoded, to: &st)
                 var out = PortableQUICBatchSupport.Outcome()
                 for entry in decoded.packets
                 where st.recordReceived(entry.pn, in: .application, frames: entry.frames) {

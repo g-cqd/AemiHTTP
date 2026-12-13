@@ -48,7 +48,14 @@
       "tla:HTTP2FlowControl!BoundedUnconsumedMemory",
       "tla:HTTP2FlowControl!ConnectionWindowConservation",
       "tla:HTTP2FlowControl!OutstandingMatchesActiveStreams",
-      "tla:HTTP2FlowControl!StreamWindowConservation"
+      "tla:HTTP2FlowControl!StreamWindowConservation",
+      "tla:HTTP2SendFlowControl!BoundedSendWindows",
+      "tla:HTTP2SendFlowControl!NoStalledReadyStream",
+      "tla:HTTP2SendFlowControl!PriorityUrgencyOrder",
+      "tla:HTTP2SendFlowControl!SendByteConservation",
+      "tla:QUICKeyPhase!AEADLimitBound",
+      "tla:QUICKeyPhase!GenerationSynchronized",
+      "tla:QUICKeyPhase!PhaseMatchesGeneration"
     ]
   }
 }

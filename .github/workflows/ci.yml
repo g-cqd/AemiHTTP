@@ -84,6 +84,27 @@ jobs:
           REQUIRE_FCHECK: "1"
         run: python3 docs/formal/verify.py
 
+  lean-proofs:
+    name: Verification · Lean 4 Kernel Proofs (AemiHTTPSpec)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Setup · Check Out Sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup · Install elan & Lean 4.21.0
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain leanprover/lean4:v4.21.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Verify · Kernel-check Proofs/AemiHTTPSpec (zero-sorry, --wfail)
+        run: |
+          cd Proofs/AemiHTTPSpec
+          lake build --wfail
+          if grep -Eq '\bsorry\b|\badmit\b' AemiHTTPSpec.lean; then
+            echo "error: sorry/admit found in AemiHTTPSpec.lean" >&2
+            exit 1
+          fi
+
   strict-memory-safety:
     name: Verification · Strict Memory Safety Budget · macOS
     needs: ci
