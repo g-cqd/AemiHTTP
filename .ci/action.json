@@ -1,28 +1,102 @@
 {
   "swift": {
-    "versions": ["6.4.1"],
-    "environment": { "HTTP_WARNINGS_AS_ERRORS": "1" },
+    "versions": [
+      "6.4.1"
+    ],
+    "environment": {
+      "HTTP_WARNINGS_AS_ERRORS": "1"
+    },
     "parallel": false,
-    "testSkips": { "debug": ["AcceptBackpressureTests"] }
+    "testSkips": {
+      "debug": [
+        "AcceptBackpressureTests"
+      ]
+    }
   },
-  "runners": { "macOS": ["self-hosted", "macOS", "ARM64"], "linux": ["ubuntu-latest"] },
+  "runners": {
+    "macOS": [
+      "self-hosted",
+      "macOS",
+      "ARM64"
+    ],
+    "linux": [
+      "ubuntu-latest"
+    ]
+  },
   "checks": {
-    "macos-release": ["push", "pull-request", "merge-queue", "tag", "dispatch", "nightly"],
+    "macos-release": [
+      "push",
+      "pull-request",
+      "merge-queue",
+      "tag",
+      "dispatch",
+      "nightly"
+    ],
     "linux-address": [],
     "linux-thread": [],
     "macos-address": [],
     "macos-thread": []
   },
   "quality": {
-    "include": ["/Package.swift", "Sources/**", "Tests/**"]
+    "include": [
+      "/Package.swift",
+      "Sources/**",
+      "Tests/**"
+    ],
+    "rules": {
+      "custom": [
+        {
+          "id": "trap-free-request-path",
+          "mode": "forbid",
+          "pattern": "\\b(fatalError|preconditionFailure|assertionFailure|precondition|assert)\\s*\\(|\\.unsafelyUnwrapped\\b",
+          "include": [
+            "Sources/Protocols/HTTP1/**",
+            "Sources/Protocols/HTTP2/**",
+            "Sources/Protocols/HPACK/**",
+            "Sources/Protocols/WebSocket/**",
+            "Sources/Server/HTTPServer/**"
+          ],
+          "exclude": [
+            "**/Fixtures/**",
+            "**/Generated/**"
+          ],
+          "stripComments": true,
+          "allowMarker": "lint:allow",
+          "message": "process-aborting trap forbidden in request-handling target"
+        },
+        {
+          "id": "rfc-citation-in-parsers",
+          "mode": "require-per-file",
+          "pattern": "RFC\\s*[0-9]|§",
+          "include": [
+            "Sources/**/*Parser.swift"
+          ],
+          "exclude": [
+            "**/Fixtures/**",
+            "**/Generated/**"
+          ],
+          "stripComments": false,
+          "message": "wire parser must cite an RFC or section (§)"
+        }
+      ]
+    },
+    "package": {
+      "forbiddenDependencies": [
+        "swift-nio"
+      ],
+      "pins": {
+        "forbidBranches": true,
+        "requireFullHexRevision": true,
+        "canonicalURLs": {
+          "aemi": "https://github.com/g-cqd/Aemi.git",
+          "aemijson": "https://github.com/g-cqd/AemiJSON.git",
+          "aemiregex": "https://github.com/g-cqd/AemiRegex.git",
+          "contracts": "https://github.com/g-cqd/Contracts.git"
+        }
+      }
+    }
   },
   "commands": [
-    {
-      "id": "graph-gates",
-      "title": "Quality · Dependency Graph, Trap-Free Request Path & RFC Citations",
-      "run": "scripts/ci-gates.sh",
-      "after": "macos-debug"
-    },
     {
       "id": "coverage-gate",
       "title": "Coverage · Sources Lines ≥ 85% · macOS",
@@ -33,7 +107,10 @@
       "id": "mutation",
       "title": "Verification · Mutation (litmus)",
       "os": "macOS",
-      "cadence": ["nightly", "dispatch"],
+      "cadence": [
+        "nightly",
+        "dispatch"
+      ],
       "mutation": {
         "paths": [
           "Sources/Core/HTTPCore/**",
