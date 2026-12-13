@@ -17,6 +17,7 @@
 //  (≈ `maxSize / 32` entries, since every entry is ≥ 32 octets).
 //
 
+internal import Contracts
 public import HTTPCore
 
 internal import struct AemiKernel.RingQueue
@@ -53,10 +54,33 @@ public struct HPACKDynamicTable: Sendable, Equatable {
         count == 0
     }
 
+    /// Maps a live entry's absolute insertion `sequence` to its RFC 7541 §2.3.3 relative index (`>= 62`).
+    @Proof(.realizes, .smt2("relativeIndex"))
+    @Spec(
+        requires: [
+            "insertCount >= 1", "insertCount <= 1_000_000_000", "sequence >= 0",
+            "sequence < insertCount"
+        ],
+        ensures: ["result >= 62"]
+    )
+    static func relativeIndex(insertCount: Int, sequence: Int) -> Int {
+        61 + 1 + (insertCount - 1 - sequence)
+    }
+
+    /// Maps an in-bounds dynamic table position (`0 ..< count`) to its newest-first ring slot (`0 ..< count`).
+    @Proof(.realizes, .smt2("dynamicRingSlot"))
+    @Spec(
+        requires: ["count >= 1", "count <= 1_000_000_000", "position >= 0", "position < count"],
+        ensures: ["result >= 0", "result < count"]
+    )
+    static func dynamicRingSlot(position: Int, count: Int) -> Int {
+        count - 1 - position
+    }
+
     /// The current relative HPACK index of the (still-live) entry inserted at absolute `sequence`.
     private func hpackIndex(forSequence sequence: Int) -> Int {
         // The newest entry (`sequence == insertCount - 1`) is index 62; older entries count up from there.
-        HPACKStaticTable.count + 1 + (insertCount - 1 - sequence)
+        Self.relativeIndex(insertCount: insertCount, sequence: sequence)
     }
 
     /// Returns the field at combined HPACK index `index`, or `nil` if it addresses no entry.
@@ -70,7 +94,7 @@ public struct HPACKDynamicTable: Sendable, Equatable {
         guard position >= 0, position < count else {
             return nil
         }
-        return entries[count - 1 - position]
+        return entries[Self.dynamicRingSlot(position: position, count: count)]
     }
 
     /// The combined HPACK index of the newest entry exactly equal to `field`, or nil — O(1) (§2.3.3).

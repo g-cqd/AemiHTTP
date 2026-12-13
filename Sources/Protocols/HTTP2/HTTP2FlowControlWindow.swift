@@ -9,6 +9,8 @@
 //  the arithmetic; the engine scopes any violation to the connection or a stream.
 //
 
+internal import Contracts
+
 /// One HTTP/2 flow-control window (RFC 9113 §5.2 / §6.9) — pure arithmetic, scope-agnostic.
 public struct HTTP2FlowControlWindow: Sendable, Equatable {
     /// The maximum window value, 2^31-1 (RFC 9113 §6.9.1).
@@ -24,14 +26,52 @@ public struct HTTP2FlowControlWindow: Sendable, Equatable {
         self.size = initialSize
     }
 
+    /// Computes non-negative sendable octets from a signed flow-control window.
+    @Proof(.realizes, .smt2("availableBytes"))
+    @Spec(ensures: [
+        "result >= 0", "implies(size <= 0, result == 0)", "implies(size > 0, result == size)"
+    ])
+    static func availableBytes(size: Int) -> Int {
+        size > 0 ? size : 0
+    }
+
+    /// Computes how many octets a DATA reservation grants, never exceeding `available` or `requested`.
+    @Proof(.realizes, .smt2("grantReservation"))
+    @Spec(
+        requires: ["available >= 0"],
+        ensures: [
+            "result >= 0", "result <= available", "implies(requested <= 0, result == 0)",
+            "implies(requested > 0, result <= requested)"
+        ]
+    )
+    static func grantReservation(requested: Int, available: Int) -> Int {
+        if requested <= 0 {
+            return 0
+        }
+        return requested < available ? requested : available
+    }
+
+    /// Checks RFC 9113 §6.9.1 window-increment overflow safety (`size + delta <= 2^31 - 1`).
+    @Proof(.realizes, .smt2("canIncreaseWindow"))
+    @Spec(
+        requires: [
+            "size >= -2_147_483_648", "size <= 2_147_483_647", "delta >= -2_147_483_648",
+            "delta <= 2_147_483_647"
+        ],
+        ensures: ["implies(result, size + delta <= 2_147_483_647)"]
+    )
+    static func canIncreaseWindow(size: Int, delta: Int) -> Bool {
+        delta <= 2_147_483_647 - size
+    }
+
     /// The number of octets that may be sent right now (never negative).
-    public var available: Int { max(0, size) }
+    public var available: Int { Self.availableBytes(size: size) }
 
     /// Reserves up to `requested` octets for sending DATA, returning how many the window grants.
     ///
     /// Sending is partial when the window is smaller than the request; a non-positive window grants 0.
     public mutating func reserve(_ requested: Int) -> Int {
-        let granted = min(max(0, requested), available)
+        let granted = Self.grantReservation(requested: requested, available: available)
         size -= granted
         return granted
     }
@@ -56,7 +96,7 @@ public struct HTTP2FlowControlWindow: Sendable, Equatable {
         guard delta != 0 else {
             return .zeroIncrement
         }
-        guard delta <= Self.maxSize - size else {
+        guard Self.canIncreaseWindow(size: size, delta: delta) else {
             return .overflow
         }
         size += delta
@@ -68,7 +108,7 @@ public struct HTTP2FlowControlWindow: Sendable, Equatable {
     /// A positive change that would exceed 2^31-1 is a FLOW_CONTROL_ERROR; a negative change may drive
     /// the window negative, which is valid and throttles the sender until it recovers.
     public mutating func shiftInitial(by delta: Int) -> UpdateOutcome {
-        guard delta <= Self.maxSize - size else {
+        guard Self.canIncreaseWindow(size: size, delta: delta) else {
             return .overflow
         }
         size += delta

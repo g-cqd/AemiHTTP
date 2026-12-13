@@ -9,30 +9,59 @@
 //  integer, so it lives on its own. Iterative; no recursion.
 //
 
+internal import Contracts
+
 /// The RFC 9000 §16 variable-length integer codec.
 public enum QUICVarint {
     /// The largest value representable — a 62-bit unsigned integer (RFC 9000 §16).
     public static let maxValue: UInt64 = (1 << 62) - 1
 
     /// The encoded length, in octets, of the varint starting with `firstByte` (RFC 9000 §16).
+    @Proof(.realizes, .smt2("varintPrefixLength"))
+    @Spec(ensures: ["result == 1 || result == 2 || result == 4 || result == 8"])
+    static func varintPrefixLength(_ firstByte: UInt8) -> Int {
+        let prefix = firstByte >> 6
+        if prefix == 0 {
+            return 1
+        }
+        if prefix == 1 {
+            return 2
+        }
+        if prefix == 2 {
+            return 4
+        }
+        return 8
+    }
+
+    /// The encoded length, in octets, of the varint starting with `firstByte` (RFC 9000 §16).
     ///
     /// The length is `2^(firstByte >> 6)`: the two high bits select 1, 2, 4, or 8 octets.
     public static func encodedLength(firstByte: UInt8) -> Int {
-        1 << (Int(firstByte) >> 6)
+        varintPrefixLength(firstByte)
     }
 
     /// The minimal number of octets needed to encode `value` (RFC 9000 §16).
+    @Proof(.realizes, .smt2("encodedLength"))
+    @Spec(
+        ensures: [
+            "result == 1 || result == 2 || result == 4 || result == 8",
+            "implies(value <= 63, result == 1)",
+            "implies(value >= 64 && value <= 16_383, result == 2)",
+            "implies(value >= 16_384 && value <= 1_073_741_823, result == 4)",
+            "implies(value >= 1_073_741_824, result == 8)"
+        ]
+    )
     public static func encodedLength(of value: UInt64) -> Int {
-        switch value {
-            case 0 ... 63:
-                1
-            case 64 ... 16_383:
-                2
-            case 16_384 ... 1_073_741_823:
-                4
-            default:
-                8
+        if value <= 63 {
+            return 1
         }
+        if value <= 16_383 {
+            return 2
+        }
+        if value <= 1_073_741_823 {
+            return 4
+        }
+        return 8
     }
 
     /// Encodes `value` in its minimal form, appending to `output` (RFC 9000 §16).

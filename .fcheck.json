@@ -8,10 +8,17 @@
       "solver": "aemiformal"
     },
     "require": [
+      "smt2:availableBytes",
+      "smt2:canIncreaseWindow",
+      "smt2:dynamicRingSlot",
+      "smt2:encodedLength",
+      "smt2:grantReservation",
       "smt2:isValidQUICPNByteLength",
       "smt2:isValidQUICPacketNumber",
       "smt2:isWithinTLSRecordLimit",
+      "smt2:relativeIndex",
       "smt2:tlsKeyUpdateThreshold",
+      "smt2:varintPrefixLength",
       "smt2:tls13_server_handshake",
       "smt2:tls13_server_handshake!allowed_edge",
       "smt2:tls13_server_handshake!term_ok",

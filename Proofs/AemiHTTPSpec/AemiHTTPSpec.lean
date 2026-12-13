@@ -5,40 +5,130 @@ set_option linter.unusedVariables false
 
 namespace AemiHTTPSpec
 
-/-- Precondition of `TLSRecordProtector.tlsKeyUpdateThreshold(limit:margin:)`. -/
-def tlsKeyUpdateThreshold_pre (limit : UInt64) (margin : UInt64) : Prop :=
+/-- Precondition of `QUICVarint.varintPrefixLength(_:)`. -/
+def varintPrefixLength_pre (firstByte : UInt8) : Prop :=
   True
 
-/-- Postcondition of `TLSRecordProtector.tlsKeyUpdateThreshold(limit:margin:)`. -/
-def tlsKeyUpdateThreshold_post (limit : UInt64) (margin : UInt64) (result : UInt64) : Prop :=
-  (result ≤ limit) ∧ ((margin ≤ limit) → ((result + margin) = limit)) ∧ ((margin > limit) → (result = 0))
+/-- Postcondition of `QUICVarint.varintPrefixLength(_:)`. -/
+def varintPrefixLength_post (firstByte : UInt8) (result : Int64) : Prop :=
+  ((((result = 1) ∨ (result = 2)) ∨ (result = 4)) ∨ (result = 8))
 
-/-- Executable Lean 4 model lifted from `TLSRecordProtector.tlsKeyUpdateThreshold(limit:margin:)`. -/
-def tlsKeyUpdateThreshold (limit : UInt64) (margin : UInt64) : UInt64 :=
-  (if (limit ≥ margin) then (limit - margin) else 0)
+/-- Executable Lean 4 model lifted from `QUICVarint.varintPrefixLength(_:)`. -/
+def varintPrefixLength (firstByte : UInt8) : Int64 :=
+  let prefix := (firstByte >>> 6); if (prefix = 0) then 1 else if (prefix = 1) then 2 else if (prefix = 2) then 4 else 8
 
-/-- Kernel-checked functional specification theorem for `TLSRecordProtector.tlsKeyUpdateThreshold(limit:margin:)`. -/
-theorem tlsKeyUpdateThreshold_spec (limit : UInt64) (margin : UInt64) :
-    tlsKeyUpdateThreshold_pre limit margin → tlsKeyUpdateThreshold_post limit margin (tlsKeyUpdateThreshold limit margin) := by
-  unfold tlsKeyUpdateThreshold_pre tlsKeyUpdateThreshold_post tlsKeyUpdateThreshold
+/-- Kernel-checked functional specification theorem for `QUICVarint.varintPrefixLength(_:)`. -/
+theorem varintPrefixLength_spec (firstByte : UInt8) :
+    varintPrefixLength_pre firstByte → varintPrefixLength_post firstByte (varintPrefixLength firstByte) := by
+  unfold varintPrefixLength_pre varintPrefixLength_post varintPrefixLength
   bv_decide
 
-/-- Precondition of `TLSRecordProtector.isWithinTLSRecordLimit(sequence:limit:)`. -/
-def isWithinTLSRecordLimit_pre (sequence : Int64) (limit : Int64) : Prop :=
-  (sequence ≥ 0) ∧ (limit ≥ 0)
+/-- Precondition of `QUICVarint.encodedLength(of:)`. -/
+def encodedLength_pre (value : UInt64) : Prop :=
+  True
 
-/-- Postcondition of `TLSRecordProtector.isWithinTLSRecordLimit(sequence:limit:)`. -/
-def isWithinTLSRecordLimit_post (sequence : Int64) (limit : Int64) (result : Bool) : Prop :=
-  ((result = true) → (sequence < limit)) ∧ ((sequence ≥ limit) → (¬ (result = true)))
+/-- Postcondition of `QUICVarint.encodedLength(of:)`. -/
+def encodedLength_post (value : UInt64) (result : Int64) : Prop :=
+  ((((result = 1) ∨ (result = 2)) ∨ (result = 4)) ∨ (result = 8)) ∧ ((value ≤ 63) → (result = 1)) ∧ (((value ≥ 64) ∧ (value ≤ 16_383)) → (result = 2)) ∧ (((value ≥ 16_384) ∧ (value ≤ 1_073_741_823)) → (result = 4)) ∧ ((value ≥ 1_073_741_824) → (result = 8))
 
-/-- Executable Lean 4 model lifted from `TLSRecordProtector.isWithinTLSRecordLimit(sequence:limit:)`. -/
-def isWithinTLSRecordLimit (sequence : Int64) (limit : Int64) : Bool :=
-  (decide (sequence < limit))
+/-- Executable Lean 4 model lifted from `QUICVarint.encodedLength(of:)`. -/
+def encodedLength (value : UInt64) : Int64 :=
+  if (value ≤ 63) then 1 else if (value ≤ 16_383) then 2 else if (value ≤ 1_073_741_823) then 4 else 8
 
-/-- Kernel-checked functional specification theorem for `TLSRecordProtector.isWithinTLSRecordLimit(sequence:limit:)`. -/
-theorem isWithinTLSRecordLimit_spec (sequence : Int64) (limit : Int64) :
-    isWithinTLSRecordLimit_pre sequence limit → isWithinTLSRecordLimit_post sequence limit (isWithinTLSRecordLimit sequence limit) := by
-  unfold isWithinTLSRecordLimit_pre isWithinTLSRecordLimit_post isWithinTLSRecordLimit
+/-- Kernel-checked functional specification theorem for `QUICVarint.encodedLength(of:)`. -/
+theorem encodedLength_spec (value : UInt64) :
+    encodedLength_pre value → encodedLength_post value (encodedLength value) := by
+  unfold encodedLength_pre encodedLength_post encodedLength
+  bv_decide
+
+/-- Precondition of `HPACKDynamicTable.relativeIndex(insertCount:sequence:)`. -/
+def relativeIndex_pre (insertCount : Int64) (sequence : Int64) : Prop :=
+  (insertCount ≥ 1) ∧ (insertCount ≤ 1_000_000_000) ∧ (sequence ≥ 0) ∧ (sequence < insertCount)
+
+/-- Postcondition of `HPACKDynamicTable.relativeIndex(insertCount:sequence:)`. -/
+def relativeIndex_post (insertCount : Int64) (sequence : Int64) (result : Int64) : Prop :=
+  (result ≥ 62)
+
+/-- Executable Lean 4 model lifted from `HPACKDynamicTable.relativeIndex(insertCount:sequence:)`. -/
+def relativeIndex (insertCount : Int64) (sequence : Int64) : Int64 :=
+  ((61 + 1) + (((insertCount - 1) - sequence)))
+
+/-- Kernel-checked functional specification theorem for `HPACKDynamicTable.relativeIndex(insertCount:sequence:)`. -/
+theorem relativeIndex_spec (insertCount : Int64) (sequence : Int64) :
+    relativeIndex_pre insertCount sequence → relativeIndex_post insertCount sequence (relativeIndex insertCount sequence) := by
+  unfold relativeIndex_pre relativeIndex_post relativeIndex
+  bv_decide
+
+/-- Precondition of `HPACKDynamicTable.dynamicRingSlot(position:count:)`. -/
+def dynamicRingSlot_pre (position : Int64) (count : Int64) : Prop :=
+  (count ≥ 1) ∧ (count ≤ 1_000_000_000) ∧ (position ≥ 0) ∧ (position < count)
+
+/-- Postcondition of `HPACKDynamicTable.dynamicRingSlot(position:count:)`. -/
+def dynamicRingSlot_post (position : Int64) (count : Int64) (result : Int64) : Prop :=
+  (result ≥ 0) ∧ (result < count)
+
+/-- Executable Lean 4 model lifted from `HPACKDynamicTable.dynamicRingSlot(position:count:)`. -/
+def dynamicRingSlot (position : Int64) (count : Int64) : Int64 :=
+  ((count - 1) - position)
+
+/-- Kernel-checked functional specification theorem for `HPACKDynamicTable.dynamicRingSlot(position:count:)`. -/
+theorem dynamicRingSlot_spec (position : Int64) (count : Int64) :
+    dynamicRingSlot_pre position count → dynamicRingSlot_post position count (dynamicRingSlot position count) := by
+  unfold dynamicRingSlot_pre dynamicRingSlot_post dynamicRingSlot
+  bv_decide
+
+/-- Precondition of `HTTP2FlowControlWindow.availableBytes(size:)`. -/
+def availableBytes_pre (size : Int64) : Prop :=
+  True
+
+/-- Postcondition of `HTTP2FlowControlWindow.availableBytes(size:)`. -/
+def availableBytes_post (size : Int64) (result : Int64) : Prop :=
+  (result ≥ 0) ∧ ((size ≤ 0) → (result = 0)) ∧ ((size > 0) → (result = size))
+
+/-- Executable Lean 4 model lifted from `HTTP2FlowControlWindow.availableBytes(size:)`. -/
+def availableBytes (size : Int64) : Int64 :=
+  (if (size > 0) then size else 0)
+
+/-- Kernel-checked functional specification theorem for `HTTP2FlowControlWindow.availableBytes(size:)`. -/
+theorem availableBytes_spec (size : Int64) :
+    availableBytes_pre size → availableBytes_post size (availableBytes size) := by
+  unfold availableBytes_pre availableBytes_post availableBytes
+  bv_decide
+
+/-- Precondition of `HTTP2FlowControlWindow.grantReservation(requested:available:)`. -/
+def grantReservation_pre (requested : Int64) (available : Int64) : Prop :=
+  (available ≥ 0)
+
+/-- Postcondition of `HTTP2FlowControlWindow.grantReservation(requested:available:)`. -/
+def grantReservation_post (requested : Int64) (available : Int64) (result : Int64) : Prop :=
+  (result ≥ 0) ∧ (result ≤ available) ∧ ((requested ≤ 0) → (result = 0)) ∧ ((requested > 0) → (result ≤ requested))
+
+/-- Executable Lean 4 model lifted from `HTTP2FlowControlWindow.grantReservation(requested:available:)`. -/
+def grantReservation (requested : Int64) (available : Int64) : Int64 :=
+  if (requested ≤ 0) then 0 else (if (requested < available) then requested else available)
+
+/-- Kernel-checked functional specification theorem for `HTTP2FlowControlWindow.grantReservation(requested:available:)`. -/
+theorem grantReservation_spec (requested : Int64) (available : Int64) :
+    grantReservation_pre requested available → grantReservation_post requested available (grantReservation requested available) := by
+  unfold grantReservation_pre grantReservation_post grantReservation
+  bv_decide
+
+/-- Precondition of `HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)`. -/
+def canIncreaseWindow_pre (size : Int64) (delta : Int64) : Prop :=
+  (size ≥ (-2_147_483_648)) ∧ (size ≤ 2_147_483_647) ∧ (delta ≥ (-2_147_483_648)) ∧ (delta ≤ 2_147_483_647)
+
+/-- Postcondition of `HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)`. -/
+def canIncreaseWindow_post (size : Int64) (delta : Int64) (result : Bool) : Prop :=
+  ((result = true) → ((size + delta) ≤ 2_147_483_647))
+
+/-- Executable Lean 4 model lifted from `HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)`. -/
+def canIncreaseWindow (size : Int64) (delta : Int64) : Bool :=
+  (decide (delta ≤ (2_147_483_647 - size)))
+
+/-- Kernel-checked functional specification theorem for `HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)`. -/
+theorem canIncreaseWindow_spec (size : Int64) (delta : Int64) :
+    canIncreaseWindow_pre size delta → canIncreaseWindow_post size delta (canIncreaseWindow size delta) := by
+  unfold canIncreaseWindow_pre canIncreaseWindow_post canIncreaseWindow
   bv_decide
 
 /-- Precondition of `QUICPacketProtection.isValidQUICPacketNumber(_:)`. -/
@@ -75,6 +165,42 @@ def isValidQUICPNByteLength (length : Int64) : Bool :=
 theorem isValidQUICPNByteLength_spec (length : Int64) :
     isValidQUICPNByteLength_pre length → isValidQUICPNByteLength_post length (isValidQUICPNByteLength length) := by
   unfold isValidQUICPNByteLength_pre isValidQUICPNByteLength_post isValidQUICPNByteLength
+  bv_decide
+
+/-- Precondition of `TLSRecordProtector.tlsKeyUpdateThreshold(limit:margin:)`. -/
+def tlsKeyUpdateThreshold_pre (limit : UInt64) (margin : UInt64) : Prop :=
+  True
+
+/-- Postcondition of `TLSRecordProtector.tlsKeyUpdateThreshold(limit:margin:)`. -/
+def tlsKeyUpdateThreshold_post (limit : UInt64) (margin : UInt64) (result : UInt64) : Prop :=
+  (result ≤ limit) ∧ ((margin ≤ limit) → ((result + margin) = limit)) ∧ ((margin > limit) → (result = 0))
+
+/-- Executable Lean 4 model lifted from `TLSRecordProtector.tlsKeyUpdateThreshold(limit:margin:)`. -/
+def tlsKeyUpdateThreshold (limit : UInt64) (margin : UInt64) : UInt64 :=
+  (if (limit ≥ margin) then (limit - margin) else 0)
+
+/-- Kernel-checked functional specification theorem for `TLSRecordProtector.tlsKeyUpdateThreshold(limit:margin:)`. -/
+theorem tlsKeyUpdateThreshold_spec (limit : UInt64) (margin : UInt64) :
+    tlsKeyUpdateThreshold_pre limit margin → tlsKeyUpdateThreshold_post limit margin (tlsKeyUpdateThreshold limit margin) := by
+  unfold tlsKeyUpdateThreshold_pre tlsKeyUpdateThreshold_post tlsKeyUpdateThreshold
+  bv_decide
+
+/-- Precondition of `TLSRecordProtector.isWithinTLSRecordLimit(sequence:limit:)`. -/
+def isWithinTLSRecordLimit_pre (sequence : Int64) (limit : Int64) : Prop :=
+  (sequence ≥ 0) ∧ (limit ≥ 0)
+
+/-- Postcondition of `TLSRecordProtector.isWithinTLSRecordLimit(sequence:limit:)`. -/
+def isWithinTLSRecordLimit_post (sequence : Int64) (limit : Int64) (result : Bool) : Prop :=
+  ((result = true) → (sequence < limit)) ∧ ((sequence ≥ limit) → (¬ (result = true)))
+
+/-- Executable Lean 4 model lifted from `TLSRecordProtector.isWithinTLSRecordLimit(sequence:limit:)`. -/
+def isWithinTLSRecordLimit (sequence : Int64) (limit : Int64) : Bool :=
+  (decide (sequence < limit))
+
+/-- Kernel-checked functional specification theorem for `TLSRecordProtector.isWithinTLSRecordLimit(sequence:limit:)`. -/
+theorem isWithinTLSRecordLimit_spec (sequence : Int64) (limit : Int64) :
+    isWithinTLSRecordLimit_pre sequence limit → isWithinTLSRecordLimit_post sequence limit (isWithinTLSRecordLimit sequence limit) := by
+  unfold isWithinTLSRecordLimit_pre isWithinTLSRecordLimit_post isWithinTLSRecordLimit
   bv_decide
 
 end AemiHTTPSpec

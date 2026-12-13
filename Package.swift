@@ -177,6 +177,7 @@ let package = Package(
         .target(
             name: "HTTPCore",
             dependencies: [
+                .product(name: "Contracts", package: "Contracts"),
                 .product(name: "AemiKernels", package: "Aemi"),
                 .product(name: "AemiKernel", package: "Aemi"),
                 .target(name: "CBrotli", condition: .when(traits: ["Brotli"]))
@@ -263,7 +264,11 @@ let package = Package(
         ),
         .target(
             name: "HPACK",
-            dependencies: ["HTTPCore", .product(name: "AemiKernel", package: "Aemi")],
+            dependencies: [
+                "HTTPCore",
+                .product(name: "Contracts", package: "Contracts"),
+                .product(name: "AemiKernel", package: "Aemi")
+            ],
             path: "Sources/Protocols/HPACK"
         ),
         .testTarget(
@@ -287,6 +292,7 @@ let package = Package(
                 "HTTPCore",
                 "HPACK",
                 "HTTPConcurrency",
+                .product(name: "Contracts", package: "Contracts"),
                 .product(name: "AemiKernel", package: "Aemi")
             ],
             path: "Sources/Protocols/HTTP2"

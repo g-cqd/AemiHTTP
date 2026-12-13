@@ -1,5 +1,10 @@
 {
   "declarations" : {
+    "HPACKDynamicTable.dynamicRingSlot(position:count:)|smt2:dynamicRingSlot" : "50ab92bab27aa42c1fe998045e9a2b34878086cb0e9a307f35c37c7d35afac70",
+    "HPACKDynamicTable.relativeIndex(insertCount:sequence:)|smt2:relativeIndex" : "a18e03c75238f0d8c8b5f476ad7f01169a1b716be2e170785592aa6db943c230",
+    "HTTP2FlowControlWindow.availableBytes(size:)|smt2:availableBytes" : "bdb391e95b3957c61f407ca736cb894426075c647545aaa5c6299b6ec1378830",
+    "HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)|smt2:canIncreaseWindow" : "e1c93954dd7492e388b67fd35e4dc74878296ed3a62ca42138c5ec3eaca7e72d",
+    "HTTP2FlowControlWindow.grantReservation(requested:available:)|smt2:grantReservation" : "cae0aa4d6bab5e55af395033fccdcfc5ae816ae41496f211dd12ab0b53a76a26",
     "PortableQUICSendState.prepareApplicationSendProtector(_:)|smt2:quic_aead_limits_and_key_update!step_seal" : "ad55b3e980963eb69aa41af05a8c0aca2ad35472df48dca2d8651d7ca216ff5e",
     "PortableQUICSendState.recordDecryptionFailures(_:suite:)|smt2:quic_aead_limits_and_key_update!step_fail" : "33fb70ceaf961b5b90460ee9182e8d2315c0cd490e349b187bb52deb30346f4f",
     "QUICFormalLimits|smt2:quic_aead_limits_and_key_update" : "5d848e959e06e0e98c37f0e1b66a470994b2740ffcd197c6c5368cdf712fb096",
@@ -10,6 +15,8 @@
     "QUICPacketProtection.isValidQUICPacketNumber(_:)|smt2:isValidQUICPacketNumber" : "0748a75a3f154b21312992a680003feb688e9e6db43d4339ca0adc09151be725",
     "QUICPacketProtection.maxPacketNumber|smt2:quic_nonce_and_pn_decode!max_pn" : "edfe0b58f88b488d69996c1b429dcacbe708eef65a87348a736332a6bd86e225",
     "QUICTransportErrorCode|smt2:quic_aead_limits_and_key_update" : "7c14e6b8f8af8bd0e2e9f6925c5874f80639b94fef17cc5b654371fa531209eb",
+    "QUICVarint.encodedLength(of:)|smt2:encodedLength" : "9641d470b4bd2cc8614a3dc5d3946a55d03f91a7539f4396ea96c66c8390b69d",
+    "QUICVarint.varintPrefixLength(_:)|smt2:varintPrefixLength" : "e0f2313a9c19b8ee1277eaa2ca57ad3e5a656577d1bafd9fce22c1a41773e57b",
     "TLSCipherSuite.protectionSoftLimit|smt2:tls13_record_nonce_limits!limit_cc" : "af6016ceaa18c14ef6d0334ad24d927019ac1b6284499398b6c6348379516817",
     "TLSCipherSuite.protectionSoftLimit|smt2:tls13_record_nonce_limits!limit_gcm" : "af6016ceaa18c14ef6d0334ad24d927019ac1b6284499398b6c6348379516817",
     "TLSClientConnection.advanceFromCertificateVerify(consuming:)|smt2:tls13_client_handshake!s5" : "586b0a7a4ae1b1dbaed3f25c874e8e5ce5485d8679f98e90f7871673cebd8abd",
@@ -33,6 +40,11 @@
     "VerifiedPeerCertificateVerify|smt2:tls13_server_handshake!step_ev2" : "1280d4cf6f2372677c4d8f9ab1ac23f4705bc9c8a187225b976741e0ab4e5be2"
   },
   "statements" : {
+    "smt2:availableBytes" : "17383e5adb167a0f0352c6b732527440e29704188b2f0fac4cc48fa7bdfca619",
+    "smt2:canIncreaseWindow" : "e1a636b3edefdf1800bf858fa698b8ea83f08be6cbe3404e9dce1a38e8cb2fab",
+    "smt2:dynamicRingSlot" : "eb0b0c385c1572c452b9fc7f737ef36b01879299722064f5670ef1a498a8365c",
+    "smt2:encodedLength" : "fae8f7599e48c9be4568e566d08b488f68d372e7d0cb54bfa71259096d99429f",
+    "smt2:grantReservation" : "ff45afd935aafaaf2c5c08e91af9ae0fc76bf9f898484ab3470e253473c09505",
     "smt2:isValidQUICPNByteLength" : "b2659173722c0c494ee875c97b72a2f106e6f25f72ed0d1c3b2d8a7916fffbdf",
     "smt2:isValidQUICPacketNumber" : "6dd3f52fddcee7d1c824e881f473b871fcc912a864cac91f3e7522ff678cee39",
     "smt2:isWithinTLSRecordLimit" : "8d7c24b8aaf08936b5eaeaf421dd4ad2c3422b13b28b9c7fe776325e9d2c2d10",
@@ -41,6 +53,7 @@
     "smt2:quic_aead_limits_and_key_update!step_seal" : "115a187063f73379bc63196d78263ccb1eb6581854dae5282fa0fe2f98af8132",
     "smt2:quic_nonce_and_pn_decode!decoded" : "302384044be3d5d296acaa043f88694ed4d403826b77a42f4c38bbe06bc5af9a",
     "smt2:quic_nonce_and_pn_decode!max_pn" : "ec06bfc0026962d439ea9fe7ca247b6449bc4bbca31277831808378f1fd5e67a",
+    "smt2:relativeIndex" : "a170dbd951f4a450d40a3062f439775b5e0ff1127cacb103e666a896ffb4f400",
     "smt2:tls13_client_handshake" : "71727f93ecd8722dad46a381afb994a9f040283046c60968ab4f44cfbe517ed2",
     "smt2:tls13_client_handshake!allowed_edge" : "1bf6037a64f6da678d5f24bc903c549c776c2a66309a546cd6862e465b5e4adf",
     "smt2:tls13_client_handshake!s5" : "7a89ebc35a722941c4fb0dcbb8c914290937c78702cbcbd6cfcca1139887ff7c",
@@ -55,7 +68,8 @@
     "smt2:tls13_server_handshake!step_ev2" : "0167b9ac844a81cbe5de300e2635295e36a7745d1729fec78780d42020ddf956",
     "smt2:tls13_server_handshake!step_ev3" : "35c7b319f5d26f395eff48f895350213283dff8bcab945d9706886ed72daa8a3",
     "smt2:tls13_server_handshake!term_ok" : "87fb3890430d9477e82986986b23bf37f6f950033d6e126b2414219666438150",
-    "smt2:tlsKeyUpdateThreshold" : "33339ccd5703db90cc1f1e6a4da606fe2242e95cf9c8998d1fb16f3464d2dd76"
+    "smt2:tlsKeyUpdateThreshold" : "33339ccd5703db90cc1f1e6a4da606fe2242e95cf9c8998d1fb16f3464d2dd76",
+    "smt2:varintPrefixLength" : "837383f6090772dc5b41afba30ef105cfa7372fa3edb9c06442dc70bf3c4c240"
   },
   "version" : 1
 }
