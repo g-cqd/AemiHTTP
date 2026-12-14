@@ -1,3 +1,4 @@
+internal import Contracts
 internal import HTTP3
 internal import HTTPCore
 internal import HTTPTransport
@@ -45,7 +46,10 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
     nonisolated var tlsVersion: HTTPClientTLSVersion? { .tls13 }
 
     private func syncFastFlags() {
-        fastCanOpen.store(!isClosed && engine.canOpenStream, ordering: .relaxed)
+        fastCanOpen.store(
+            canOpenMultiplexedStream(isClosed: isClosed, engineCanOpen: engine.canOpenStream),
+            ordering: .relaxed
+        )
         fastActiveCount.store(streams.count, ordering: .relaxed)
     }
 
@@ -81,7 +85,7 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
 
     /// Whether this HTTP/3 connection can open another request stream.
     var canOpenStream: Bool {
-        !isClosed && engine.canOpenStream
+        canOpenMultiplexedStream(isClosed: isClosed, engineCanOpen: engine.canOpenStream)
     }
 
     /// Number of currently active request streams.
@@ -188,7 +192,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         state.quicStream.reset(errorCode: HTTP3ErrorCode.h3RequestCancelled.rawValue)
         engine.cancelStream(streamID)
         syncFastFlags()
-        try? await drainActions()
+        _ = try? await performTransport {
+            try await drainActions()
+        }
     }
 
     /// Sends graceful `GOAWAY` and closes the QUIC connection (`H3_NO_ERROR`).
@@ -219,7 +225,9 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
     ) async throws {
         guard !isClosed, streams[streamID] != nil else { throw HTTPClientError.connectionClosed }
         try engine.sendData(streamID: streamID, bytes: bytes, endStream: endStream)
-        try await drainActions()
+        try await performTransport {
+            try await drainActions()
+        }
     }
 
     private func drainActions() async throws {
@@ -355,6 +363,8 @@ actor HTTP3ClientDriver: MultiplexedClientDriver {
         }
     }
 
+    @Proof(.realizes, .tla("HTTP2DriverLifecycle!WriteFailureEvictsDriver"))
+    @Proof(.realizes, .tla("HTTP2DriverLifecycle!NoLeakedStreamsOnClose"))
     private func handleTransportFailure(_ error: any Error) {
         isClosed = true
         syncFastFlags()

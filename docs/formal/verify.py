@@ -112,6 +112,8 @@ def check_fcheck_bidirectional_lock() -> None:
             "Sources/Protocols/HTTP2",
             "Sources/Protocols/HTTPTLS",
             "Sources/Protocols/HTTPQUIC",
+            "Sources/Transport/HTTPTransport",
+            "Sources/Client/HTTPClient",
             "--verify-tla",
             "--strict",
         ],

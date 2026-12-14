@@ -5,6 +5,42 @@ set_option linter.unusedVariables false
 
 namespace AemiHTTPSpec
 
+/-- Precondition of `canOpenMultiplexedStream(isClosed:engineCanOpen:)`. -/
+def canOpenMultiplexedStream_pre (isClosed : Bool) (engineCanOpen : Bool) : Prop :=
+  True
+
+/-- Postcondition of `canOpenMultiplexedStream(isClosed:engineCanOpen:)`. -/
+def canOpenMultiplexedStream_post (isClosed : Bool) (engineCanOpen : Bool) (result : Bool) : Prop :=
+  ((isClosed = true) → (¬ (result = true))) ∧ ((¬ (engineCanOpen = true)) → (¬ (result = true))) ∧ (((¬ (isClosed = true)) ∧ (engineCanOpen = true)) → (result = true))
+
+/-- Executable Lean 4 model lifted from `canOpenMultiplexedStream(isClosed:engineCanOpen:)`. -/
+def canOpenMultiplexedStream (isClosed : Bool) (engineCanOpen : Bool) : Bool :=
+  ((!isClosed) && engineCanOpen)
+
+/-- Kernel-checked functional specification theorem for `canOpenMultiplexedStream(isClosed:engineCanOpen:)`. -/
+theorem canOpenMultiplexedStream_spec (isClosed : Bool) (engineCanOpen : Bool) :
+    canOpenMultiplexedStream_pre isClosed engineCanOpen → canOpenMultiplexedStream_post isClosed engineCanOpen (canOpenMultiplexedStream isClosed engineCanOpen) := by
+  unfold canOpenMultiplexedStream_pre canOpenMultiplexedStream_post canOpenMultiplexedStream
+  bv_decide
+
+/-- Precondition of `multiplexedDriverDisposition(canOpen:hasActive:)`. -/
+def multiplexedDriverDisposition_pre (canOpen : Bool) (hasActive : Bool) : Prop :=
+  True
+
+/-- Postcondition of `multiplexedDriverDisposition(canOpen:hasActive:)`. -/
+def multiplexedDriverDisposition_post (canOpen : Bool) (hasActive : Bool) (result : Int64) : Prop :=
+  (result ≥ 0) ∧ (result ≤ 2) ∧ ((canOpen = true) → (result = 2)) ∧ (((¬ (canOpen = true)) ∧ (hasActive = true)) → (result = 1)) ∧ (((¬ (canOpen = true)) ∧ (¬ (hasActive = true))) → (result = 0))
+
+/-- Executable Lean 4 model lifted from `multiplexedDriverDisposition(canOpen:hasActive:)`. -/
+def multiplexedDriverDisposition (canOpen : Bool) (hasActive : Bool) : Int64 :=
+  if (canOpen = true) then 2 else if (hasActive = true) then 1 else 0
+
+/-- Kernel-checked functional specification theorem for `multiplexedDriverDisposition(canOpen:hasActive:)`. -/
+theorem multiplexedDriverDisposition_spec (canOpen : Bool) (hasActive : Bool) :
+    multiplexedDriverDisposition_pre canOpen hasActive → multiplexedDriverDisposition_post canOpen hasActive (multiplexedDriverDisposition canOpen hasActive) := by
+  unfold multiplexedDriverDisposition_pre multiplexedDriverDisposition_post multiplexedDriverDisposition
+  bv_decide
+
 /-- Precondition of `QUICVarint.varintPrefixLength(_:)`. -/
 def varintPrefixLength_pre (firstByte : UInt8) : Prop :=
   True
@@ -201,6 +237,24 @@ def isWithinTLSRecordLimit (sequence : Int64) (limit : Int64) : Bool :=
 theorem isWithinTLSRecordLimit_spec (sequence : Int64) (limit : Int64) :
     isWithinTLSRecordLimit_pre sequence limit → isWithinTLSRecordLimit_post sequence limit (isWithinTLSRecordLimit sequence limit) := by
   unfold isWithinTLSRecordLimit_pre isWithinTLSRecordLimit_post isWithinTLSRecordLimit
+  bv_decide
+
+/-- Precondition of `NetworkFrameworkConnection.shouldCancelOnPostReadyState(isFailed:)`. -/
+def shouldCancelOnPostReadyState_pre (isFailed : Bool) : Prop :=
+  True
+
+/-- Postcondition of `NetworkFrameworkConnection.shouldCancelOnPostReadyState(isFailed:)`. -/
+def shouldCancelOnPostReadyState_post (isFailed : Bool) (result : Bool) : Prop :=
+  ((isFailed = true) → (result = true)) ∧ ((¬ (isFailed = true)) → (¬ (result = true)))
+
+/-- Executable Lean 4 model lifted from `NetworkFrameworkConnection.shouldCancelOnPostReadyState(isFailed:)`. -/
+def shouldCancelOnPostReadyState (isFailed : Bool) : Bool :=
+  isFailed
+
+/-- Kernel-checked functional specification theorem for `NetworkFrameworkConnection.shouldCancelOnPostReadyState(isFailed:)`. -/
+theorem shouldCancelOnPostReadyState_spec (isFailed : Bool) :
+    shouldCancelOnPostReadyState_pre isFailed → shouldCancelOnPostReadyState_post isFailed (shouldCancelOnPostReadyState isFailed) := by
+  unfold shouldCancelOnPostReadyState_pre shouldCancelOnPostReadyState_post shouldCancelOnPostReadyState
   bv_decide
 
 end AemiHTTPSpec

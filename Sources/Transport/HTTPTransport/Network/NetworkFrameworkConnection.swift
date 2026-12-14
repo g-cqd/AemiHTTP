@@ -6,6 +6,7 @@
 //  send/receive become async via continuations.
 //
 
+internal import Contracts
 internal import Foundation
 internal import Network
 
@@ -43,6 +44,16 @@ public final class NetworkFrameworkConnection: UnleasedTransportConnection, @unc
 
     private let connection: NWConnection
 
+    /// Post-ready `NWConnection` state disposition: terminal `.failed` must cancel the underlying
+    /// connection immediately so parked `receive`/`send` callbacks wake up instead of stranding
+    /// pooled multiplexed drivers on a dead flow.
+    @Proof(.realizes, .smt2("shouldCancelOnPostReadyState"))
+    @Proof(.realizes, .tla("HTTP2DriverLifecycle!FailedTransportNotRetained"))
+    @Spec(ensures: ["implies(isFailed, result)", "implies(!isFailed, !result)"])
+    static func shouldCancelOnPostReadyState(isFailed: Bool) -> Bool {
+        isFailed
+    }
+
     /// Wraps a connection that has reached `.ready`, recording its negotiated ALPN protocol and, for
     /// mutual TLS, the verified client-certificate identity.
     init(
@@ -61,6 +72,26 @@ public final class NetworkFrameworkConnection: UnleasedTransportConnection, @unc
         self.tlsPeerIdentity = tlsPeerIdentity
         self.connection = connection
         self.admissionTicket = admissionTicket
+        // Once `.ready`, observe terminal `.failed` transitions (e.g. interface drop / sleep-wake
+        // `ENETDOWN`) and cancel the connection so parked `receive`/`send` callbacks unblock
+        // immediately rather than stranding a dead pooled driver in `HTTPConnectionPool`.
+        connection.stateUpdateHandler = { [weak connection] state in
+            switch state {
+                case .failed:
+                    if Self.shouldCancelOnPostReadyState(isFailed: true) {
+                        connection?.stateUpdateHandler = nil
+                        connection?.cancel()
+                    }
+                case .cancelled:
+                    connection?.stateUpdateHandler = nil
+                default:
+                    break
+            }
+        }
+        if case .failed = connection.state, Self.shouldCancelOnPostReadyState(isFailed: true) {
+            connection.stateUpdateHandler = nil
+            connection.cancel()
+        }
     }
 
     deinit {
@@ -285,6 +316,7 @@ public final class NetworkFrameworkConnection: UnleasedTransportConnection, @unc
     }
 
     private func cancelUnderlying() {
+        connection.stateUpdateHandler = nil
         connection.cancel()
     }
 

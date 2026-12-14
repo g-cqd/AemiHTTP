@@ -115,6 +115,11 @@
             NWEndpoint.Port(rawValue: value) ?? .https
         }
 
+        private enum DialOutcome {
+            case ready
+            case failure(any Error)
+        }
+
         private static func dial(
             _ endpoint: NWEndpoint,
             tls: TLSOptions,
@@ -131,14 +136,25 @@
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
                     connection.stateUpdateHandler = { state in
-                        guard let outcome = Self.outcome(of: state, on: connection),
+                        guard let outcome = Self.outcome(of: state),
                             Self.settleOnce(settled)
                         else {
                             return
                         }
+                        // Clear the dial handler BEFORE constructing `NetworkFrameworkConnection`
+                        // so its post-ready `.failed` state handler is never overwritten.
                         connection.stateUpdateHandler = nil
                         switch outcome {
-                            case .success(let ready):
+                            case .ready:
+                                let ready = NetworkFrameworkConnection(
+                                    id: TCPClientConnector.nextConnectionID(),
+                                    connection: connection,
+                                    negotiatedApplicationProtocol:
+                                        NetworkFrameworkTLS.negotiatedApplicationProtocol(
+                                            of: connection
+                                        ),
+                                    isSecure: true
+                                )
                                 continuation.resume(returning: ready)
                             case .failure(let error):
                                 connection.cancel()
@@ -162,21 +178,10 @@
         }
 
         /// The dial's result once `state` settles it, or `nil` while it is still in progress.
-        private static func outcome(
-            of state: NWConnection.State,
-            on connection: NWConnection
-        ) -> Result<NetworkFrameworkConnection, any Error>? {
+        private static func outcome(of state: NWConnection.State) -> DialOutcome? {
             switch state {
                 case .ready:
-                    return .success(
-                        NetworkFrameworkConnection(
-                            id: TCPClientConnector.nextConnectionID(),
-                            connection: connection,
-                            negotiatedApplicationProtocol:
-                                NetworkFrameworkTLS.negotiatedApplicationProtocol(of: connection),
-                            isSecure: true
-                        )
-                    )
+                    return .ready
                 case .failed(let error):
                     return .failure(failure(error))
                 case .waiting(let error):

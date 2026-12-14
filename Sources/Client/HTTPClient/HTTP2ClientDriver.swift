@@ -1,3 +1,4 @@
+internal import Contracts
 internal import HTTP2
 internal import HTTPCore
 internal import Synchronization
@@ -46,7 +47,10 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
     nonisolated var tlsVersion: HTTPClientTLSVersion? { connection.tlsVersion }
 
     private func syncFastFlags() {
-        fastCanOpen.store(!isClosed && engine.canOpenStream, ordering: .relaxed)
+        fastCanOpen.store(
+            canOpenMultiplexedStream(isClosed: isClosed, engineCanOpen: engine.canOpenStream),
+            ordering: .relaxed
+        )
         fastActiveCount.store(streams.count, ordering: .relaxed)
     }
 
@@ -78,7 +82,7 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
 
     /// Whether this connection can accept another concurrent stream right now.
     var canOpenStream: Bool {
-        !isClosed && engine.canOpenStream
+        canOpenMultiplexedStream(isClosed: isClosed, engineCanOpen: engine.canOpenStream)
     }
 
     /// Number of currently active streams.
@@ -186,14 +190,15 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
             return
         }
         isClosed = true
-        syncFastFlags()
-        pumpTask?.cancel()
+        failAllStreams(with: HTTPClientError.connectionClosed)
+        let pump = pumpTask
+        pumpTask = nil
+        pump?.cancel()
         engine.beginShutdown()
         let bye = engine.outboundBytes()
         if !bye.isEmpty {
             try? await connection.write(bye)
         }
-        failAllStreams(with: HTTPClientError.connectionClosed)
         await connection.close()
     }
 
@@ -209,9 +214,17 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
 
     /// Serializes frame flushing so HTTP/2 stream IDs and HPACK dynamic-table updates always
     /// reach `connection.write` in strict FIFO encoding order (RFC 9113 §5.1.1 / RFC 7541).
+    ///
+    /// Any write failure (including task cancellation that tears down the shared transport) invalidates
+    /// the wire stream and HPACK dynamic table, so the driver immediately transitions to closed and
+    /// clears `fastCanOpen` so ``HTTPConnectionPool`` evicts it instead of reusing a dead connection.
+    @Proof(.realizes, .tla("HTTP2DriverLifecycle!WriteFailureEvictsDriver"))
     private func flushOutbound() async throws {
         while flushBusy {
             await withCheckedContinuation { flushWaiters.append($0) }
+        }
+        guard !isClosed else {
+            throw terminalError
         }
         flushBusy = true
         defer {
@@ -223,7 +236,32 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
             if out.isEmpty {
                 return
             }
-            try await connection.write(out)
+            do {
+                try await connection.write(out)
+            }
+            catch {
+                await handleTransportFailure(error)
+                throw error
+            }
+        }
+    }
+
+    /// Marks the driver closed, fails every active stream, clears lock-free pool capacity flags,
+    /// cancels the background read pump, and tears down the underlying transport.
+    @Proof(.realizes, .tla("HTTP2DriverLifecycle!WriteFailureEvictsDriver"))
+    @Proof(.realizes, .tla("HTTP2DriverLifecycle!NoLeakedStreamsOnClose"))
+    private func handleTransportFailure(_ error: any Error) async {
+        let alreadyClosed = isClosed
+        isClosed = true
+        let streamError: any Error =
+            (error is CancellationError) ? HTTPClientError.connectionClosed : error
+        failAllStreams(with: streamError)
+        let pump = pumpTask
+        pumpTask = nil
+        pump?.cancel()
+        if !alreadyClosed {
+            connection.abort()
+            await connection.close()
         }
     }
 
@@ -236,18 +274,12 @@ actor HTTP2ClientDriver: MultiplexedClientDriver {
                     try await feedInbound(chunk)
                 }
                 if !gotMore {
-                    failAllStreams(with: HTTPClientError.connectionClosed)
-                    isClosed = true
-                    syncFastFlags()
-                    await connection.close()
+                    await handleTransportFailure(HTTPClientError.connectionClosed)
                     return
                 }
             }
             catch {
-                failAllStreams(with: error)
-                isClosed = true
-                syncFastFlags()
-                await connection.close()
+                await handleTransportFailure(error)
                 return
             }
         }

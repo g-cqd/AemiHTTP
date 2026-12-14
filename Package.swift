@@ -385,6 +385,7 @@ let package = Package(
         .target(
             name: "HTTPTransport",
             dependencies: [
+                .product(name: "Contracts", package: "Contracts"),
                 "HTTPCore",
                 "HTTPConcurrency",
                 .product(name: "SystemPackage", package: "swift-system"),
@@ -417,6 +418,7 @@ let package = Package(
         .target(
             name: "HTTPClient",
             dependencies: [
+                .product(name: "Contracts", package: "Contracts"),
                 "HTTPCore", "HTTP1", "HTTP2", "HTTP3", "HTTPQUIC", "HTTPTLS", "HTTPTLSRSA",
                 "HTTPTransport",
                 "HTTPDeflate",

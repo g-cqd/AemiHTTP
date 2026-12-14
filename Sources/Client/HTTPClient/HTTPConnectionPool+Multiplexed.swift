@@ -6,6 +6,7 @@
 //  ``HTTPConnectionPool``.
 //
 
+internal import Contracts
 internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
@@ -153,6 +154,15 @@ extension HTTPConnectionPool {
         }
     }
 
+    func insertH2Driver(_ driver: HTTP2ClientDriver, for origin: HTTPOrigin) {
+        shards.withLock(forKey: origin) { shard in
+            var state = shard.origins[origin, default: OriginState()]
+            state.h2Drivers.insert(driver, at: 0)
+            shard.origins[origin] = state
+        }
+    }
+
+    @Proof(.realizes, .tla("HTTP2DriverLifecycle!NoPermanentOriginWedge"))
     private func findReadyH2Driver(for origin: HTTPOrigin) -> HTTP2ClientDriver? {
         shards.withLock(forKey: origin) { shard in
             guard let drivers = shard.origins[origin]?.h2Drivers, !drivers.isEmpty else {

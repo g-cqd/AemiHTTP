@@ -38,10 +38,10 @@ actor HTTPClientConnection {
 
     private static let readChunk = 64 * 1_024
 
-    private init(
+    init(
         origin: HTTPOrigin,
         transport: any TransportConnection,
-        tls: TLSClientConnection?,
+        tls: TLSClientConnection? = nil,
         platformTLSVersion: HTTPClientTLSVersion? = nil
     ) {
         self.origin = origin
@@ -317,6 +317,10 @@ actor HTTPClientConnection {
             else {
                 try await sendOrdered(bytes)
             }
+        }
+        catch let error as CancellationError {
+            isReusable = false
+            throw error
         }
         catch {
             isReusable = false
