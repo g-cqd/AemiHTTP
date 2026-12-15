@@ -151,7 +151,7 @@ theorem grantReservation_spec (requested : Int64) (available : Int64) :
 
 /-- Precondition of `HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)`. -/
 def canIncreaseWindow_pre (size : Int64) (delta : Int64) : Prop :=
-  (size ≥ (-2_147_483_648)) ∧ (size ≤ 2_147_483_647) ∧ (delta ≥ (-2_147_483_648)) ∧ (delta ≤ 2_147_483_647)
+  (size ≥ (0 - 2_147_483_648)) ∧ (size ≤ 2_147_483_647) ∧ (delta ≥ (0 - 2_147_483_648)) ∧ (delta ≤ 2_147_483_647)
 
 /-- Postcondition of `HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)`. -/
 def canIncreaseWindow_post (size : Int64) (delta : Int64) (result : Bool) : Prop :=

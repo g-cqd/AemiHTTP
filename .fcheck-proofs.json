@@ -15,7 +15,7 @@
     "HTTP2Connection.receiveData(_:into:)|tla:HTTP2FlowControl!BoundedUnconsumedMemory" : "6c31582e906a2090f95e8a8a9895e605bd2d6087c429e85a6b27df5e432eb0f9",
     "HTTP2Connection.receiveData(_:into:)|tla:HTTP2FlowControl!OutstandingMatchesActiveStreams" : "6c31582e906a2090f95e8a8a9895e605bd2d6087c429e85a6b27df5e432eb0f9",
     "HTTP2FlowControlWindow.availableBytes(size:)|smt2:availableBytes" : "bdb391e95b3957c61f407ca736cb894426075c647545aaa5c6299b6ec1378830",
-    "HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)|smt2:canIncreaseWindow" : "e1c93954dd7492e388b67fd35e4dc74878296ed3a62ca42138c5ec3eaca7e72d",
+    "HTTP2FlowControlWindow.canIncreaseWindow(size:delta:)|smt2:canIncreaseWindow" : "6fdc59bbd54cdea2f374b30570eb87a748b00dcf0d1f09475a13e455268bfa97",
     "HTTP2FlowControlWindow.grantReservation(requested:available:)|smt2:grantReservation" : "cae0aa4d6bab5e55af395033fccdcfc5ae816ae41496f211dd12ab0b53a76a26",
     "HTTP3ClientDriver.handleTransportFailure(_:)|tla:HTTP2DriverLifecycle!NoLeakedStreamsOnClose" : "f0a189059dfdc7c17df937e77ad9afea42a18a8005470559a92fa8eb339eda55",
     "HTTP3ClientDriver.handleTransportFailure(_:)|tla:HTTP2DriverLifecycle!WriteFailureEvictsDriver" : "f0a189059dfdc7c17df937e77ad9afea42a18a8005470559a92fa8eb339eda55",
@@ -66,7 +66,7 @@
   },
   "statements" : {
     "smt2:availableBytes" : "17383e5adb167a0f0352c6b732527440e29704188b2f0fac4cc48fa7bdfca619",
-    "smt2:canIncreaseWindow" : "e1a636b3edefdf1800bf858fa698b8ea83f08be6cbe3404e9dce1a38e8cb2fab",
+    "smt2:canIncreaseWindow" : "3cdb8a2dcc2b5412364e7a1cc540e8dca6c1ad6802bf48a8065bf0f0d4428157",
     "smt2:canOpenMultiplexedStream" : "7d17847b4ce3a94cacca2ce7540c7564ccbce56550f92687be43aa2c1c402eef",
     "smt2:dynamicRingSlot" : "eb0b0c385c1572c452b9fc7f737ef36b01879299722064f5670ef1a498a8365c",
     "smt2:encodedLength" : "fae8f7599e48c9be4568e566d08b488f68d372e7d0cb54bfa71259096d99429f",

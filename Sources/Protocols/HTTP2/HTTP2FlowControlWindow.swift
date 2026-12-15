@@ -55,7 +55,7 @@ public struct HTTP2FlowControlWindow: Sendable, Equatable {
     @Proof(.realizes, .smt2("canIncreaseWindow"))
     @Spec(
         requires: [
-            "size >= -2_147_483_648", "size <= 2_147_483_647", "delta >= -2_147_483_648",
+            "size >= 0 - 2_147_483_648", "size <= 2_147_483_647", "delta >= 0 - 2_147_483_648",
             "delta <= 2_147_483_647"
         ],
         ensures: ["implies(result, size + delta <= 2_147_483_647)"]
