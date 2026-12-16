@@ -127,16 +127,18 @@ public enum FieldValidation {
             ) == count
         }
         let ones: UInt64 = 0x0101_0101_0101_0101
-        let highs: UInt64 = 0x8080_8080_8080_8080
-        let belowSpace = ones &* 0x20
+        let belowSpaceMask = ones &* 0xE0
         let htab = ones &* 0x09
         let del = ones &* 0x7F
         var index = 0
         while index &+ 8 <= count {
             let word = unsafe UnsafeRawPointer(base + index).loadUnaligned(as: UInt64.self)
-            let isControl = (word &- belowSpace) & ~word & highs  // octet < 0x20
-            let isHTAB = ((word ^ htab) &- ones) & ~(word ^ htab) & highs  // octet == 0x09
-            let isDEL = ((word ^ del) &- ones) & ~(word ^ del) & highs  // octet == 0x7F
+            // Exact per-octet predicates. The classic `(x - ones*n) & ~x & highs` "has-less" trick borrows across
+            // octets: an HTAB (< 0x20, masked out as legal) corrupted the next octet, so a SP after a HTAB read as a
+            // control and a valid value like "a\t bcdefgh" was refused. `zeroOctets` never carries between octets.
+            let isControl = zeroOctets(word & belowSpaceMask)  // octet < 0x20
+            let isHTAB = zeroOctets(word ^ htab)  // octet == 0x09
+            let isDEL = zeroOctets(word ^ del)  // octet == 0x7F
             if ((isControl & ~isHTAB) | isDEL) != 0 {
                 return false
             }
@@ -149,6 +151,13 @@ public enum FieldValidation {
             index &+= 1
         }
         return true
+    }
+
+    /// High bit of each octet set iff that octet of `word` is zero — exact, with no carry between octets.
+    @inline(__always)
+    private static func zeroOctets(_ word: UInt64) -> UInt64 {
+        let low7: UInt64 = 0x7F7F_7F7F_7F7F_7F7F
+        return ~(((word & low7) &+ low7) | word | low7)
     }
 
     /// Returns `true` iff `byte` may appear in a `field-value` (RFC 9110 §5.5).
