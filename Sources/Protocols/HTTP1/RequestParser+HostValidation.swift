@@ -7,6 +7,8 @@
 //  heap allocations (eliminating `Array(value.utf8)` and `lowercased()` copies on every request).
 //
 
+import HTTPCore
+
 extension RequestParser {
     /// Validates an HTTP/1.1 `Host = uri-host [ ":" port ]` value (RFC 9110 §7.2 / RFC 3986 §3.2.2).
     ///
@@ -33,21 +35,52 @@ extension RequestParser {
         return isValidOptionalPort(utf8, range: portRange)
     }
 
+    /// Whether `target` is one of the four request-target forms RFC 9112 §3.2 allows for `method`: `origin-form`
+    /// (starts with `/`), `absolute-form` (`scheme://…`), `asterisk-form` (`*`, `OPTIONS` only) or `authority-form`
+    /// (`host:port`, `CONNECT` only, and the only form `CONNECT` may use).
+    static func isValidTargetForm(method: HTTPMethod, target: String) -> Bool {
+        let utf8 = target.utf8
+        guard let first = utf8.first else {
+            return false
+        }
+        if method == .connect {
+            return isAuthorityForm(target)
+        }
+        switch first {
+            case UInt8(ascii: "/"):
+                return true
+            case UInt8(ascii: "*"):
+                return utf8.count == 1 && method == .options
+            default:
+                return stripSchemePrefix(utf8) != nil
+        }
+    }
+
+    /// `authority-form` = `uri-host ":" port` with a non-empty host and a one-to-five digit port (RFC 9112 §3.2.3).
+    private static func isAuthorityForm(_ target: String) -> Bool {
+        guard let colon = target.utf8.lastIndex(of: UInt8(ascii: ":")),
+            colon > target.utf8.startIndex
+        else {
+            return false
+        }
+        let port = target.utf8[target.utf8.index(after: colon)...]
+        guard !port.isEmpty, port.count <= 5, port.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else {
+            return false
+        }
+        return isValidHostValue(target)
+    }
+
     /// Validates `absolute-form` target authority against `Host` (RFC 9112 §3.2.2).
     ///
     /// Origin-form (`/path`), asterisk-form (`*`), and authority-form (`host:port` for CONNECT)
-    /// short-circuit on the very first byte (`/` or `*`) with zero allocations.
+    /// short-circuit on the very first byte with zero allocations. Any `scheme://` target is checked, not only HTTP(S):
+    /// an authority that disagrees with `Host` is the proxy/origin confusion this closes.
     static func absoluteTargetMatchesHost(target: String, host: String) -> Bool {
         let utf8 = target.utf8
-        guard let first = utf8.first else {
+        guard let first = utf8.first, first != UInt8(ascii: "/"), first != UInt8(ascii: "*") else {
             return true
         }
-        // Fast path: 99.9% of HTTP/1.1 targets are origin-form ("/...") or asterisk ("*").
-        // Only "http://" / "https://" can start with 'h' or 'H'.
-        if first != UInt8(ascii: "h"), first != UInt8(ascii: "H") {
-            return true
-        }
-        guard let authorityStart = stripHTTPSchemePrefix(utf8) else {
+        guard let authorityStart = stripSchemePrefix(utf8) else {
             return true
         }
         var authorityEnd = authorityStart
@@ -57,55 +90,45 @@ extension RequestParser {
                 break
             }
             if byte == UInt8(ascii: "@") {
-                // Reject userinfo in absolute-form HTTP URIs (RFC 9110 §4.2.4).
+                // Reject userinfo in absolute-form URIs (RFC 9110 §4.2.4).
                 return false
             }
             authorityEnd = utf8.index(after: authorityEnd)
         }
         guard authorityEnd > authorityStart else {
-            return false
+            return host.isEmpty
         }
         return asciiCaseInsensitiveEqual(utf8[authorityStart ..< authorityEnd], host.utf8)
     }
 
-    /// Strips case-insensitive `http://` or `https://` prefix, returning the index of the authority.
-    private static func stripHTTPSchemePrefix(
-        _ utf8: String.UTF8View
-    ) -> String.UTF8View.Index? {
+    /// Strips a `scheme "://"` prefix (RFC 3986 §3.1: `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`), returning the
+    /// index of the authority, or `nil` when the target does not start with one.
+    private static func stripSchemePrefix(_ utf8: String.UTF8View) -> String.UTF8View.Index? {
         var idx = utf8.startIndex
-        func consumeASCII(_ lower: UInt8) -> Bool {
-            guard idx < utf8.endIndex else {
-                return false
-            }
+        guard idx < utf8.endIndex, isAlpha(utf8[idx]) else {
+            return nil
+        }
+        while idx < utf8.endIndex {
             let byte = utf8[idx]
-            let lowered = (byte >= 0x41 && byte <= 0x5A) ? byte &+ 0x20 : byte
-            guard lowered == lower else {
-                return false
+            guard
+                isAlpha(byte) || (byte >= 0x30 && byte <= 0x39) || byte == 0x2B || byte == 0x2D
+                    || byte == 0x2E
+            else {
+                break
             }
             idx = utf8.index(after: idx)
-            return true
         }
-        guard consumeASCII(UInt8(ascii: "h")),
-            consumeASCII(UInt8(ascii: "t")),
-            consumeASCII(UInt8(ascii: "t")),
-            consumeASCII(UInt8(ascii: "p"))
-        else {
-            return nil
-        }
-        // Optional 's' / 'S'
-        if idx < utf8.endIndex {
-            let byte = utf8[idx]
-            if byte == UInt8(ascii: "s") || byte == UInt8(ascii: "S") {
-                idx = utf8.index(after: idx)
+        for expected in [UInt8(ascii: ":"), UInt8(ascii: "/"), UInt8(ascii: "/")] {
+            guard idx < utf8.endIndex, utf8[idx] == expected else {
+                return nil
             }
-        }
-        guard consumeASCII(UInt8(ascii: ":")),
-            consumeASCII(UInt8(ascii: "/")),
-            consumeASCII(UInt8(ascii: "/"))
-        else {
-            return nil
+            idx = utf8.index(after: idx)
         }
         return idx
+    }
+
+    private static func isAlpha(_ byte: UInt8) -> Bool {
+        (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
     }
 
     private static func asciiCaseInsensitiveEqual(

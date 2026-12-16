@@ -43,6 +43,9 @@ public enum RequestParser {
             &reader,
             maxLength: limits.maxRequestLineLength
         )
+        guard isValidTargetForm(method: requestLine.method, target: requestLine.target) else {
+            throw .invalidTarget
+        }
         let headerFields = try HeaderParser.parse(&reader, limits: limits)
 
         // RFC 9110 §7.2: a request with more than one Host line or an invalid Host value is rejected whatever its
