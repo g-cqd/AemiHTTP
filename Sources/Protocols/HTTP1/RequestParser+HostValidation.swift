@@ -167,6 +167,16 @@ extension RequestParser {
             guard isRegNameByte(byte) else {
                 return nil
             }
+            if byte == UInt8(ascii: "%") {
+                // RFC 3986 §2.1: a percent sign starts a pct-encoded octet, `%` HEXDIG HEXDIG.
+                let first = utf8.index(after: idx)
+                guard first < utf8.endIndex,
+                    let second = utf8.index(first, offsetBy: 1, limitedBy: utf8.endIndex),
+                    second < utf8.endIndex, isHexDigit(utf8[first]), isHexDigit(utf8[second])
+                else {
+                    return nil
+                }
+            }
             idx = utf8.index(after: idx)
         }
         guard idx > utf8.startIndex else {
@@ -220,6 +230,11 @@ extension RequestParser {
             || (byte >= 0x61 && byte <= 0x66)
             || byte == UInt8(ascii: ":")
             || byte == UInt8(ascii: ".")
+    }
+
+    private static func isHexDigit(_ byte: UInt8) -> Bool {
+        (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46)
+            || (byte >= 0x61 && byte <= 0x66)
     }
 
     private static func isRegNameByte(_ byte: UInt8) -> Bool {

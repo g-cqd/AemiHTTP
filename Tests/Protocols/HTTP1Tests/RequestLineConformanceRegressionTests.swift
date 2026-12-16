@@ -76,4 +76,17 @@ struct RequestLineConformanceRegressionTests {
             }
         }
     }
+
+    @Test("Host is validated for HTTP/1.0 too: an invalid value or a second Host line is refused")
+    func hostIsValidatedForEveryVersion() {
+        for host in ["exa\u{95}ple.com", "a`b", "a|b", "a%zz", "a%2", "a b"] {
+            #expect(throws: HTTP1ParseError.invalidHost, "\(host)") {
+                try head("GET / HTTP/1.0\r\nHost: \(host)\r\n\r\n")
+            }
+        }
+        #expect(throws: HTTP1ParseError.invalidHost) {
+            try head("GET / HTTP/1.0\r\nHost: a\r\nHost: a\r\n\r\n")
+        }
+        #expect(throws: Never.self) { try head("GET / HTTP/1.0\r\nHost: a%2eb\r\n\r\n") }
+    }
 }

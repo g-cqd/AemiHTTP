@@ -45,24 +45,24 @@ public enum RequestParser {
         )
         let headerFields = try HeaderParser.parse(&reader, limits: limits)
 
-        // RFC 9110 §7.2: an HTTP/1.1 request MUST carry exactly one syntactically valid Host
-        // (free of whitespace/userinfo/path delimiters, closing Host-header injection & cache
-        // poisoning vectors). When the request-target uses `absolute-form` (RFC 9112 §3.2.2),
-        // its authority MUST match `Host` (case-insensitive) to close proxy/origin authority
-        // confusion.
-        let authority: String?
+        // RFC 9110 §7.2: a request with more than one Host line or an invalid Host value is rejected whatever its
+        // version (a Host free of whitespace/userinfo/path delimiters closes Host-header injection and cache
+        // poisoning), and an HTTP/1.1 request MUST carry one. When the request-target uses `absolute-form`
+        // (RFC 9112 §3.2.2), its authority MUST match `Host` (case-insensitive) to close proxy/origin confusion.
+        let hostCount = headerFields.count(for: .host)
+        guard hostCount <= 1 else {
+            throw .invalidHost
+        }
+        let authority = headerFields[.host]
+        if let authority, !isValidHostValue(authority) {
+            throw .invalidHost
+        }
         if requestLine.version == .http11 {
-            guard headerFields.count(for: .host) == 1,
-                let host = headerFields[.host],
-                isValidHostValue(host),
-                absoluteTargetMatchesHost(target: requestLine.target, host: host)
+            guard let authority,
+                absoluteTargetMatchesHost(target: requestLine.target, host: authority)
             else {
                 throw .invalidHost
             }
-            authority = host
-        }
-        else {
-            authority = headerFields[.host]
         }
 
         let framing = try resolveFraming(headerFields, version: requestLine.version, limits: limits)
