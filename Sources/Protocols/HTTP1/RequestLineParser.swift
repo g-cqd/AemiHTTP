@@ -23,6 +23,11 @@ public enum RequestLineParser {
         maxLength: Int = .max
     ) throws(HTTP1ParseError) -> RequestLine {
         let start = reader.position
+        // RFC 9112 §2.2: a server SHOULD ignore at least one empty line received before the request-line (a client's
+        // stray CRLF after a POST body). Exactly one is skipped, so the ignored prefix stays bounded.
+        if reader.peek() == carriageReturn, reader.peek(ahead: 1) == lineFeed {
+            _ = reader.advance(by: 2)
+        }
         guard let methodRange = reader.readSlice(until: space) else { throw .malformedRequestLine }
         guard let targetRange = reader.readSlice(until: space) else { throw .malformedRequestLine }
         guard let versionRange = reader.readSlice(until: carriageReturn) else {
@@ -41,18 +46,32 @@ public enum RequestLineParser {
         // such as "/a\rb" or "/a\u{00}b" must never reach a String or downstream log).
         guard isValidRequestTarget(reader.slice(in: targetRange)) else { throw .invalidTarget }
         let target = reader.string(in: targetRange)
-        guard let version = HTTPVersion(parsing: reader.slice(in: versionRange)) else {
+        guard let parsed = HTTPVersion(parsing: reader.slice(in: versionRange)), parsed.major == 1
+        else {
             throw .unsupportedVersion
         }
+        // RFC 9112 §2.3: a 1.x request with a minor above 1 is handled as HTTP/1.1 — never as a version for which the
+        // HTTP/1.1-only rules (mandatory Host, Transfer-Encoding framing) would be skipped.
+        let version: HTTPVersion = parsed.minor > 1 ? .http11 : parsed
         return RequestLine(method: method, target: target, version: version)
     }
 
-    /// Whether `target` is a non-empty request-target free of controls, DEL, and whitespace
-    /// (RFC 9112 §3.2) — the octets that enable request-line injection / smuggling.
+    /// Whether `target` is a non-empty request-target free of controls, DEL, whitespace, `#` and non-ASCII octets
+    /// (RFC 9112 §3.2: the target is `pchar`, `/` and `?` only; a fragment is never sent and obs-text is not a target
+    /// character) — the octets that enable request-line injection, smuggling and proxy/origin disagreement.
     ///
     /// Delegates to `FieldValidation.isRequestTargetValue(_: RawSpan)` (SWAR + `AemiKernels` SIMD
-    /// for long URLs/query strings).
+    /// for long URLs/query strings), then rejects the two ranges that check admits.
     private static func isValidRequestTarget(_ target: RawSpan) -> Bool {
-        target.byteCount > 0 && FieldValidation.isRequestTargetValue(target)
+        guard target.byteCount > 0, FieldValidation.isRequestTargetValue(target) else {
+            return false
+        }
+        for index in 0 ..< target.byteCount {
+            let byte = target.loadU8(index)
+            if byte == 0x23 || byte >= 0x80 {
+                return false
+            }
+        }
+        return true
     }
 }

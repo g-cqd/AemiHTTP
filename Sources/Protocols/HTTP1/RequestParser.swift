@@ -130,37 +130,39 @@ public enum RequestParser {
         }
     }
 
-    /// Whether `value` is exactly the `chunked` transfer-coding (case-insensitive, OWS-trimmed).
+    /// Whether `value` lists exactly one transfer-coding and it is `chunked` (case-insensitive, OWS-trimmed).
     ///
-    /// Any other or compound coding (e.g. `gzip, chunked`, or `chunked, chunked`) returns `false`,
-    /// so the caller rejects it rather than guessing the body length (RFC 9112 §6.1).
+    /// Empty list elements (`chunked,`, `, chunked`) are ignored (RFC 9110 §5.6.1.2); any other or compound coding
+    /// (e.g. `gzip, chunked`, `chunked, gzip`, `chunked, chunked`) returns `false`, so the caller rejects it rather
+    /// than guessing the body length (RFC 9112 §6.1).
     private static func isChunked(_ value: String?) -> Bool {
         guard let value else {
             return false
         }
-        let utf8 = value.utf8
-        var start = utf8.startIndex
-        var end = utf8.endIndex
-        while start < end, isOptionalWhitespace(utf8[start]) { start = utf8.index(after: start) }
-        while end > start, isOptionalWhitespace(utf8[utf8.index(before: end)]) {
-            end = utf8.index(before: end)
-        }
-
-        var index = start
-        var position = 0
-        while index < end {
-            guard position < chunkedToken.count else {
+        var codings = 0
+        for element in value.utf8.split(separator: 0x2C, omittingEmptySubsequences: false) {
+            var slice = element[...]
+            while let first = slice.first, isOptionalWhitespace(first) {
+                slice = slice.dropFirst()
+            }
+            while let last = slice.last, isOptionalWhitespace(last) {
+                slice = slice.dropLast()
+            }
+            if slice.isEmpty {
+                continue
+            }
+            codings += 1
+            guard codings == 1, slice.count == chunkedToken.count else {
                 return false
             }
-            let byte = utf8[index]
-            let lowered = byte >= 0x41 && byte <= 0x5A ? byte &+ 0x20 : byte
-            guard lowered == chunkedToken[position] else {
-                return false
+            for (byte, expected) in zip(slice, chunkedToken) {
+                let lowered = byte >= 0x41 && byte <= 0x5A ? byte &+ 0x20 : byte
+                guard lowered == expected else {
+                    return false
+                }
             }
-            index = utf8.index(after: index)
-            position += 1
         }
-        return position == chunkedToken.count
+        return codings == 1
     }
 
     private static func isOptionalWhitespace(_ byte: UInt8) -> Bool {
