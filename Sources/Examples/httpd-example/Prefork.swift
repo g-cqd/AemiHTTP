@@ -25,6 +25,8 @@ import Foundation
     import Darwin
 #elseif canImport(Glibc)
     import Glibc
+#elseif canImport(Musl)
+    import Musl
 #endif
 
 /// A minimal fork/exec prefork supervisor for the POSIX backbones.
@@ -92,8 +94,37 @@ enum Prefork {
         var pid: pid_t = 0
         // Safety: `path`, `CommandLine.unsafeArgv`, and `environ` are immutable process-lifetime
         // C strings/arrays; `posix_spawn` consumes them synchronously before returning.
-        let result = unsafe posix_spawn(&pid, path, nil, nil, CommandLine.unsafeArgv, environ)
+        let result = unsafe Self.withSpawnEnvironment { environment in
+            unsafe posix_spawn(&pid, path, nil, nil, CommandLine.unsafeArgv, environment)
+        }
         return result == 0 ? pid : -1
+    }
+
+    /// The environment for `posix_spawn`. glibc's overlay wraps `environ` in a computed property; musl exposes the raw
+    /// C global, which Swift 6 rejects as shared mutable state, so there the live environment is copied out through
+    /// `ProcessInfo`.
+    private static func withSpawnEnvironment(
+        _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32
+    ) -> Int32 {
+        #if canImport(Musl)
+            let fallback: Int32 = -1
+            var entries: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map {
+                pair in
+                unsafe strdup("\(pair.key)=\(pair.value)")
+            }
+            entries.append(nil)
+            defer {
+                for entry in entries { unsafe free(entry) }
+            }
+            return entries.withUnsafeMutableBufferPointer { buffer in
+                guard let base = buffer.baseAddress else {
+                    return fallback
+                }
+                return unsafe body(base)
+            }
+        #else
+            return unsafe body(environ)
+        #endif
     }
 
     /// On SIGTERM/SIGINT, terminates the whole worker group (and the master) at once.

@@ -38,56 +38,63 @@ let strictMemorySafeTargets: Set<String> = [
     "ah-demo"
 ]
 
+// SwiftPM evaluates this manifest on the *host*, so `#if os(Linux)` is false when a Linux build is cross-compiled from
+// macOS (the Swift static Linux SDK). A cross-build sets AEMI_TARGET_LINUX=1 so the Darwin-only sources are excluded as
+// they are on a Linux host; without it their `import Network` and kqueue code is compiled for Linux and fails.
 #if os(Linux)
-    let darwinOnlyTransportSources = [
-        "Network",
-        "POSIXKqueue",
-        "SwiftSystem",
-        "POSIXDispatch/POSIXDispatchConnection.swift",
-        "POSIXDispatch/POSIXDispatchTransport.swift",
-        "Quic/LegacyQUICConnection.swift",
-        "Quic/LegacyQUICStream.swift",
-        "Quic/LegacyQUICTransport.swift",
-        "Quic/ModernQUICConnection.swift",
-        "Quic/ModernQUICStream.swift",
-        "Quic/ModernQUICTransport.swift",
-        "Quic/QUICPeer+Network.swift",
-        "Quic/QUICTransportFactory.swift"
-    ]
-    let appleCompressionSources = [
-        "Middleware/Brotli.swift",
-        "Middleware/Gzip.swift",
-        "Middleware/Inflate.swift"
-    ]
-    let darwinOnlyTransportTestSources = [
-        "AcceptShutdownRaceTests.swift",
-        "BackboneConformanceTests.swift",
-        "CertificateReloadTests.swift",
-        "LegacyQUICTransportTests.swift",
-        "LoopbackSupport.swift",
-        "ModernQUICTransportTests.swift",
-        "NetworkFrameworkMutualTLSTests.swift",
-        "NetworkFrameworkTLSTests.swift",
-        "QUICApplicationCloseProbe.swift",
-        "QUICPeerAttributionTests.swift",
-        "POSIXSocketTests.swift",
-        "ReadinessWaiterCollisionTests.swift"
-    ]
-    let serverTestExclusions = [
-        "HTTPServerHTTP3Tests.swift",
-        "HTTPServerWebSocketHTTP3Tests.swift",
-        "CompressionMiddlewareTests.swift",
-        "DecompressionMiddlewareTests.swift",
-        "DecompressionFuzzTests.swift",
-        "DecompressionPolicyTests.swift",
-        "InflateBoundsTests.swift"
-    ]
+    let targetsLinux = true
 #else
-    let darwinOnlyTransportSources: [String] = []
-    let appleCompressionSources: [String] = []
-    let darwinOnlyTransportTestSources: [String] = []
-    let serverTestExclusions: [String] = []
+    let targetsLinux = Context.environment["AEMI_TARGET_LINUX"] == "1"
 #endif
+
+let darwinOnlyTransportSourcesOnLinux: [String] = [
+    "Network",
+    "POSIXKqueue",
+    "SwiftSystem",
+    "POSIXDispatch/POSIXDispatchConnection.swift",
+    "POSIXDispatch/POSIXDispatchTransport.swift",
+    "Quic/LegacyQUICConnection.swift",
+    "Quic/LegacyQUICStream.swift",
+    "Quic/LegacyQUICTransport.swift",
+    "Quic/ModernQUICConnection.swift",
+    "Quic/ModernQUICStream.swift",
+    "Quic/ModernQUICTransport.swift",
+    "Quic/QUICPeer+Network.swift",
+    "Quic/QUICTransportFactory.swift"
+]
+let appleCompressionSourcesOnLinux: [String] = [
+    "Middleware/Brotli.swift",
+    "Middleware/Gzip.swift",
+    "Middleware/Inflate.swift"
+]
+let darwinOnlyTransportTestSourcesOnLinux: [String] = [
+    "AcceptShutdownRaceTests.swift",
+    "BackboneConformanceTests.swift",
+    "CertificateReloadTests.swift",
+    "LegacyQUICTransportTests.swift",
+    "LoopbackSupport.swift",
+    "ModernQUICTransportTests.swift",
+    "NetworkFrameworkMutualTLSTests.swift",
+    "NetworkFrameworkTLSTests.swift",
+    "QUICApplicationCloseProbe.swift",
+    "QUICPeerAttributionTests.swift",
+    "POSIXSocketTests.swift",
+    "ReadinessWaiterCollisionTests.swift"
+]
+let serverTestExclusionsOnLinux: [String] = [
+    "HTTPServerHTTP3Tests.swift",
+    "HTTPServerWebSocketHTTP3Tests.swift",
+    "CompressionMiddlewareTests.swift",
+    "DecompressionMiddlewareTests.swift",
+    "DecompressionFuzzTests.swift",
+    "DecompressionPolicyTests.swift",
+    "InflateBoundsTests.swift"
+]
+let darwinOnlyTransportSources: [String] = targetsLinux ? darwinOnlyTransportSourcesOnLinux : []
+let appleCompressionSources: [String] = targetsLinux ? appleCompressionSourcesOnLinux : []
+let darwinOnlyTransportTestSources: [String] =
+    targetsLinux ? darwinOnlyTransportTestSourcesOnLinux : []
+let serverTestExclusions: [String] = targetsLinux ? serverTestExclusionsOnLinux : []
 
 #if os(macOS)
     let brotliPrefix: String? =

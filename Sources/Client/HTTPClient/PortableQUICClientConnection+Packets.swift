@@ -11,6 +11,8 @@ internal import Synchronization
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 extension PortableQUICClientConnection {
@@ -36,8 +38,10 @@ extension PortableQUICClientConnection {
                             }
                             #if canImport(Darwin)
                                 return unsafe Darwin.recv(fd, base, raw.count, 0)
-                            #else
+                            #elseif canImport(Glibc)
                                 return unsafe Glibc.recv(fd, base, raw.count, 0)
+                            #elseif canImport(Musl)
+                                return unsafe Musl.recv(fd, base, raw.count, 0)
                             #endif
                         }
                     } ?? -1

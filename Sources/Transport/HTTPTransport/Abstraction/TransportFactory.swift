@@ -53,7 +53,7 @@ public enum TransportFactory {
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(Darwin)
             return POSIXKqueueTransport(configuration: configuration, taskProvider: taskProvider)
-        #elseif canImport(Glibc)
+        #elseif canImport(Glibc) || canImport(Musl)
             return POSIXEpollTransport(configuration: configuration, taskProvider: taskProvider)
         #else
             throw .unsupported("the .unixDomainSocket backbone requires a POSIX platform")
@@ -129,10 +129,10 @@ public enum TransportFactory {
         _ configuration: TransportConfiguration,
         taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
-        #if canImport(Glibc)
+        #if canImport(Glibc) || canImport(Musl)
             return POSIXEpollTransport(configuration: configuration, taskProvider: taskProvider)
         #else
-            throw .unsupported("the .posixEpoll backbone is Linux-only (requires Glibc)")
+            throw .unsupported("the .posixEpoll backbone is Linux-only (requires Glibc or Musl)")
         #endif
     }
 }

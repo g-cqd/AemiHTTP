@@ -13,6 +13,8 @@
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 #if canImport(Glibc) && canImport(CoreFoundation)

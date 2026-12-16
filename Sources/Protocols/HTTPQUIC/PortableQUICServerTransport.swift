@@ -170,8 +170,10 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
             dgramCont.finish()
             #if canImport(Darwin)
                 _ = Darwin.close(fd)
-            #else
+            #elseif canImport(Glibc)
                 _ = Glibc.close(fd)
+            #elseif canImport(Musl)
+                _ = Musl.close(fd)
             #endif
         }
         source.resume()
@@ -382,8 +384,10 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
         if cancelSource == nil, fd >= 0 {
             #if canImport(Darwin)
                 _ = Darwin.close(fd)
-            #else
+            #elseif canImport(Glibc)
                 _ = Glibc.close(fd)
+            #elseif canImport(Musl)
+                _ = Musl.close(fd)
             #endif
         }
     }

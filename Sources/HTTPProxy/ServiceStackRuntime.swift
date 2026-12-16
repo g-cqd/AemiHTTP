@@ -22,6 +22,8 @@ internal import HTTPTransport
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Runs and live-reloads a multi-site, multi-process ``ServiceStack``.

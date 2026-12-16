@@ -28,6 +28,8 @@
         internal import Darwin
     #elseif canImport(Glibc)
         internal import Glibc
+    #elseif canImport(Musl)
+        internal import Musl
     #endif
     internal import Dispatch
     public import HTTPConcurrency
@@ -38,8 +40,10 @@
     private func closeFD(_ descriptor: Int32) {
         #if canImport(Darwin)
             _ = Darwin.close(descriptor)
-        #else
+        #elseif canImport(Glibc)
             _ = Glibc.close(descriptor)
+        #elseif canImport(Musl)
+            _ = Musl.close(descriptor)
         #endif
     }
 
@@ -58,10 +62,14 @@
     private func poisonFD(_ descriptor: Int32) {
         #if canImport(Darwin)
             _ = Darwin.shutdown(descriptor, SHUT_RDWR)
-        #else
+        #elseif canImport(Glibc)
             // Glibc surfaces `SHUT_RDWR` as `Int` — the same import divergence `POSIXSocket`
             // normalizes for `SOCK_STREAM`.
             _ = Glibc.shutdown(descriptor, Int32(SHUT_RDWR))
+        #elseif canImport(Musl)
+            // Glibc surfaces `SHUT_RDWR` as `Int` — the same import divergence `POSIXSocket`
+            // normalizes for `SOCK_STREAM`.
+            _ = Musl.shutdown(descriptor, Int32(SHUT_RDWR))
         #endif
     }
 

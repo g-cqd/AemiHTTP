@@ -23,6 +23,8 @@ internal import Synchronization
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Opens outbound TCP connections on the shared client readiness loops.
@@ -179,7 +181,7 @@ public enum TCPClientConnector {
         #if canImport(Darwin)
             unsafe hints.ai_socktype = SOCK_STREAM
         #else
-            unsafe hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+            unsafe hints.ai_socktype = cInt32(SOCK_STREAM)
         #endif
         var resolved: UnsafeMutablePointer<addrinfo>?
         let status = unsafe getaddrinfo(host, String(port), &hints, &resolved)
@@ -354,7 +356,7 @@ public enum TCPClientConnector {
         #if canImport(Darwin)
             let streamType = SOCK_STREAM
         #else
-            let streamType = Int32(SOCK_STREAM.rawValue)
+            let streamType = cInt32(SOCK_STREAM)
         #endif
         let candidate = Candidate(
             family: AF_UNIX,
@@ -381,8 +383,10 @@ public enum TCPClientConnector {
     ) -> Int32 {
         #if canImport(Darwin)
             unsafe Darwin.connect(fd, address.assumingMemoryBound(to: sockaddr.self), length)
-        #else
+        #elseif canImport(Glibc)
             unsafe Glibc.connect(fd, address.assumingMemoryBound(to: sockaddr.self), length)
+        #elseif canImport(Musl)
+            unsafe Musl.connect(fd, address.assumingMemoryBound(to: sockaddr.self), length)
         #endif
     }
 }

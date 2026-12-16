@@ -12,6 +12,8 @@ internal import Synchronization
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 extension PortableQUICClientConnection {
@@ -22,7 +24,7 @@ extension PortableQUICClientConnection {
         #if canImport(Darwin)
             unsafe hints.ai_socktype = SOCK_DGRAM
         #else
-            unsafe hints.ai_socktype = Int32(SOCK_DGRAM.rawValue)
+            unsafe hints.ai_socktype = cInt32(SOCK_DGRAM)
         #endif
         unsafe hints.ai_family = AF_UNSPEC
         var result: UnsafeMutablePointer<addrinfo>?
@@ -130,8 +132,10 @@ extension PortableQUICClientConnection {
                 }
                 #if canImport(Darwin)
                     return unsafe Darwin.send(fd, base, raw.count, 0)
-                #else
+                #elseif canImport(Glibc)
                     return unsafe Glibc.send(fd, base, raw.count, 0)
+                #elseif canImport(Musl)
+                    return unsafe Musl.send(fd, base, raw.count, 0)
                 #endif
             }
         }
@@ -146,8 +150,10 @@ extension PortableQUICClientConnection {
     static func closeDescriptor(_ fd: Int32) -> Int32 {
         #if canImport(Darwin)
             return Darwin.close(fd)
-        #else
+        #elseif canImport(Glibc)
             return Glibc.close(fd)
+        #elseif canImport(Musl)
+            return Musl.close(fd)
         #endif
     }
 }

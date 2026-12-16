@@ -12,11 +12,13 @@
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Sends and receives file descriptors over an `AF_UNIX` socket via `SCM_RIGHTS` (RFC 3542 / POSIX.1-2017).
 public enum POSIXFDTransfer: Sendable {
-    #if canImport(Darwin) || canImport(Glibc)
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
         /// Platform-accurate `CMSG_ALIGN`: 4 bytes on Darwin (`__DARWIN_ALIGN32`), `sizeof(size_t)` on Linux/glibc.
         private static func alignedControlSize(_ length: Int) -> Int {
             #if canImport(Darwin)
@@ -56,7 +58,8 @@ public enum POSIXFDTransfer: Sendable {
                         #if canImport(Darwin)
                             unsafe msg.msg_controllen = socklen_t(totalControlSpace)
                         #else
-                            unsafe msg.msg_controllen = totalControlSpace
+                            // `msg_controllen` is `size_t` on glibc and `socklen_t` on musl.
+                            unsafe msg.msg_controllen = .init(totalControlSpace)
                         #endif
                         return unsafe body(&msg, ctrlBase, cmsgHeaderSize, payloadSize)
                     }
@@ -78,7 +81,8 @@ public enum POSIXFDTransfer: Sendable {
                     #if canImport(Darwin)
                         header.cmsg_len = socklen_t(cmsgHeaderSize + payloadSize)
                     #else
-                        header.cmsg_len = cmsgHeaderSize + payloadSize
+                        // `cmsg_len` is `size_t` on glibc and `socklen_t` on musl.
+                        header.cmsg_len = .init(cmsgHeaderSize + payloadSize)
                     #endif
                     unsafe ctrlBase.copyMemory(from: &header, byteCount: MemoryLayout<cmsghdr>.size)
                     var fdValue = descriptor

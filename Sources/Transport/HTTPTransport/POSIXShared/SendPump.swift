@@ -14,6 +14,8 @@ internal import HTTPCore
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Completion, re-arming and drain loops for event-driven sends.

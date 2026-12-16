@@ -17,6 +17,8 @@ public import HTTPCore
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Middleware that records a metric for every response via an injected ``HTTPMetrics`` sink.

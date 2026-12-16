@@ -22,6 +22,8 @@ internal import HTTPTransport
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Owner-only (`0600`) UNIX-domain-socket admin & live-introspection HTTP server.
@@ -113,13 +115,7 @@ public final class AdminControlPlane: Sendable {
         method: String,
         path: String
     ) throws -> String {
-        #if canImport(Darwin)
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        #elseif canImport(Glibc)
-            let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
-        #else
-            let fd: Int32 = -1
-        #endif
+        let fd = socket(AF_UNIX, cInt32(SOCK_STREAM), 0)
         guard fd >= 0 else {
             throw TransportError.ioFailed("failed to create AF_UNIX socket")
         }

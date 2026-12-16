@@ -43,6 +43,8 @@
         internal import Darwin
     #elseif canImport(Glibc)
         internal import Glibc
+    #elseif canImport(Musl)
+        internal import Musl
     #endif
     internal import HTTPTLS
 
@@ -399,8 +401,10 @@
                 // SO_NOSIGPIPE (Darwin) / MSG_NOSIGNAL (Linux) suppress SIGPIPE on a peer RST.
                 #if canImport(Darwin)
                     let written = unsafe write(descriptor, base, count)
-                #else
+                #elseif canImport(Glibc)
                     let written = unsafe Glibc.send(descriptor, base, count, Int32(MSG_NOSIGNAL))
+                #elseif canImport(Musl)
+                    let written = unsafe Musl.send(descriptor, base, count, Int32(MSG_NOSIGNAL))
                 #endif
                 if written >= 0 {
                     return written

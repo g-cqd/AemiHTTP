@@ -13,6 +13,8 @@ internal import HTTPTransport
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Proxy choice from curl's environment variables.

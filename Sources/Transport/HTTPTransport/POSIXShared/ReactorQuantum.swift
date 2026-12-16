@@ -20,6 +20,8 @@
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// How much work one reactor turn may do before it must go back and service readiness.

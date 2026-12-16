@@ -1,3 +1,5 @@
+internal import HTTPCore
+
 //
 //  BindEndpoint.swift
 //  HTTPTransport
@@ -27,6 +29,8 @@
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// The local address and port a listener binds, resolved once from a ``TransportConfiguration``.
@@ -115,7 +119,7 @@ public struct BindEndpoint: Sendable, Equatable {
         #if canImport(Darwin)
             unsafe hints.ai_socktype = SOCK_STREAM
         #else
-            unsafe hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+            unsafe hints.ai_socktype = cInt32(SOCK_STREAM)
         #endif
         unsafe hints.ai_flags = AI_PASSIVE  // a bindable (server) address
         var resolved: UnsafeMutablePointer<addrinfo>?

@@ -19,7 +19,7 @@ public enum TransportBackbone: String, Sendable, CaseIterable {
     case posixKqueue
 
     /// BSD sockets with a hand-rolled `epoll(7)` readiness loop — the Linux mirror of ``posixKqueue``.
-    /// Available only on Linux (`canImport(Glibc)`); selecting it elsewhere is a configuration error
+    /// Available only on Linux (glibc or musl); selecting it elsewhere is a configuration error
     /// (see ``TransportFactory``). **WIP — not yet verified on a Linux toolchain.**
     case posixEpoll
 
@@ -59,7 +59,7 @@ public enum TransportBackbone: String, Sendable, CaseIterable {
     /// `FileDescriptor`, so it performs equivalently.) TLS — and thus h2-over-TLS / h3 — is a separate
     /// axis: use ``networkFramework`` or ``portableTLS`` when a secure listener is needed.
     public static var recommended: Self {
-        #if canImport(Glibc)
+        #if canImport(Glibc) || canImport(Musl)
             .posixEpoll
         #else
             .posixKqueue

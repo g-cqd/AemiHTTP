@@ -1,10 +1,13 @@
 internal import Foundation
+internal import HTTPCore
 internal import Synchronization
 
 #if canImport(Darwin)
     import Darwin
 #elseif canImport(Glibc)
     import Glibc
+#elseif canImport(Musl)
+    import Musl
 #endif
 
 //
@@ -154,11 +157,7 @@ public final class LossyUDPRelay: Sendable {
     }
 
     private static func socketBound(to port: UInt16) throws -> Int32 {
-        #if canImport(Darwin)
-            let descriptor = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        #else
-            let descriptor = socket(AF_INET, Int32(SOCK_DGRAM.rawValue), Int32(IPPROTO_UDP))
-        #endif
+        let descriptor = socket(AF_INET, cInt32(SOCK_DGRAM), cInt32(IPPROTO_UDP))
         guard descriptor >= 0 else {
             throw RelayError.socket("socket", errno)
         }

@@ -26,11 +26,16 @@
 //  they watch are POSIX.1-2017 TCP (RFC 9293) sockets.
 //
 
-#if canImport(Glibc)
+#if canImport(Glibc) || canImport(Musl)
 
     internal import CEpoll
     internal import Dispatch
-    internal import Glibc
+    #if canImport(Glibc)
+        internal import Glibc
+    #else
+        internal import Musl
+    #endif
+    internal import HTTPCore
     internal import Synchronization
 
     /// An `epoll(7)` readiness multiplexer that doubles as a `TaskExecutor` so work pinned to it runs
@@ -138,7 +143,7 @@
             wakeFD = wake
             // Level-triggered EPOLLIN (no EPOLLONESHOT) so the wakeup source stays armed for the loop's life.
             var event = unsafe epoll_event()
-            unsafe event.events = EPOLLIN.rawValue
+            unsafe event.events = cUInt32(EPOLLIN)
             unsafe event.data.fd = wake
             _ = unsafe epoll_ctl(fd, EPOLL_CTL_ADD, wake, &event)
         }
@@ -416,9 +421,9 @@
             let fd = unsafe event.data.fd
             let ready = unsafe event.events
             // A hangup/error wakes both directions so a parked read/send completes (read→EOF, send→EPIPE).
-            let hangup = ready & (EPOLLHUP.rawValue | EPOLLERR.rawValue) != 0
-            let isReadable = hangup || (ready & EPOLLIN.rawValue != 0)
-            let isWritable = hangup || (ready & EPOLLOUT.rawValue != 0)
+            let hangup = ready & (cUInt32(EPOLLHUP) | cUInt32(EPOLLERR)) != 0
+            let isReadable = hangup || (ready & cUInt32(EPOLLIN) != 0)
+            let isWritable = hangup || (ready & cUInt32(EPOLLOUT) != 0)
             let waiters: [Waiter] = registry.withLock { registry in
                 (isReadable ? registry.readHandlers.removeValue(forKey: fd) ?? [] : [])
                     + (isWritable ? registry.writeHandlers.removeValue(forKey: fd) ?? [] : [])
@@ -453,9 +458,9 @@
         /// dropped from `registered` again so a later attempt retries the `ADD`.
         private func arm(_ fd: Int32) -> Bool {
             let (mask, alreadyRegistered): (UInt32, Bool) = registry.withLock { registry in
-                var events = EPOLLONESHOT.rawValue
-                if registry.readHandlers[fd]?.isEmpty == false { events |= EPOLLIN.rawValue }
-                if registry.writeHandlers[fd]?.isEmpty == false { events |= EPOLLOUT.rawValue }
+                var events = cUInt32(EPOLLONESHOT)
+                if registry.readHandlers[fd]?.isEmpty == false { events |= cUInt32(EPOLLIN) }
+                if registry.writeHandlers[fd]?.isEmpty == false { events |= cUInt32(EPOLLOUT) }
                 let was = registry.registered.contains(fd)
                 registry.registered.insert(fd)
                 return (events, was)

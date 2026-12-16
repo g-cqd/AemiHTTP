@@ -18,6 +18,8 @@ internal import HTTPCore
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// A lock-free, per-thread cache of the IMF-fixdate `Date` string (RFC 9110 §5.6.7).

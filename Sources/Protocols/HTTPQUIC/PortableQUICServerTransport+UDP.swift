@@ -24,7 +24,7 @@ extension PortableQUICServerTransport {
         #if canImport(Darwin)
             unsafe hints.ai_socktype = SOCK_DGRAM
         #else
-            unsafe hints.ai_socktype = Int32(SOCK_DGRAM.rawValue)
+            unsafe hints.ai_socktype = cInt32(SOCK_DGRAM)
         #endif
         unsafe hints.ai_family = host.contains(":") ? AF_INET6 : AF_INET
         unsafe hints.ai_flags = AI_PASSIVE
@@ -51,8 +51,10 @@ extension PortableQUICServerTransport {
             let err = errno
             #if canImport(Darwin)
                 _ = Darwin.close(sock)
-            #else
+            #elseif canImport(Glibc)
                 _ = Glibc.close(sock)
+            #elseif canImport(Musl)
+                _ = Musl.close(sock)
             #endif
             throw TransportError.bindFailed("UDP bind(\(host):\(port)) failed (errno \(err))")
         }
@@ -115,8 +117,10 @@ extension PortableQUICServerTransport {
                 unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
                     #if canImport(Darwin)
                         unsafe Darwin.recvfrom(fd, base, raw.count, 0, address, &length)
-                    #else
+                    #elseif canImport(Glibc)
                         unsafe Glibc.recvfrom(fd, base, raw.count, 0, address, &length)
+                    #elseif canImport(Musl)
+                        unsafe Musl.recvfrom(fd, base, raw.count, 0, address, &length)
                     #endif
                 }
             }
@@ -136,8 +140,10 @@ extension PortableQUICServerTransport {
                 let sa = unsafe aBase.assumingMemoryBound(to: sockaddr.self)
                 #if canImport(Darwin)
                     return unsafe Darwin.sendto(fd, base, raw.count, 0, sa, socklen_t(aRaw.count))
-                #else
+                #elseif canImport(Glibc)
                     return unsafe Glibc.sendto(fd, base, raw.count, 0, sa, socklen_t(aRaw.count))
+                #elseif canImport(Musl)
+                    return unsafe Musl.sendto(fd, base, raw.count, 0, sa, socklen_t(aRaw.count))
                 #endif
             }
         }

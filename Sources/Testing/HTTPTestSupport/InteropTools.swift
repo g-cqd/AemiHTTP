@@ -16,6 +16,8 @@ internal import Synchronization
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// System-tool discovery and process driving for the interop matrix.

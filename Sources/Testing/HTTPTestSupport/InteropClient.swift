@@ -14,6 +14,8 @@ internal import Synchronization
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 // SAFETY: `process` and `input` are initialized once in `init` and only signaled/written after;

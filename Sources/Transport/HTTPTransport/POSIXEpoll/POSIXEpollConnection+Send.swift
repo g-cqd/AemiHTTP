@@ -20,10 +20,14 @@
 //  `MSG_NOSIGNAL` extension; TCP (RFC 9293).
 //
 
-#if canImport(Glibc)
+#if canImport(Glibc) || canImport(Musl)
 
     internal import CEpoll
-    internal import Glibc
+    #if canImport(Glibc)
+        internal import Glibc
+    #else
+        internal import Musl
+    #endif
     internal import HTTPCore
 
     extension POSIXEpollConnection {
@@ -97,8 +101,12 @@
         ) {
             let step = gate.withOpen { descriptor in
                 unsafe SendPump.drain(bytes, from: offset) { base, count in
-                    // `Glibc.send`, not the `send(_:)` instance method, which would shadow it here.
-                    unsafe Glibc.send(descriptor, base, count, Int32(MSG_NOSIGNAL))
+                    // Module-qualified libc `send`, not the `send(_:)` instance method, which would shadow it here.
+                    #if canImport(Glibc)
+                        unsafe Glibc.send(descriptor, base, count, Int32(MSG_NOSIGNAL))
+                    #else
+                        unsafe Musl.send(descriptor, base, count, Int32(MSG_NOSIGNAL))
+                    #endif
                 }
             }
             SendPump.finish(step, syscall: "send", once: once) { next in
@@ -156,7 +164,7 @@
             iovecs.withUnsafeMutableBufferPointer { iov -> Int in
                 var message = unsafe msghdr()
                 unsafe message.msg_iov = iov.baseAddress
-                unsafe message.msg_iovlen = iov.count
+                unsafe message.msg_iovlen = .init(iov.count)  // `Int` on glibc, `Int32` on musl
                 return unsafe sendmsg(descriptor, &message, Int32(MSG_NOSIGNAL))
             }
         }

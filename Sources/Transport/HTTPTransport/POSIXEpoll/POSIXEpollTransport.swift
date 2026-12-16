@@ -16,9 +16,13 @@
 //  over IPv4 (RFC 791) / IPv6 (RFC 4291). Readiness via Linux epoll(7).
 //
 
-#if canImport(Glibc)
+#if canImport(Glibc) || canImport(Musl)
 
-    internal import Glibc
+    #if canImport(Glibc)
+        internal import Glibc
+    #else
+        internal import Musl
+    #endif
     public import HTTPConcurrency
     internal import Synchronization
 

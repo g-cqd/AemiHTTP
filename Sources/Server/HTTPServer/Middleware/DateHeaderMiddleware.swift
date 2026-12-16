@@ -12,6 +12,8 @@ public import HTTPCore
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Adds a `Date` header (RFC 9110 §6.6.1) to responses that lack one.

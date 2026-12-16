@@ -36,6 +36,8 @@ import WebSocket
 
 #if canImport(Glibc)
     import Glibc  // signal()/getpid() — on Darwin these come via Foundation's re-export
+#elseif canImport(Musl)
+    import Musl
 #endif
 
 @main
@@ -99,6 +101,10 @@ enum HTTPDExample {
             handlerExecution: ExecutionTopology.policy()
         )
 
+        // The address actually bound (`HTTPD_HOST`), not a hard-coded loopback: an operator copies this line.
+        // IPv6 literals need brackets.
+        let shownHost = host.contains(":") ? "[\(host)]" : host
+
         if profile == .floor {
             // Announced on every path (worker included) so a benchmark log proves which stack was
             // measured — the confound that made every previous comparative round unreadable.
@@ -109,17 +115,19 @@ enum HTTPDExample {
         }
         else if tls == nil {
             print(
-                "httpd-example: serving HTTP/1.1 + HTTP/2 (h2c) on http://127.0.0.1:\(port) "
+                "httpd-example: serving HTTP/1.1 + HTTP/2 (h2c) on http://\(shownHost):\(port) "
                     + "via \(backbone.rawValue)"
             )
-            print("httpd-example: try  curl -v --http2-prior-knowledge http://127.0.0.1:\(port)/")
+            let curlLine =
+                "httpd-example: try  curl -v --http2-prior-knowledge http://\(shownHost):\(port)/"
+            print(curlLine)
         }
         else {
             print(
                 "httpd-example: serving HTTP/1.1 + HTTP/2 + HTTP/3 over TLS (ALPN + Alt-Svc) on "
-                    + "https://127.0.0.1:\(port) via \(backbone.rawValue)"
+                    + "https://\(shownHost):\(port) via \(backbone.rawValue)"
             )
-            print("httpd-example: curl -vk --http2 https://127.0.0.1:\(port)/  (h3: a browser)")
+            print("httpd-example: curl -vk --http2 https://\(shownHost):\(port)/  (h3: a browser)")
         }
         // Graceful shutdown: SIGTERM/SIGINT stop accepting and drain in-flight connections before the
         // process exits. The prefork master forwards SIGTERM to workers via killpg (Prefork.swift), so

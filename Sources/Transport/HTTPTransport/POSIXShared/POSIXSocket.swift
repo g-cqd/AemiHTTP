@@ -1,3 +1,5 @@
+internal import HTTPCore
+
 //
 //  POSIXSocket.swift
 //  HTTPTransport
@@ -18,6 +20,8 @@
     internal import Darwin
 #elseif canImport(Glibc)
     internal import Glibc
+#elseif canImport(Musl)
+    internal import Musl
 #endif
 
 /// Stateless POSIX sockets helpers shared by the BSD-socket transport backbones.
@@ -57,7 +61,7 @@ enum POSIXSocket {
         #if canImport(Darwin)
             unsafe hints.ai_socktype = SOCK_STREAM
         #else
-            unsafe hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+            unsafe hints.ai_socktype = cInt32(SOCK_STREAM)
         #endif
         unsafe hints.ai_flags = AI_PASSIVE  // a bindable (server) address
         var resolved: UnsafeMutablePointer<addrinfo>?
@@ -127,7 +131,7 @@ enum POSIXSocket {
         #if canImport(Darwin)
             let rawFD = socket(AF_UNIX, SOCK_STREAM, 0)
         #else
-            let rawFD = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+            let rawFD = socket(AF_UNIX, cInt32(SOCK_STREAM), 0)
         #endif
         guard rawFD >= 0 else {
             throw TransportError.bindFailed("socket(AF_UNIX) errno \(errno)")
