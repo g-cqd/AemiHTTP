@@ -23,7 +23,7 @@ struct TransportTests {
             // port; `.portableTLS` needs the opt-in build; `.posixEpoll` is the Linux side.
             let platformBackbones = TransportBackbone.allCases.filter {
                 $0 != .fake && $0 != .portableTLS && $0 != .posixEpoll
-                    && $0 != .unixDomainSocket
+                    && $0 != .ioUring && $0 != .unixDomainSocket
             }
         #else
             let platformBackbones: [TransportBackbone] = [.posixEpoll]

@@ -2,7 +2,9 @@
 //  EpollEventLoop.swift
 //  HTTPTransport
 //
-//  The Linux mirror of ``KqueueEventLoop`` (audit R4): a hand-rolled `epoll(7)` run loop that is ALSO a
+//  The Linux mirror of ``KqueueEventLoop`` (audit R4): a hand-rolled readiness run loop (`epoll(7)`, or `io_uring(7)`
+//  through the
+//  same ``ReadinessPoller`` seam) that is ALSO a
 //  `TaskExecutor`. One dedicated thread interleaves I/O readiness and task execution — each turn it
 //  `epoll_wait`s, runs the ready read/write handlers, then drains the executor's task queue, all on the
 //  same thread. Pinning a connection's serve task to this loop runs read → parse → respond → write
@@ -41,9 +43,8 @@
     /// An `epoll(7)` readiness multiplexer that doubles as a `TaskExecutor` so work pinned to it runs
     /// inline on the loop thread (audit R4) — the Linux mirror of ``KqueueEventLoop``.
     final class EpollEventLoop: Sendable, TaskExecutor, WritableReadiness {
-        private let epfd: Int32
-        /// An `eventfd` registered for `EPOLLIN`, written to wake a blocked `epoll_wait` from off-loop.
-        private let wakeFD: Int32
+        /// The kernel readiness source: `epoll` or `io_uring`.
+        private let poller: any ReadinessPoller
         /// Owns the single loop thread: ``start()`` submits one block that runs ``runLoop()`` for the
         /// loop's lifetime. `.userInitiated` so the thread is scheduled promptly under CPU contention.
         private let thread = DispatchQueue(label: "http.transport.epoll.loop", qos: .userInitiated)
@@ -124,35 +125,13 @@
             var isEmpty: Bool { jobs.isEmpty && control.isEmpty }
         }
 
-        init() throws {
-            // CLOEXEC keeps these fds from leaking across a prefork `exec` (matches POSIXSocket hygiene).
-            // Fail loud on syscall failure (fd exhaustion): a `-1` epfd would make every epoll call a
-            // silent no-op, leaving the server accepting connections it never serves.
-            let fd = epoll_create1(Int32(EPOLL_CLOEXEC))
-            guard fd >= 0 else {
-                throw TransportError.ioFailed("epoll_create1 failed (errno \(errno))")
-            }
-            epfd = fd
-            // Through the CEpoll shim: Glibc's modulemap exposes neither <sys/eventfd.h> nor the
-            // EFD_* flags on any current toolchain (the same gap as <sys/epoll.h> itself).
-            let wake = CEpoll_eventfd(0, CEpoll_eventfd_wakeup_flags())
-            guard wake >= 0 else {
-                close(fd)
-                throw TransportError.ioFailed("eventfd failed (errno \(errno))")
-            }
-            wakeFD = wake
-            // Level-triggered EPOLLIN (no EPOLLONESHOT) so the wakeup source stays armed for the loop's life.
-            var event = unsafe epoll_event()
-            unsafe event.events = cUInt32(EPOLLIN)
-            unsafe event.data.fd = wake
-            _ = unsafe epoll_ctl(fd, EPOLL_CTL_ADD, wake, &event)
+        init(readiness kind: ReadinessPollerKind = .epoll) throws(TransportError) {
+            poller = try kind.makePoller()
         }
 
         deinit {
-            // The descriptors live as long as the loop object, not the loop thread: a registration or wakeup
-            // racing the loop's exit must find them valid (never polled again), never a number reused since.
-            close(wakeFD)
-            close(epfd)
+            // The poller owns the kernel descriptors and releases them with its last reference, which is this loop's: a
+            // registration or wakeup racing the loop's exit still finds them valid.
         }
 
         /// Starts the run loop on its dedicated thread (one long-running block, not a re-scheduled poll).
@@ -274,8 +253,7 @@
                     return (registry.readHandlers.removeValue(forKey: fd) ?? [])
                         + (registry.writeHandlers.removeValue(forKey: fd) ?? [])
                 }
-                // Remove before close (a closed fd auto-leaves the set, but explicit DEL is race-free).
-                _ = epoll_ctl(epfd, EPOLL_CTL_DEL, fd, nil)
+                poller.disarm(fd)  // before `close`: see ReadinessPoller.disarm
                 close(fd)
                 // Resume any parked waiter so a cancelled/closed receive/send doesn't leak its
                 // continuation: invoked after close, the handler hits EBADF and resumes with an error.
@@ -304,7 +282,8 @@
         // MARK: - The run loop
 
         private func runLoop() {
-            var events = unsafe [epoll_event](repeating: epoll_event(), count: 256)
+            var ready: [PolledEvent] = []
+            ready.reserveCapacity(256)
             // The drain's double buffer, owned by the loop thread for its whole life — see
             // ``drainInbox(jobs:control:until:)`` and the identical twin in `KqueueEventLoop`.
             var jobs: [UnownedJob] = []
@@ -319,25 +298,13 @@
                     inbox.onLoop = false
                     return inbox.isEmpty
                 }
-                let count = events.withUnsafeMutableBufferPointer { buffer -> Int32 in
-                    guard let base = buffer.baseAddress else {
-                        return 0
-                    }
-                    return unsafe epoll_wait(epfd, base, Int32(buffer.count), idle ? -1 : 0)
-                }
+                poller.poll(into: &ready, block: idle)
                 turns.record()
                 // Back in the processing region: on-loop callers (the pinned serve task) now skip the
                 // wakeup, because this turn re-drains the inbox before parking again.
                 inbox.withLock { $0.onLoop = true }
-                if count > 0 {
-                    for index in 0 ..< Int(count) {
-                        let event = unsafe events[index]
-                        if unsafe event.data.fd == wakeFD {
-                            drainWake()  // a bare wakeup — reset the eventfd counter and move on
-                            continue
-                        }
-                        unsafe dispatch(event)
-                    }
+                for event in ready {
+                    dispatch(event)
                 }
                 // Bounded by the fairness quantum: unbounded, one saturating source starves every
                 // other socket on this reactor (PERF-1).
@@ -417,9 +384,9 @@
             return finished
         }
 
-        private func dispatch(_ event: epoll_event) {
-            let fd = unsafe event.data.fd
-            let ready = unsafe event.events
+        private func dispatch(_ event: PolledEvent) {
+            let fd = event.fd
+            let ready = event.events
             // A hangup/error wakes both directions so a parked read/send completes (read→EOF, send→EPIPE).
             let hangup = ready & (cUInt32(EPOLLHUP) | cUInt32(EPOLLERR)) != 0
             let isReadable = hangup || (ready & cUInt32(EPOLLIN) != 0)
@@ -465,27 +432,16 @@
                 registry.registered.insert(fd)
                 return (events, was)
             }
-            var event = unsafe epoll_event()
-            unsafe event.events = mask
-            unsafe event.data.fd = fd
-            let operation = alreadyRegistered ? EPOLL_CTL_MOD : EPOLL_CTL_ADD
-            let accepted = unsafe epoll_ctl(epfd, operation, fd, &event) >= 0
+            let accepted = poller.arm(fd, mask: mask, alreadyRegistered: alreadyRegistered)
             if !accepted, !alreadyRegistered {
                 registry.withLock { _ = $0.registered.remove(fd) }
             }
             return accepted
         }
 
-        /// Resets the `eventfd` counter after a wakeup (EFD_NONBLOCK, so this never blocks).
-        private func drainWake() {
-            var counter: UInt64 = 0
-            _ = withUnsafeMutableBytes(of: &counter) { unsafe read(wakeFD, $0.baseAddress, 8) }
-        }
-
-        /// Writes the `eventfd` so a blocked `epoll_wait` returns immediately (thread-safe).
+        /// Wakes a blocked poll so the loop leaves it at once (thread-safe).
         private func triggerWakeup() {
-            var one: UInt64 = 1
-            _ = withUnsafeBytes(of: &one) { unsafe write(wakeFD, $0.baseAddress, 8) }
+            poller.wake()
         }
 
         /// Wakes the loop only when called from off the loop thread; on-loop callers (the pinned serve

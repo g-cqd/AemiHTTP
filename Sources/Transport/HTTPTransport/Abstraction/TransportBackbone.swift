@@ -23,6 +23,14 @@ public enum TransportBackbone: String, Sendable, CaseIterable {
     /// (see ``TransportFactory``). **WIP — not yet verified on a Linux toolchain.**
     case posixEpoll
 
+    /// BSD sockets with a hand-rolled `io_uring(7)` readiness loop: the event loop of ``posixEpoll`` (the same
+    /// sharding, executor pinning, fairness quantum and shutdown protocol) with the kernel interface replaced, so
+    /// the re-arms of one turn are batched into a single system call.
+    ///
+    /// Linux 5.13 or later. Selecting it where the kernel lacks or forbids io_uring (a seccomp sandbox,
+    /// `kernel.io_uring_disabled`) is a configuration error, so a caller falls back to ``posixEpoll``.
+    case ioUring
+
     /// BSD sockets with GCD `DispatchSource` readiness (kqueue under the hood, less hand-rolled).
     case posixDispatch
 

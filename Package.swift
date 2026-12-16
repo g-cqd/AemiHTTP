@@ -396,7 +396,12 @@ let package = Package(
                 "HTTPCore",
                 "HTTPConcurrency",
                 .product(name: "SystemPackage", package: "swift-system"),
-                .target(name: "CEpoll", condition: .when(platforms: [.linux]))
+                .target(name: "CEpoll", condition: .when(platforms: [.linux])),
+                .product(
+                    name: "AemiIOURing",
+                    package: "Aemi",
+                    condition: .when(platforms: [.linux])
+                )
             ],
             path: "Sources/Transport/HTTPTransport",
             exclude: darwinOnlyTransportSources

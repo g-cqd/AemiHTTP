@@ -134,8 +134,10 @@
             }
             var loops: [EpollEventLoop] = []
             loops.reserveCapacity(loopCount)
+            let readiness: ReadinessPollerKind =
+                configuration.backbone == .ioUring ? .ioUring : .epoll
             for _ in 0 ..< loopCount {
-                let loop = try EpollEventLoop()
+                let loop = try EpollEventLoop(readiness: readiness)
                 loop.start()
                 loops.append(loop)
             }

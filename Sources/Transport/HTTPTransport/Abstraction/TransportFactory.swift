@@ -11,6 +11,10 @@
 
 public import HTTPConcurrency
 
+#if canImport(AemiIOURing)
+    internal import AemiIOURing
+#endif
+
 /// Creates the ``ServerTransport`` selected by a ``TransportConfiguration``.
 public enum TransportFactory {
     /// Instantiates the backbone named by `configuration.backbone`.
@@ -31,6 +35,8 @@ public enum TransportFactory {
                 try makePOSIXKqueue(configuration, taskProvider: taskProvider)
             case .posixEpoll:
                 try makePOSIXEpoll(configuration, taskProvider: taskProvider)
+            case .ioUring:
+                try makeIOURing(configuration, taskProvider: taskProvider)
             case .posixDispatch:
                 try makePOSIXDispatch(configuration, taskProvider: taskProvider)
             case .swiftSystem:
@@ -117,6 +123,26 @@ public enum TransportFactory {
             throw .unsupported(
                 "the .portableTLS backbone requires building with HTTP_PORTABLE_TLS (ADR 0004)"
             )
+        #endif
+    }
+
+    /// The Linux `io_uring(7)` backbone: ``POSIXEpollTransport`` with an io_uring readiness source.
+    ///
+    /// Thrown, not trapped, off Linux and where the running kernel does not offer io_uring.
+    private static func makeIOURing(
+        _ configuration: TransportConfiguration,
+        taskProvider: any TaskProvider
+    ) throws(TransportError) -> any ServerTransport {
+        #if canImport(AemiIOURing)
+            guard IOURing.isAvailable else {
+                throw .unsupported(
+                    "io_uring is unavailable on this kernel or forbidden by a sandbox; use .posixEpoll"
+                )
+            }
+            return POSIXEpollTransport(configuration: configuration, taskProvider: taskProvider)
+        #else
+            let reason = "the .ioUring backbone is Linux-only (needs io_uring, Linux 5.13 or later)"
+            throw .unsupported(reason)
         #endif
     }
 
