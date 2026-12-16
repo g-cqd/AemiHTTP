@@ -231,7 +231,7 @@ public enum ChunkedBodyDecoder {
         var extStart = -1
         while index < count {
             let byte = line.loadU8(index)
-            if byte == semicolon {
+            if byte == semicolon || byte == space || byte == htab {
                 extStart = index
                 break
             }
@@ -246,8 +246,9 @@ public enum ChunkedBodyDecoder {
         }
         guard sawDigit else { throw .invalidChunkSize }
         if extStart >= 0 {
+            guard isValidChunkExtensions(line, from: extStart) else { throw .malformedChunk }
             // A server "ought to limit the total length of chunk extensions" (RFC 9112 §7.1.1); an
-            // unbounded extension is a desync/DoS surface. Count octets from ';' to end of line.
+            // unbounded extension is a desync/DoS surface. Count octets from the first BWS/";" to end of line.
             state.extBytes += count - extStart
             guard state.extBytes <= limits.maxHeaderListSize else { throw .chunkExtensionTooLarge }
         }
