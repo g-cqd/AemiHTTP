@@ -169,7 +169,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.7.2"),
         .package(url: "https://github.com/apple/swift-service-context.git", from: "1.5.1"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.1.2"),
-        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.21.0"),
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.23.1"),
         .package(url: "https://github.com/apple/swift-asn1.git", from: "1.7.3"),
         aemiDependency()
     ],
