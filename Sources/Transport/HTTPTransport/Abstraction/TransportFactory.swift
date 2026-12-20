@@ -134,7 +134,7 @@ public enum TransportFactory {
         taskProvider: any TaskProvider
     ) throws(TransportError) -> any ServerTransport {
         #if canImport(AemiIOURing)
-            guard IOURing.isAvailable else {
+            guard unsafe IOURing.isAvailable else {
                 throw .unsupported(
                     "io_uring is unavailable on this kernel or forbidden by a sandbox; use .posixEpoll"
                 )

@@ -34,6 +34,7 @@
     internal import HTTPCore
     internal import Synchronization
 
+    @safe
     final class IOURingPoller: ReadinessPoller, Sendable {
         private struct Armed {
             var generation: UInt32
@@ -59,7 +60,7 @@
         /// The completion queue is eight times larger, and the kernel holds anything beyond it until the next reap.
         init(entries: Int = 4_096) throws(TransportError) {
             do {
-                ring = try IOURing(entries: entries)
+                unsafe ring = try IOURing(entries: entries)
             }
             catch {
                 let reason =
@@ -83,12 +84,13 @@
                     if current.mask == pollMask {
                         return true  // already waiting for exactly this
                     }
-                    ring.cancel(target: Self.tag(current.generation, fd), userData: Self.cancelTag)
+                    let target = Self.tag(current.generation, fd)
+                    unsafe ring.cancel(target: target, userData: Self.cancelTag)
                 }
                 state.nextGeneration &+= 1
                 let generation = state.nextGeneration
-                guard ring.pollAdd(fd: fd, events: pollMask, userData: Self.tag(generation, fd))
-                else {
+                let tag = Self.tag(generation, fd)
+                guard unsafe ring.pollAdd(fd: fd, events: pollMask, userData: tag) else {
                     state.inflight.removeValue(forKey: fd)
                     return false
                 }
@@ -102,15 +104,15 @@
             guard let current else {
                 return
             }
-            ring.cancel(target: Self.tag(current.generation, fd), userData: Self.cancelTag)
+            unsafe ring.cancel(target: Self.tag(current.generation, fd), userData: Self.cancelTag)
             // The caller closes `fd` next: the cancel must reach the kernel first, so the poll lets go of the file.
-            ring.submitNow()
+            unsafe ring.submitNow()
         }
 
         func poll(into ready: inout [PolledEvent], block: Bool) {
             ready.removeAll(keepingCapacity: true)
-            ring.wait(block: block)
-            ring.drainCompletions { completion in
+            unsafe ring.wait(block: block)
+            unsafe ring.drainCompletions { completion in
                 let tag = completion.userData
                 if tag == Self.wakeTag || tag == Self.cancelTag {
                     return
@@ -135,8 +137,8 @@
         }
 
         func wake() {
-            ring.nop(userData: Self.wakeTag)
-            ring.submitNow()
+            unsafe ring.nop(userData: Self.wakeTag)
+            unsafe ring.submitNow()
         }
 
         private static func tag(_ generation: UInt32, _ fd: Int32) -> UInt64 {

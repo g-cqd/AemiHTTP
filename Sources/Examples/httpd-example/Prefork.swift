@@ -107,21 +107,21 @@ enum Prefork {
         _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32
     ) -> Int32 {
         #if canImport(Musl)
-            let fallback: Int32 = -1
-            var entries: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map {
-                pair in
-                unsafe strdup("\(pair.key)=\(pair.value)")
-            }
-            entries.append(nil)
+            let pairs = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
+            let count = pairs.count
+            let table = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+                .allocate(capacity: count + 1)
             defer {
-                for entry in entries { unsafe free(entry) }
-            }
-            return entries.withUnsafeMutableBufferPointer { buffer in
-                guard let base = buffer.baseAddress else {
-                    return fallback
+                for index in 0 ..< count {
+                    unsafe free(table[index])
                 }
-                return unsafe body(base)
+                unsafe table.deallocate()
             }
+            for (index, entry) in pairs.enumerated() {
+                unsafe table[index] = unsafe strdup(entry)
+            }
+            unsafe table[count] = nil
+            return unsafe body(table)
         #else
             return unsafe body(environ)
         #endif

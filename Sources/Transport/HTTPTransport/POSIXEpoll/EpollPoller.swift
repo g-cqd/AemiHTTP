@@ -20,6 +20,7 @@
     internal import HTTPCore
 
     // Safety: `buffer` is touched by the loop thread only (`poll`); every other member is immutable.
+    @safe
     final class EpollPoller: ReadinessPoller, @unchecked Sendable {
         private let epfd: Int32
         /// An `eventfd` registered for `EPOLLIN`, written to wake a blocked `epoll_wait` from off-loop.
@@ -49,7 +50,7 @@
             _ = unsafe epoll_ctl(fd, EPOLL_CTL_ADD, wake, &event)
             epfd = fd
             wakeFD = wake
-            buffer = unsafe .allocate(capacity: Self.capacity)
+            unsafe buffer = .allocate(capacity: Self.capacity)
         }
 
         deinit {

@@ -19,7 +19,7 @@ import Testing
 struct PostQuantumKeyExchangeTests {
     private static func makePKI() throws -> (identity: TLSCertificateIdentity, rootDER: [UInt8]) {
         let authority = try TestPKI.certificateAuthority(commonName: "PQC Test CA")
-        let leaf = try TestPKI.issued(commonName: "pqc.test", by: authority)
+        let leaf = try TestPKI.issued(commonName: "pqc.test", by: authority, sans: ["pqc.test"])
         let identity = try TLSCertificateIdentity(
             certificateChainDER: [leaf.der], signer: TLSPrivateKey.p256(leaf.key)
         )
