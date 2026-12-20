@@ -167,7 +167,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/g-cqd/AemiJSON.git",
-            from: "0.2.9"
+            from: "0.2.10"
         ),
         .package(
             url: "https://github.com/g-cqd/Contracts.git",
