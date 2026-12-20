@@ -53,30 +53,17 @@ final class KqueueEventLoop: Sendable, TaskExecutor, WritableReadiness {
     static let wakeIdent = UInt(0xFFFF_FFF0)
 
     struct Registry {
-        /// Every waiter parked on a descriptor, per direction — a *list*, not one slot.
-        ///
-        /// A single slot meant the second waiter on a descriptor silently overwrote the first, whose
-        /// continuation was then resumed by nothing: not by readiness, which had forgotten it, and not
-        /// by ``closeDescriptor(_:)``, which also took only one. Waking all of them is sound because
-        /// readiness is level information — each waiter retries its syscall and re-parks on `EAGAIN`.
-        ///
-        /// Identified rather than anonymous so a refused registration unwinds *its own* waiter; the
-        /// closures are not comparable, and removing "the last one" would race a concurrent park.
-        var readHandlers: [Int32: [Waiter]] = [:]
-        var writeHandlers: [Int32: [Waiter]] = [:]
-        var nextWaiterID: UInt64 = 0
+        /// Flat fd-indexed readiness waiter table (zero hashing, zero heap alloc in 1-waiter case).
+        var waiters = WaiterTable()
         var isRunning = true
 
         /// Registers `handler` for `fd` in `direction`, returning its removal id.
         mutating func park(
             _ handler: @escaping @Sendable () -> Void,
             fd: Int32,
-            direction: WritableKeyPath<Self, [Int32: [Waiter]]>
+            direction: WaiterDirection
         ) -> UInt64 {
-            nextWaiterID += 1
-            let id = nextWaiterID
-            self[keyPath: direction][fd, default: []].append(Waiter(id: id, handler: handler))
-            return id
+            waiters.park(handler, fd: fd, direction: direction)
         }
 
         /// Removes the waiter `id` parked on `fd`, if it is still there; whether it was.
@@ -84,23 +71,13 @@ final class KqueueEventLoop: Sendable, TaskExecutor, WritableReadiness {
         mutating func unpark(
             id: UInt64,
             fd: Int32,
-            direction: WritableKeyPath<Self, [Int32: [Waiter]]>
+            direction: WaiterDirection
         ) -> Bool {
-            let before = self[keyPath: direction][fd]?.count ?? 0
-            self[keyPath: direction][fd]?.removeAll { $0.id == id }
-            let removed = (self[keyPath: direction][fd]?.count ?? 0) < before
-            if self[keyPath: direction][fd]?.isEmpty == true {
-                self[keyPath: direction].removeValue(forKey: fd)
-            }
-            return removed
+            waiters.unpark(id: id, fd: fd, direction: direction)
         }
     }
 
-    /// One parked readiness waiter, identified so it can be removed without comparing closures.
-    struct Waiter {
-        let id: UInt64
-        let handler: @Sendable () -> Void
-    }
+    typealias Waiter = ReadinessWaiter
 
     /// A deferred one-shot registration — the `Sendable` half of a `kevent` change (the struct itself
     /// carries a `udata` pointer), materialized on the loop thread when it is submitted.
@@ -227,7 +204,7 @@ final class KqueueEventLoop: Sendable, TaskExecutor, WritableReadiness {
     /// fd instead could touch a descriptor *number* the kernel has since reused.
     @discardableResult
     func waitReadable(_ fd: Int32, _ handler: @escaping @Sendable () -> Void) -> Bool {
-        wait(fd, handler, direction: \.readHandlers, filter: EVFILT_READ)
+        wait(fd, handler, direction: .read, filter: EVFILT_READ)
     }
 
     /// Registers one-shot interest in `fd` becoming writable; `handler` runs once when it does.
@@ -236,7 +213,7 @@ final class KqueueEventLoop: Sendable, TaskExecutor, WritableReadiness {
     /// ``waitReadable(_:_:)``.
     @discardableResult
     func waitWritable(_ fd: Int32, _ handler: @escaping @Sendable () -> Void) -> Bool {
-        wait(fd, handler, direction: \.writeHandlers, filter: EVFILT_WRITE)
+        wait(fd, handler, direction: .write, filter: EVFILT_WRITE)
     }
 
     /// Parks `handler` on `fd` in `direction` and registers `filter`; false, with the waiter removed, when
@@ -245,7 +222,7 @@ final class KqueueEventLoop: Sendable, TaskExecutor, WritableReadiness {
     private func wait(
         _ fd: Int32,
         _ handler: @escaping @Sendable () -> Void,
-        direction: WritableKeyPath<Registry, [Int32: [Waiter]]>,
+        direction: WaiterDirection,
         filter: Int32
     ) -> Bool {
         let id = registry.withLock { $0.park(handler, fd: fd, direction: direction) }
@@ -298,10 +275,8 @@ final class KqueueEventLoop: Sendable, TaskExecutor, WritableReadiness {
 
     private func enqueueClose(_ fd: Int32, then completion: (@Sendable () -> Void)?) {
         let work: @Sendable () -> Void = { [self] in
-            let parked = registry.withLock {
-                ($0.readHandlers.removeValue(forKey: fd) ?? [])
-                    + ($0.writeHandlers.removeValue(forKey: fd) ?? [])
-            }
+            var parked: [Waiter] = []
+            registry.withLock { $0.waiters.drainAll(fd: fd, into: &parked) }
             close(fd)
             // Resume any waiter parked on this fd so a cancelled (or otherwise closed) receive/send
             // does not leak its continuation: invoked after `close`, the handler's read/write hits

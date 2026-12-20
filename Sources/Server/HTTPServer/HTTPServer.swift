@@ -371,6 +371,10 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
                 // across requests OR across short-lived connections.
                 var responseBuffer = self.connectionBufferPool.take()
                 defer { self.connectionBufferPool.recycle(responseBuffer) }
+                // Reusable synchronous handler body scratch buffer for ``SyncHTTPResponder`` so
+                // synchronous handlers write response bytes with zero per-request heap allocation.
+                var syncBodyBuffer = self.connectionBufferPool.take()
+                defer { self.connectionBufferPool.recycle(syncBodyBuffer) }
                 // Coalescing write buffer for HTTP/1.1 pipelining: when another pipelined request is
                 // already sitting in `buffer`, small buffered responses accumulate here and flush in
                 // one `write(2)` syscall when the pipeline drains or crosses 64 KiB (zero latency
@@ -385,6 +389,7 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
                     buffer: &buffer,
                     start: &bufferStart,
                     responseBuffer: &responseBuffer,
+                    syncBodyBuffer: &syncBodyBuffer,
                     pendingOutput: &pendingOutput,
                     cachedSnapshot: &cachedSnapshot
                 ) {

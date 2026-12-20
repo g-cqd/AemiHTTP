@@ -57,52 +57,28 @@
         let turns = ReactorTurns()
 
         private struct Registry {
-            /// Every waiter parked on a descriptor, per direction — a *list*, not one slot.
-            ///
-            /// Mirrors ``KqueueEventLoop``, whose `Registry` records why: a single slot let the second
-            /// waiter on a descriptor silently overwrite the first, whose continuation was then
-            /// resumed by nothing.
-            var readHandlers: [Int32: [Waiter]] = [:]
-            var writeHandlers: [Int32: [Waiter]] = [:]
-            var nextWaiterID: UInt64 = 0
-            /// fds currently in the epoll set (so the next `arm` chooses `EPOLL_CTL_MOD` vs `_ADD`).
-            var registered: Set<Int32> = []
+            var waiters = WaiterTable()
             var isRunning = true
 
-            /// Registers `handler` for `fd` in `direction`, returning its removal id.
             mutating func park(
                 _ handler: @escaping @Sendable () -> Void,
                 fd: Int32,
-                direction: WritableKeyPath<Self, [Int32: [Waiter]]>
+                direction: WaiterDirection
             ) -> UInt64 {
-                nextWaiterID += 1
-                let id = nextWaiterID
-                self[keyPath: direction][fd, default: []].append(Waiter(id: id, handler: handler))
-                return id
+                waiters.park(handler, fd: fd, direction: direction)
             }
 
-            /// Removes the waiter `id` parked on `fd`, if it is still there; whether it was.
             @discardableResult
             mutating func unpark(
                 id: UInt64,
                 fd: Int32,
-                direction: WritableKeyPath<Self, [Int32: [Waiter]]>
+                direction: WaiterDirection
             ) -> Bool {
-                let before = self[keyPath: direction][fd]?.count ?? 0
-                self[keyPath: direction][fd]?.removeAll { $0.id == id }
-                let removed = (self[keyPath: direction][fd]?.count ?? 0) < before
-                if self[keyPath: direction][fd]?.isEmpty == true {
-                    self[keyPath: direction].removeValue(forKey: fd)
-                }
-                return removed
+                waiters.unpark(id: id, fd: fd, direction: direction)
             }
         }
 
-        /// One parked readiness waiter, identified so it can be removed without comparing closures.
-        private struct Waiter {
-            let id: UInt64
-            let handler: @Sendable () -> Void
-        }
+        private typealias Waiter = ReadinessWaiter
 
         private struct Inbox {
             /// Continuations of tasks pinned to this loop, run on the loop thread (the no-hop hot path).
@@ -186,7 +162,7 @@
         /// since reused. Mirrors ``KqueueEventLoop/waitReadable(_:_:)``.
         @discardableResult
         func waitReadable(_ fd: Int32, _ handler: @escaping @Sendable () -> Void) -> Bool {
-            wait(fd, handler, direction: \.readHandlers)
+            wait(fd, handler, direction: .read)
         }
 
         /// Registers one-shot interest in `fd` becoming writable; `handler` runs once when it does.
@@ -195,7 +171,7 @@
         /// ``waitReadable(_:_:)``.
         @discardableResult
         func waitWritable(_ fd: Int32, _ handler: @escaping @Sendable () -> Void) -> Bool {
-            wait(fd, handler, direction: \.writeHandlers)
+            wait(fd, handler, direction: .write)
         }
 
         /// Parks `handler` on `fd` in `direction` and arms it; false, with the waiter removed, when nothing will
@@ -204,7 +180,7 @@
         private func wait(
             _ fd: Int32,
             _ handler: @escaping @Sendable () -> Void,
-            direction: WritableKeyPath<Registry, [Int32: [Waiter]]>
+            direction: WaiterDirection
         ) -> Bool {
             let id = registry.withLock { $0.park(handler, fd: fd, direction: direction) }
             guard !inbox.withLock(\.exited), arm(fd) else {
@@ -248,11 +224,8 @@
 
         private func enqueueClose(_ fd: Int32, then completion: (@Sendable () -> Void)?) {
             let work: @Sendable () -> Void = { [self] in
-                let parked = registry.withLock { registry -> [Waiter] in
-                    registry.registered.remove(fd)
-                    return (registry.readHandlers.removeValue(forKey: fd) ?? [])
-                        + (registry.writeHandlers.removeValue(forKey: fd) ?? [])
-                }
+                var parked: [Waiter] = []
+                registry.withLock { $0.waiters.drainAll(fd: fd, into: &parked) }
                 poller.disarm(fd)  // before `close`: see ReadinessPoller.disarm
                 close(fd)
                 // Resume any parked waiter so a cancelled/closed receive/send doesn't leak its
@@ -284,6 +257,8 @@
         private func runLoop() {
             var ready: [PolledEvent] = []
             ready.reserveCapacity(256)
+            var readyWaiters: [Waiter] = []
+            readyWaiters.reserveCapacity(64)
             // The drain's double buffer, owned by the loop thread for its whole life — see
             // ``drainInbox(jobs:control:until:)`` and the identical twin in `KqueueEventLoop`.
             var jobs: [UnownedJob] = []
@@ -304,7 +279,7 @@
                 // wakeup, because this turn re-drains the inbox before parking again.
                 inbox.withLock { $0.onLoop = true }
                 for event in ready {
-                    dispatch(event)
+                    dispatch(event, scratch: &readyWaiters)
                 }
                 // Bounded by the fairness quantum: unbounded, one saturating source starves every
                 // other socket on this reactor (PERF-1).
@@ -384,37 +359,30 @@
             return finished
         }
 
-        private func dispatch(_ event: PolledEvent) {
+        private func dispatch(_ event: PolledEvent, scratch waiters: inout [Waiter]) {
             let fd = event.fd
             let ready = event.events
-            // A hangup/error wakes both directions so a parked read/send completes (read→EOF, send→EPIPE).
             let hangup = ready & (cUInt32(EPOLLHUP) | cUInt32(EPOLLERR)) != 0
             let isReadable = hangup || (ready & cUInt32(EPOLLIN) != 0)
             let isWritable = hangup || (ready & cUInt32(EPOLLOUT) != 0)
-            let waiters: [Waiter] = registry.withLock { registry in
-                (isReadable ? registry.readHandlers.removeValue(forKey: fd) ?? [] : [])
-                    + (isWritable ? registry.writeHandlers.removeValue(forKey: fd) ?? [] : [])
+            registry.withLock { registry in
+                if isReadable { registry.waiters.drain(fd: fd, direction: .read, into: &waiters) }
+                if isWritable { registry.waiters.drain(fd: fd, direction: .write, into: &waiters) }
             }
             for waiter in waiters {
                 waiter.handler()
             }
-            // `EPOLLONESHOT` disarmed the whole fd; re-arm if a handler in the other direction is still
-            // pending (or the fired handler re-armed itself). A redundant `MOD` with the same mask is
-            // fine. A refused re-arm (the fd died under us) fails the still-parked handlers here — on
-            // the loop thread, serialized with the close sweep — so no waiter leaks behind it.
-            // `isEmpty == false`, not `!= nil`: the tables now hold lists, and an empty list would
-            // re-arm for a direction with nobody parked on it.
+            waiters.removeAll(keepingCapacity: true)
             let stillPending = registry.withLock {
-                $0.readHandlers[fd]?.isEmpty == false || $0.writeHandlers[fd]?.isEmpty == false
+                $0.waiters.hasWaiters(fd: fd, direction: .read)
+                    || $0.waiters.hasWaiters(fd: fd, direction: .write)
             }
             if stillPending, !arm(fd) {
-                let stranded = registry.withLock { registry -> [Waiter] in
-                    (registry.readHandlers.removeValue(forKey: fd) ?? [])
-                        + (registry.writeHandlers.removeValue(forKey: fd) ?? [])
-                }
-                for waiter in stranded {
+                registry.withLock { $0.waiters.drainAll(fd: fd, into: &waiters) }
+                for waiter in waiters {
                     waiter.handler()
                 }
+                waiters.removeAll(keepingCapacity: true)
             }
         }
 
@@ -426,15 +394,18 @@
         private func arm(_ fd: Int32) -> Bool {
             let (mask, alreadyRegistered): (UInt32, Bool) = registry.withLock { registry in
                 var events = cUInt32(EPOLLONESHOT)
-                if registry.readHandlers[fd]?.isEmpty == false { events |= cUInt32(EPOLLIN) }
-                if registry.writeHandlers[fd]?.isEmpty == false { events |= cUInt32(EPOLLOUT) }
-                let was = registry.registered.contains(fd)
-                registry.registered.insert(fd)
+                if registry.waiters.hasWaiters(fd: fd, direction: .read) {
+                    events |= cUInt32(EPOLLIN)
+                }
+                if registry.waiters.hasWaiters(fd: fd, direction: .write) {
+                    events |= cUInt32(EPOLLOUT)
+                }
+                let was = registry.waiters.markRegistered(fd: fd)
                 return (events, was)
             }
             let accepted = poller.arm(fd, mask: mask, alreadyRegistered: alreadyRegistered)
             if !accepted, !alreadyRegistered {
-                registry.withLock { _ = $0.registered.remove(fd) }
+                registry.withLock { $0.waiters.clearRegistered(fd: fd) }
             }
             return accepted
         }

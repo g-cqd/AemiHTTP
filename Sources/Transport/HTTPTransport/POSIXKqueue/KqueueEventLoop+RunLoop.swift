@@ -194,13 +194,6 @@ extension KqueueEventLoop {
         count: Int,
         waiters toRun: inout [Waiter]
     ) {
-        if count == 1 {
-            let event = unsafe events[0]
-            if Int32(unsafe event.filter) != EVFILT_USER {
-                unsafe dispatch(event)
-            }
-            return
-        }
         registry.withLock { registry in
             for index in 0 ..< count {
                 let event = unsafe events[index]
@@ -208,14 +201,10 @@ extension KqueueEventLoop {
                 if filter == EVFILT_USER { continue }
                 let fd = Int32(unsafe event.ident)
                 if filter == EVFILT_READ {
-                    if let ready = registry.readHandlers.removeValue(forKey: fd) {
-                        toRun.append(contentsOf: ready)
-                    }
+                    registry.waiters.drain(fd: fd, direction: .read, into: &toRun)
                 }
                 else if filter == EVFILT_WRITE {
-                    if let ready = registry.writeHandlers.removeValue(forKey: fd) {
-                        toRun.append(contentsOf: ready)
-                    }
+                    registry.waiters.drain(fd: fd, direction: .write, into: &toRun)
                 }
             }
         }
@@ -223,22 +212,6 @@ extension KqueueEventLoop {
             waiter.handler()
         }
         toRun.removeAll(keepingCapacity: true)
-    }
-
-    private func dispatch(_ event: KEvent) {
-        let fd = Int32(unsafe event.ident)
-        let waiters: [Waiter] = registry.withLock { registry in
-            if Int32(unsafe event.filter) == EVFILT_READ {
-                return registry.readHandlers.removeValue(forKey: fd) ?? []
-            }
-            if Int32(unsafe event.filter) == EVFILT_WRITE {
-                return registry.writeHandlers.removeValue(forKey: fd) ?? []
-            }
-            return []
-        }
-        for waiter in waiters {
-            waiter.handler()
-        }
     }
 
     /// Adds a one-shot `EV_ADD` registration, reporting whether the kernel accepted it.

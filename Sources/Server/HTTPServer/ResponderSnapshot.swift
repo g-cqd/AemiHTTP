@@ -36,6 +36,11 @@ struct ResponderSnapshot: Sendable {
     /// reverse-proxy WebSocket tunneling (ADR 0020).
     let tunnelResponder: (any WebSocketTunnelResponder)?
 
+    /// Optional synchronous fast-path face when the responder adopts ``SyncHTTPResponder``.
+    ///
+    /// Resolved once per reload generation (zero per-request existential cast).
+    let syncResponder: (any SyncHTTPResponder)?
+
     /// Whether this generation declares any WebSocket route or supports WebSocket tunneling —
     /// drives the Extended CONNECT advertisement (RFC 8441 §3 / RFC 9220).
     let hasWebSocketRoutes: Bool
@@ -55,6 +60,7 @@ struct ResponderSnapshot: Sendable {
             (responder as? any PipelineIntrospectable)?.compiledPipeline.terminal ?? responder
         let tunnel = unwrapped as? (any WebSocketTunnelResponder)
         self.tunnelResponder = tunnel
+        self.syncResponder = responder as? (any SyncHTTPResponder)
         self.hasWebSocketRoutes =
             (resolver?.hasWebSocketRoutes ?? false) || (tunnel?.supportsWebSocketTunneling ?? false)
         self.generation = generation

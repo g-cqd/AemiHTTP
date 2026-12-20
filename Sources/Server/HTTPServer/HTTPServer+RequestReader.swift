@@ -29,6 +29,7 @@ extension HTTPServer where C.Duration == Duration {
         buffer: inout [UInt8],
         start: inout Int,
         responseBuffer: inout [UInt8],
+        syncBodyBuffer: inout [UInt8],
         pendingOutput: inout [UInt8],
         cachedSnapshot: inout ResponderSnapshot
     ) async -> Bool {
@@ -113,6 +114,25 @@ extension HTTPServer where C.Duration == Duration {
             carryover: Array(buffer[start...])
         ) {
             return false
+        }
+        // Fast synchronous path under `.inline` execution (see `HTTPServer+SyncDispatch.swift`).
+        if case .inline = handlerExecution,
+            let syncResponder = plan.snapshot.syncResponder,
+            let keepAlive = await tryServeSync(
+                syncResponder,
+                request: request,
+                body: framed.parsed.body,
+                version: framed.parsed.version,
+                context: context,
+                hasMoreBuffered: start < buffer.count,
+                on: connection,
+                deadline: deadline,
+                responseBuffer: &responseBuffer,
+                syncBodyBuffer: &syncBodyBuffer,
+                pendingOutput: &pendingOutput
+            )
+        {
+            return keepAlive
         }
         // Seam 1 of 6 (audit CR-F7): the handler runs under this server's ``HandlerExecutionPolicy``.
         // The hop, when there is one, is scoped to exactly this call — `buffer`, `start` and
