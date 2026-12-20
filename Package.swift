@@ -129,8 +129,11 @@ func aemiDependency() -> Package.Dependency {
 let package = Package(
     name: "AemiHTTP",
     platforms: [
-        .macOS("15.6"),
-        .iOS(.v18)
+        .macOS(.v15),
+        .iOS(.v18),
+        .tvOS(.v18),
+        .watchOS(.v11),
+        .visionOS(.v2)
     ],
     products: [
         .library(name: "AemiHTTP", targets: ["AemiHTTP"]),
