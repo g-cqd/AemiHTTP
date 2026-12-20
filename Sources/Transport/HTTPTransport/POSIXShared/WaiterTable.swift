@@ -69,6 +69,25 @@ struct WaiterTable: Sendable {
         var isEmpty: Bool {
             read.isEmpty && write.isEmpty && !registered
         }
+
+        subscript(direction: WaiterDirection) -> DirectionSlot {
+            get {
+                switch direction {
+                    case .read:
+                        read
+                    case .write:
+                        write
+                }
+            }
+            _modify {
+                switch direction {
+                    case .read:
+                        yield &read
+                    case .write:
+                        yield &write
+                }
+            }
+        }
     }
 
     private static let denseLimit = 262_144
@@ -86,23 +105,8 @@ struct WaiterTable: Sendable {
         nextWaiterID &+= 1
         let id = nextWaiterID
         let waiter = ReadinessWaiter(id: id, handler: handler)
-        if fd >= 0, Int(fd) < Self.denseLimit {
-            let index = Int(fd)
-            ensureDenseCapacity(for: index)
-            switch direction {
-                case .read:
-                    dense[index].read.append(waiter)
-                case .write:
-                    dense[index].write.append(waiter)
-            }
-        }
-        else {
-            switch direction {
-                case .read:
-                    sparse[fd, default: Entry()].read.append(waiter)
-                case .write:
-                    sparse[fd, default: Entry()].write.append(waiter)
-            }
+        mutateOrInsert(fd: fd) { entry in
+            entry[direction].append(waiter)
         }
         return id
     }
@@ -110,35 +114,9 @@ struct WaiterTable: Sendable {
     /// Removes the waiter `id` parked on `fd` in `direction`; returns whether it was found.
     @discardableResult
     mutating func unpark(id: UInt64, fd: Int32, direction: WaiterDirection) -> Bool {
-        if fd >= 0, Int(fd) < Self.denseLimit {
-            let index = Int(fd)
-            guard index < dense.count else {
-                return false
-            }
-            switch direction {
-                case .read:
-                    return dense[index].read.remove(id: id)
-                case .write:
-                    return dense[index].write.remove(id: id)
-            }
-        }
-        guard var entry = sparse[fd] else {
-            return false
-        }
-        let removed: Bool
-        switch direction {
-            case .read:
-                removed = entry.read.remove(id: id)
-            case .write:
-                removed = entry.write.remove(id: id)
-        }
-        if entry.isEmpty {
-            sparse.removeValue(forKey: fd)
-        }
-        else {
-            sparse[fd] = entry
-        }
-        return removed
+        mutateExisting(fd: fd) { entry in
+            entry[direction].remove(id: id)
+        } ?? false
     }
 
     /// Appends and clears all waiters parked on `fd` in `direction` into `destination`.
@@ -147,53 +125,18 @@ struct WaiterTable: Sendable {
         direction: WaiterDirection,
         into destination: inout [ReadinessWaiter]
     ) {
-        if fd >= 0, Int(fd) < Self.denseLimit {
-            let index = Int(fd)
-            guard index < dense.count else {
-                return
-            }
-            switch direction {
-                case .read:
-                    dense[index].read.drain(into: &destination)
-                case .write:
-                    dense[index].write.drain(into: &destination)
-            }
-            return
-        }
-        guard var entry = sparse[fd] else {
-            return
-        }
-        switch direction {
-            case .read:
-                entry.read.drain(into: &destination)
-            case .write:
-                entry.write.drain(into: &destination)
-        }
-        if entry.isEmpty {
-            sparse.removeValue(forKey: fd)
-        }
-        else {
-            sparse[fd] = entry
+        mutateExisting(fd: fd) { entry in
+            entry[direction].drain(into: &destination)
         }
     }
 
     /// Appends and clears both read and write waiters parked on `fd` (and clears `registered`).
     mutating func drainAll(fd: Int32, into destination: inout [ReadinessWaiter]) {
-        if fd >= 0, Int(fd) < Self.denseLimit {
-            let index = Int(fd)
-            guard index < dense.count else {
-                return
-            }
-            dense[index].registered = false
-            dense[index].read.drain(into: &destination)
-            dense[index].write.drain(into: &destination)
-            return
+        mutateExisting(fd: fd) { entry in
+            entry.registered = false
+            entry.read.drain(into: &destination)
+            entry.write.drain(into: &destination)
         }
-        guard var entry = sparse.removeValue(forKey: fd) else {
-            return
-        }
-        entry.read.drain(into: &destination)
-        entry.write.drain(into: &destination)
     }
 
     /// Whether `fd` has any parked waiter in `direction`.
@@ -203,60 +146,64 @@ struct WaiterTable: Sendable {
             guard index < dense.count else {
                 return false
             }
-            switch direction {
-                case .read:
-                    return !dense[index].read.isEmpty
-                case .write:
-                    return !dense[index].write.isEmpty
-            }
+            return !dense[index][direction].isEmpty
         }
         guard let entry = sparse[fd] else {
             return false
         }
-        switch direction {
-            case .read:
-                return !entry.read.isEmpty
-            case .write:
-                return !entry.write.isEmpty
-        }
+        return !entry[direction].isEmpty
     }
 
     /// Marks `fd` as registered in `epoll` and returns whether it was already registered.
     mutating func markRegistered(fd: Int32) -> Bool {
-        if fd >= 0, Int(fd) < Self.denseLimit {
-            let index = Int(fd)
-            ensureDenseCapacity(for: index)
-            let was = dense[index].registered
-            dense[index].registered = true
+        mutateOrInsert(fd: fd) { entry in
+            let was = entry.registered
+            entry.registered = true
             return was
         }
-        var entry = sparse[fd, default: Entry()]
-        let was = entry.registered
-        entry.registered = true
-        sparse[fd] = entry
-        return was
     }
 
     /// Clears the `epoll` registered flag for `fd`.
     mutating func clearRegistered(fd: Int32) {
+        mutateExisting(fd: fd) { entry in
+            entry.registered = false
+        }
+    }
+
+    @inline(__always)
+    private mutating func mutateOrInsert<R>(fd: Int32, _ body: (inout Entry) -> R) -> R {
+        if fd >= 0, Int(fd) < Self.denseLimit {
+            let index = Int(fd)
+            ensureDenseCapacity(for: index)
+            return body(&dense[index])
+        }
+        var entry = sparse[fd, default: Entry()]
+        let result = body(&entry)
+        sparse[fd] = entry
+        return result
+    }
+
+    @inline(__always)
+    @discardableResult
+    private mutating func mutateExisting<R>(fd: Int32, _ body: (inout Entry) -> R) -> R? {
         if fd >= 0, Int(fd) < Self.denseLimit {
             let index = Int(fd)
             guard index < dense.count else {
-                return
+                return nil
             }
-            dense[index].registered = false
-            return
+            return body(&dense[index])
         }
         guard var entry = sparse[fd] else {
-            return
+            return nil
         }
-        entry.registered = false
+        let result = body(&entry)
         if entry.isEmpty {
             sparse.removeValue(forKey: fd)
         }
         else {
             sparse[fd] = entry
         }
+        return result
     }
 
     private mutating func ensureDenseCapacity(for index: Int) {
