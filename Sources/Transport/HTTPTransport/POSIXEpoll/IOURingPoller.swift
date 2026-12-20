@@ -60,7 +60,9 @@
         /// The completion queue is eight times larger, and the kernel holds anything beyond it until the next reap.
         init(entries: Int = 4_096) throws(TransportError) {
             do {
-                unsafe ring = try IOURing(entries: entries)
+                // Hardened single-issuer ring with opcode allow-list (`IORING_REGISTER_RESTRICTIONS`):
+                // falls back cleanly on kernels < 6.0 and refuses unsupported opcodes at the kernel boundary.
+                unsafe ring = try IOURing(entries: entries, options: .restrictOpcodes)
             }
             catch {
                 let reason =
