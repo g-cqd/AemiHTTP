@@ -98,12 +98,6 @@
   },
   "commands": [
     {
-      "id": "coverage-gate",
-      "title": "Coverage · Sources Lines ≥ 85% · macOS",
-      "run": "scripts/coverage-gate.sh 85",
-      "after": "macos-debug"
-    },
-    {
       "id": "mutation",
       "title": "Verification · Mutation (litmus)",
       "os": "macOS",
@@ -124,5 +118,8 @@
         "workspace": "in-place"
       }
     }
-  ]
+  ],
+  "coverage": {
+    "minimum": 85
+  }
 }
