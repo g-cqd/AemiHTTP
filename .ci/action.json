@@ -121,5 +121,11 @@
   ],
   "coverage": {
     "minimum": 85
+  },
+  "hooks": {
+    "prePush": [
+      "quality",
+      "debug"
+    ]
   }
 }
