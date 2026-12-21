@@ -1,5 +1,5 @@
+import AemiKernel
 import HTTPTestSupport
-import Synchronization
 import Testing
 
 @testable import HTTPQUIC

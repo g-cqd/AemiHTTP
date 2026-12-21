@@ -8,13 +8,13 @@
 //  dependencies.
 //
 
+internal import AemiKernel
 internal import Crypto
 internal import Dispatch
 internal import HTTPCore
 public import HTTPTLS
 internal import HTTPTLSRSA
 public import HTTPTransport
-internal import Synchronization
 
 #if canImport(Darwin)
     private import Darwin
@@ -55,7 +55,7 @@ public final class PortableQUICServerTransport: QUICServerTransport, Sendable {
         var closed = false
     }
 
-    private let state = Mutex(State())
+    private let state = Lock(State())
 
     /// Actual UDP port bound once started (resolves ephemeral port `0`).
     public var boundPort: UInt16 { state.withLock(\.boundPort) }

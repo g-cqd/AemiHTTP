@@ -7,8 +7,8 @@
 //  `openDuration` elapses, then allows a half-open probe to close the circuit again.
 //
 
+internal import AemiKernel
 public import HTTPCore
-internal import Synchronization
 
 /// Protects callers from cascading failures against degraded upstreams with a per-origin circuit breaker.
 public struct CircuitBreakerClientMiddleware: HTTPClientMiddleware {
@@ -18,7 +18,7 @@ public struct CircuitBreakerClientMiddleware: HTTPClientMiddleware {
     }
 
     private final class TableBox: Sendable {
-        let mutex = Mutex<[String: OriginState]>([:])
+        let mutex = Lock<[String: OriginState]>([:])
 
         deinit {
             // No teardown beyond ARC.

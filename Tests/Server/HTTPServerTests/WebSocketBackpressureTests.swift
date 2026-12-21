@@ -17,9 +17,9 @@
 //  nothing is lost, and a broadcast that *is* dropped ends the session visibly.
 //
 
+internal import AemiKernel
 import HTTPCore
 import HTTPTransport
-internal import Synchronization
 import Testing
 import WebSocket
 
@@ -36,7 +36,7 @@ struct WebSocketBackpressureTests {
     @Test("no inbound chunk is lost when the handler blocks past the old 256-wakeup cap")
     func deliversEveryFrameWhileTheHandlerBlocks() async {
         let total = 400
-        let received = Mutex<[String]>([])
+        let received = Lock<[String]>([])
         let connection = StagedChunkConnection(
             chunks: [Self.upgradeRequest] + (0 ..< total).map { Self.maskedTextFrame("m\($0)") }
         )

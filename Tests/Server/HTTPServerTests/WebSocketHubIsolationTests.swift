@@ -12,8 +12,8 @@
 //  property under test.
 //
 
+internal import AemiKernel
 import HTTPTestSupport
-internal import Synchronization
 import Testing
 import WebSocket
 
@@ -67,7 +67,7 @@ func blockingSinkDoesNotSerializeAnUnrelatedPublish() async throws {
 @Test("a subscriber joining during a publish is not delivered that message")
 func aSubscriberJoiningDuringAPublishMissesIt() throws {
     let hub = WebSocketHub(shards: 1)
-    let latecomerReceived = Mutex(0)
+    let latecomerReceived = Lock(0)
     let countingSink: WebSocketHub.Sink = { _ in latecomerReceived.withLock { $0 += 1 } }
     let latecomer = try #require(hub.register(countingSink))
     // `weak`, because a sink stored in the hub that strongly captured the hub would be a retain cycle

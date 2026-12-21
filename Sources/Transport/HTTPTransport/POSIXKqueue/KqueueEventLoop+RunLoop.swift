@@ -6,6 +6,7 @@
 //  ``KqueueEventLoop`` (both single-worker and shared-kqueue multi-worker modes).
 //
 
+internal import AemiKernel
 internal import Darwin
 internal import Synchronization
 

@@ -9,10 +9,10 @@
 //  happened to make the engine call.
 //
 
+import AemiKernel
 import HTTPCore
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 import Testing
 
 /// A scripted, recording QUIC stream: a queue of inbound chunks and a log of everything sent.
@@ -35,7 +35,7 @@ final class FakeQUICStream: QUICStream, @unchecked Sendable {
         var waiter: CheckedContinuation<Void, Never>?
     }
 
-    private let state = Mutex(State())
+    private let state = Lock(State())
 
     var hasPendingReceive: Bool { state.withLock { $0.waiter != nil } }
     /// Records this stream's id after every `receive()` that hands a chunk to the driver, so a test can

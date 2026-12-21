@@ -6,9 +6,9 @@
 //  MetricsMiddleware reports, so the observability seam can be asserted exactly.
 //
 
+import AemiKernel
 import HTTPCore
 import HTTPServer
-import Synchronization
 
 /// A recording ``HTTPMetrics`` sink that captures every metric for assertion.
 final class SpyMetrics: HTTPMetrics {
@@ -20,7 +20,7 @@ final class SpyMetrics: HTTPMetrics {
         let duration: Duration
     }
 
-    private let storage = Mutex<[Record]>([])
+    private let storage = Lock<[Record]>([])
 
     /// Every metric recorded so far, in order.
     var records: [Record] { storage.withLock(\.self) }

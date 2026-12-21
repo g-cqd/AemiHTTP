@@ -6,8 +6,8 @@
 //  can assert on the structured metadata `LoggingMiddleware` produces.
 //
 
+import AemiKernel
 import Logging
-import Synchronization
 
 /// A `LogHandler` capturing emitted entries into a shared `Store` for assertions.
 struct CapturingLogHandler: LogHandler {
@@ -19,7 +19,7 @@ struct CapturingLogHandler: LogHandler {
 
     /// The shared sink the (value-type) handler appends captured entries to.
     final class Store: Sendable {
-        private let storage = Mutex<[Entry]>([])
+        private let storage = Lock<[Entry]>([])
 
         deinit {
             // No teardown beyond ARC; the Mutex releases with the instance.

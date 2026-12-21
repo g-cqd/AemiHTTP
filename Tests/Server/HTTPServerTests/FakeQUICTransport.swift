@@ -9,8 +9,8 @@
 //  the connection unticketed (an ungated listener), so the server's own fallback charge is exercised.
 //
 
+import AemiKernel
 import HTTPTransport
-import Synchronization
 
 /// A scripted QUIC listener over in-memory connections.
 final class FakeQUICTransport: QUICServerTransport, @unchecked Sendable {
@@ -26,10 +26,10 @@ final class FakeQUICTransport: QUICServerTransport, @unchecked Sendable {
     /// Whether this listener charges the admission gate itself before yielding a connection.
     private let charging: Bool
 
-    private let gate = Mutex<ConnectionAdmission?>(nil)
+    private let gate = Lock<ConnectionAdmission?>(nil)
     private let inbound: AsyncStream<any QUICConnection>
     private let continuation: AsyncStream<any QUICConnection>.Continuation
-    private let refusals = Mutex<Int>(0)
+    private let refusals = Lock<Int>(0)
 
     init(charging: Bool = false) {
         self.charging = charging

@@ -6,8 +6,8 @@
 //  item count and payload size so hostile callers cannot grow memory unbounded — CWE-400).
 //
 
+internal import AemiKernel
 internal import Foundation
-internal import Synchronization
 
 /// Thread-safe, strictly bounded item store enforcing per-owner tenant isolation.
 public final class BoundedItemStore: Sendable {
@@ -19,7 +19,7 @@ public final class BoundedItemStore: Sendable {
 
     private let maxItems: Int
     private let maxTitleLength: Int
-    private let state = Mutex<State>(State())
+    private let state = Lock<State>(State())
 
     /// Creates a bounded store capping total stored items at `maxItems` and title length at `maxTitleLength`.
     public init(maxItems: Int = 1_000, maxTitleLength: Int = 120) {

@@ -6,7 +6,7 @@
 //  under test) advances it, so a measured duration is exact and reproducible — never wall-clock flake.
 //
 
-import Synchronization
+import AemiKernel
 
 /// A deterministic ``Clock`` whose `now` advances only when the test (or handler) says so.
 final class ManualClock: Clock {
@@ -28,7 +28,7 @@ final class ManualClock: Clock {
         }
     }
 
-    private let state = Mutex<Instant>(Instant(nanos: 0))
+    private let state = Lock<Instant>(Instant(nanos: 0))
 
     var now: Instant { state.withLock(\.self) }
     var minimumResolution: Duration { .nanoseconds(1) }

@@ -6,6 +6,7 @@
 //  ``HTTPConnectionPool``.
 //
 
+internal import AemiKernel
 internal import Contracts
 internal import HTTPConcurrency
 internal import HTTPCore

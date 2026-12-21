@@ -7,9 +7,9 @@
 //  all on demand, which is what drives the gate past its hysteresis watermark.
 //
 
+import AemiKernel
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 import Testing
 
 /// A drain-and-hold sink for a transport's accept stream.
@@ -17,7 +17,7 @@ final class AcceptCollector: Sendable {
     /// Records each yielded connection so a test can await "at least N accepted" without sleeping.
     let probe = AsyncEventProbe<TransportConnectionID>()
 
-    private let connections = Mutex<[any TransportConnection]>([])
+    private let connections = Lock<[any TransportConnection]>([])
 
     /// Creates an empty collector.
     init() {

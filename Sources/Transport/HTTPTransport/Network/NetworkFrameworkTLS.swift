@@ -13,10 +13,10 @@
 //  (RFC 9113 §3.3); the negotiated TLS floor is 1.3 (RFC 8446).
 //
 
+internal import AemiKernel
 internal import Foundation
 internal import Network
 internal import Security
-internal import Synchronization
 
 /// Safe Swift wrappers over the Security/Network C TLS APIs used by the Network backbone.
 enum NetworkFrameworkTLS {
@@ -26,7 +26,7 @@ enum NetworkFrameworkTLS {
     /// A server imports its identity once at listener start, so the lock is uncontended in production
     /// — it costs nothing and removes a race that only surfaces when many TLS handshakes are set up at
     /// once (e.g. a parallel test suite).
-    private static let importLock = Mutex<Void>(())
+    private static let importLock = Lock<Void>(())
 
     /// The queue Network.framework invokes the mutual-TLS verify block on (once per handshake, never
     /// on the byte path).

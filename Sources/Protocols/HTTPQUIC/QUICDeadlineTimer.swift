@@ -1,5 +1,5 @@
+internal import AemiKernel
 internal import Dispatch
-internal import Synchronization
 
 //
 //  QUICDeadlineTimer.swift
@@ -18,7 +18,7 @@ internal import Synchronization
 /// Runs a connection's handler at the earliest deadline it was armed for.
 public final class QUICDeadlineTimer: @unchecked Sendable {
     private let source: any DispatchSourceTimer
-    private let armedFor = Mutex<ContinuousClock.Instant?>(nil)
+    private let armedFor = Lock<ContinuousClock.Instant?>(nil)
 
     /// Creates a timer that does nothing until ``start(_:)``.
     public init() {

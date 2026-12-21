@@ -11,7 +11,7 @@
 //  `Sendable` (no `@unchecked`).
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// Resumes an `UnsafeContinuation` at most once, regardless of how many times its callback fires.
 ///
@@ -22,16 +22,16 @@ internal import Synchronization
 /// continuation rather than dropping it.
 @safe
 final class OnceResumer<Success: Sendable>: Sendable {
-    private let continuation: Mutex<UnsafeContinuation<Success, any Error>?>
+    private let continuation: Lock<UnsafeContinuation<Success, any Error>?>
 
     init(_ continuation: UnsafeContinuation<Success, any Error>) {
-        unsafe self.continuation = Mutex(continuation)
+        unsafe self.continuation = Lock(continuation)
     }
 
     /// Creates an empty resumer with no pending continuation, ready to be ``reset(_:)`` for its first
     /// op — the cached, reused form.
     init() {
-        unsafe self.continuation = Mutex(nil)
+        unsafe self.continuation = Lock(nil)
     }
 
     deinit {

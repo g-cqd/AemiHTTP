@@ -22,12 +22,12 @@
 //  precisely because forgetting one of them is the class of bug that audit finding 6 was.
 //
 
+internal import AemiKernel
 internal import HTTP2
-internal import Synchronization
 
 /// Per-stream dispatch plans for one HTTP/2 connection, filed at HEADERS and taken at dispatch.
 final class HTTP2DispatchPlans: Sendable {
-    private let plans = Mutex<[HTTP2StreamID: DispatchPlan]>([:])
+    private let plans = Lock<[HTTP2StreamID: DispatchPlan]>([:])
 
     deinit {
         // No teardown beyond ARC; entries are plain values released with the dictionary.

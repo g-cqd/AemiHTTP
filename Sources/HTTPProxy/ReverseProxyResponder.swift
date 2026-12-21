@@ -14,6 +14,7 @@
 //    large uploads/downloads and SSE).
 //
 
+internal import AemiKernel
 public import HTTPClient
 public import HTTPConcurrency
 public import HTTPCore
@@ -378,7 +379,7 @@ public struct ReverseProxyResponder: HTTPResponder {
         let clientRef = client
         let pseudonym = proxyPseudonym
         let pipe = ProxyStreamPipe(highWatermark: 256 * 1_024, lowWatermark: 64 * 1_024)
-        let headGate = Mutex<
+        let headGate = Lock<
             (
                 waiter: CheckedContinuation<HTTPResponse, any Error>?,
                 result: Result<HTTPResponse, any Error>?

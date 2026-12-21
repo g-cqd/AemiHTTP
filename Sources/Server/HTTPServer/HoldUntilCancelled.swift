@@ -7,7 +7,7 @@
 //  HTTP/3 control/QPACK unidirectional stream keep-alive and any future server-side holder.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// The parked state of ``holdUntilCancelled()``: a single continuation, plus whether cancellation has
 /// already fired, guarded by a `Mutex` so the park and the cancel resolve exactly once between them.
@@ -27,7 +27,7 @@ private struct CancellationPark {
 /// `internal` (not `private`) only so the concurrency property has a direct deterministic test; it is
 /// never part of the public API.
 func holdUntilCancelled() async {
-    let state = Mutex(CancellationPark())
+    let state = Lock(CancellationPark())
     await withTaskCancellationHandler {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let resumeNow = state.withLock { park -> Bool in

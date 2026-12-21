@@ -12,10 +12,10 @@
     #elseif canImport(Glibc)
         internal import Glibc
     #endif
+    import AemiKernel
     internal import Dispatch
     import HTTPTLS
     import HTTPTLSRSA
-    import Synchronization
 
     @testable import HTTPTransport
 
@@ -179,8 +179,8 @@
                     return []
                 }
                 let done = DispatchSemaphore(value: 0)
-                let resultBox = Mutex<Result<[TLSClientEvent], any Error>>(.success([]))
-                let outConn = Mutex<TLSClientConnection?>(nil)
+                let resultBox = Lock<Result<[TLSClientEvent], any Error>>(.success([]))
+                let outConn = Lock<TLSClientConnection?>(nil)
                 Task.detached {
                     do {
                         let events = try await conn.receive(bytes)

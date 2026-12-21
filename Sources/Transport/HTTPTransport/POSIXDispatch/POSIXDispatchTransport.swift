@@ -11,10 +11,10 @@
 //  listener is a TCP (RFC 9293) stream socket over IPv4 (RFC 791).
 //
 
+internal import AemiKernel
 internal import Darwin
 internal import Dispatch
 public import HTTPConcurrency
-internal import Synchronization
 
 /// The BSD-sockets + GCD `DispatchSource`/`DispatchIO` transport backbone.
 ///
@@ -36,7 +36,7 @@ public final class POSIXDispatchTransport: ServerTransport {
         qos: .userInitiated,
         attributes: .concurrent
     )
-    private let state = Mutex<State>(State())
+    private let state = Lock<State>(State())
     private let connectionIDs = ConnectionIDAllocator()
     private let taskProvider: any TaskProvider
     /// Whether the read source is currently suspended for admission saturation.
@@ -50,7 +50,7 @@ public final class POSIXDispatchTransport: ServerTransport {
     /// queue with `dispatchPrecondition`, so the discipline is enforced rather than described — the
     /// previous version of this comment claimed serialization that one caller did not honour, and the
     /// result was an intermittent SIGTRAP (audit FLAKE-1).
-    private let isSuspendedForAdmission = Mutex<Bool>(false)
+    private let isSuspendedForAdmission = Lock<Bool>(false)
 
     private struct State {
         var acceptSource: (any DispatchSourceRead)?

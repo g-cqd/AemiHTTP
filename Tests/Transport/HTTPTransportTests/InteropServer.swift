@@ -15,8 +15,8 @@
     #elseif canImport(Glibc)
         internal import Glibc
     #endif
+    internal import AemiKernel
     internal import Foundation
-    internal import Synchronization
 
     @testable import HTTPTransport
 
@@ -28,8 +28,8 @@
     final class InteropServer: @unchecked Sendable {
         private let transport: PortableTLSTransport
         private var accepting: Task<Void, Never>?
-        private let negotiated = Mutex<[String?]>([])
-        private let peerSubjects = Mutex<[String?]>([])
+        private let negotiated = Lock<[String?]>([])
+        private let peerSubjects = Lock<[String?]>([])
 
         /// The bound port.
         let port: UInt16

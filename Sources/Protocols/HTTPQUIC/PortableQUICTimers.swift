@@ -1,4 +1,4 @@
-internal import Synchronization
+internal import AemiKernel
 
 //
 //  PortableQUICTimers.swift
@@ -17,7 +17,7 @@ public final class PortableQUICTimers: Sendable {
     /// Flushes paced stream data at the pacer's next release instant (RFC 9002 §7.7).
     public let pacing = QUICDeadlineTimer()
     /// The task that discards the connection at its idle deadline.
-    private let idle = Mutex<Task<Void, Never>?>(nil)
+    private let idle = Lock<Task<Void, Never>?>(nil)
 
     /// Creates stopped timers.
     public init() {

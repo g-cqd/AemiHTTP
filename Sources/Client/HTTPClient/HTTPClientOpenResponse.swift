@@ -11,8 +11,8 @@
 //  ``cancel()``, or in `deinit` if the response is dropped unread.
 //
 
+internal import AemiKernel
 public import HTTPCore
-internal import Synchronization
 
 /// A non-scoped streamed HTTP response returned by ``HTTPClient/openResponse(_:body:)``.
 ///
@@ -33,7 +33,7 @@ public final class HTTPClientOpenResponse: Sendable {
     private let idleTimeout: Duration?
     /// Invoked at most once: `true` if body drained cleanly to EOF, `false` on cancel/error/deinit.
     private let onRelease: @Sendable (Bool) async -> Void
-    private let released = Mutex(false)
+    private let released = Lock(false)
 
     /// The response body as an `AsyncSequence` of byte chunks.
     public var body: HTTPClientOpenResponseBody { HTTPClientOpenResponseBody(response: self) }

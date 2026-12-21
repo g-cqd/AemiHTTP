@@ -1,3 +1,4 @@
+internal import AemiKernel
 internal import AemiRuntime
 internal import Crypto
 internal import Dispatch
@@ -6,7 +7,6 @@ internal import HTTPQUIC
 internal import HTTPTLS
 internal import HTTPTLSRSA
 internal import HTTPTransport
-internal import Synchronization
 
 //
 //  PortableQUICClientConnection.swift
@@ -77,7 +77,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         var closed = false
     }
 
-    let core: Mutex<CoreState>
+    let core: Lock<CoreState>
     /// The delayed-ACK, loss detection and idle timers.
     let timers = PortableQUICTimers()
 
@@ -89,8 +89,8 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         initialMaxData: 16 * 1_024 * 1_024,
         initialMaxStreamDataBidiLocal: 8 * 1_024 * 1_024
     )
-    let recvLoopTask = Mutex<Task<Void, Never>?>(nil)
-    let cancelReadSource = Mutex<(@Sendable () -> Void)?>(nil)
+    let recvLoopTask = Lock<Task<Void, Never>?>(nil)
+    let cancelReadSource = Lock<(@Sendable () -> Void)?>(nil)
     let inboundQueue = PortableQUICDatagramQueue()
 
     var negotiatedApplicationProtocol: String? {
@@ -138,7 +138,7 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         let (initClient, initServer) = QUICPacketProtection.initialProtectors(
             destinationConnectionID: dcid
         )
-        self.core = Mutex(
+        self.core = Lock(
             CoreState(
                 tls: tls,
                 peerConnectionID: dcid,
@@ -180,8 +180,8 @@ final class PortableQUICClientConnection: QUICConnection, Sendable {
         scheduleLossDetection()
 
         startReadSource()
-        let hsWaiter = Mutex<CheckedContinuation<Void, any Error>?>(nil)
-        let hsOutcome = Mutex<Result<Void, any Error>?>(nil)
+        let hsWaiter = Lock<CheckedContinuation<Void, any Error>?>(nil)
+        let hsOutcome = Lock<Result<Void, any Error>?>(nil)
         let settleHS: @Sendable (Result<Void, any Error>) -> Void = { outcome in
             let w = hsWaiter.withLock { waiter -> CheckedContinuation<Void, any Error>? in
                 guard hsOutcome.withLock({ $0 == nil }) else {

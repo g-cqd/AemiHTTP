@@ -14,7 +14,7 @@
 //  crashes on the generic non-copyable form.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// The storage, record path and exposition of one histogram series.
 final class PrometheusHistogramCore<Value: Comparable & AdditiveArithmetic & Sendable>: Sendable {
@@ -29,7 +29,7 @@ final class PrometheusHistogramCore<Value: Comparable & AdditiveArithmetic & Sen
 
     /// The bucket upper bounds, ascending (deduplicated, finite; enforced by the registry).
     let bucketBounds: [Value]
-    private let state: Mutex<State>
+    private let state: Lock<State>
     /// Writes a value as the exposition renders it (seconds for durations, plain for values).
     private let write: @Sendable (Value, inout [UInt8]) -> Void
     /// Prerendered `name_bucket{labels,le="…"} ` prefixes, one per finite bucket.
@@ -46,7 +46,7 @@ final class PrometheusHistogramCore<Value: Comparable & AdditiveArithmetic & Sen
     ) {
         bucketBounds = buckets
         self.write = write
-        state = Mutex(
+        state = Lock(
             State(bucketCounts: Array(repeating: 0, count: buckets.count), sum: .zero, count: 0)
         )
         let labelBytes = PrometheusExposition.renderedLabels(labels)

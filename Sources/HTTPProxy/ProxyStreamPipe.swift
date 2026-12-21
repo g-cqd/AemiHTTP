@@ -1,4 +1,4 @@
-internal import Synchronization
+internal import AemiKernel
 
 /// Bounded byte-watermarked single-producer / single-consumer chunk pipe backing
 /// ``ReverseProxyResponder`` streaming pass-through (prevents CWE-400 unbounded buffering when an
@@ -16,7 +16,7 @@ final class ProxyStreamPipe: Sendable {
 
     private let highWatermark: Int
     private let lowWatermark: Int
-    private let state = Mutex(State())
+    private let state = Lock(State())
 
     init(highWatermark: Int, lowWatermark: Int) {
         self.highWatermark = max(1, highWatermark)

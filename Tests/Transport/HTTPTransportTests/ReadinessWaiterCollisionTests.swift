@@ -23,6 +23,7 @@
 //  and re-parks on `EAGAIN`.
 //
 
+import AemiKernel
 import Darwin
 internal import Dispatch
 import HTTPTestSupport

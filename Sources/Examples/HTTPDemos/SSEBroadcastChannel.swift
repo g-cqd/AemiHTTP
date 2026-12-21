@@ -7,8 +7,8 @@
 //  Zero unbounded growth: slow subscribers drop oldest buffered events cleanly instead of OOMing.
 //
 
+internal import AemiKernel
 public import HTTPServer
-internal import Synchronization
 
 /// Bounded topic-wide SSE broadcaster with `Last-Event-ID` replay support.
 public final class SSEBroadcastChannel: Sendable {
@@ -22,7 +22,7 @@ public final class SSEBroadcastChannel: Sendable {
     private let maxSubscribers: Int
     private let maxHistory: Int
     private let perSubscriberBuffer: Int
-    private let state = Mutex<State>(State())
+    private let state = Lock<State>(State())
 
     /// Creates a bounded SSE broadcaster.
     public init(

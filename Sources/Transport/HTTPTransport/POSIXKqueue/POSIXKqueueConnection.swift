@@ -14,6 +14,7 @@
 //  IPv4 (RFC 791). Readiness via BSD kqueue.
 //
 
+internal import AemiKernel
 internal import Darwin
 internal import HTTPCore
 internal import Synchronization
@@ -49,7 +50,7 @@ public final class POSIXKqueueConnection: TransportConnection {
     /// ``ReceiveScratch``). `Mutex`-guarded because `read(2)` runs on the event-loop thread while the
     /// copy-out runs on the awaiting task; the inbound ``DirectionOwner`` makes reads serial, so the
     /// lock is always uncontended.
-    private let scratch = Mutex(ReceiveScratch())
+    private let scratch = Lock(ReceiveScratch())
     /// The inbound direction and its sole operation owner (audit F-03).
     ///
     /// Covers the WHOLE receive — the opportunistic `read(2)`, the parked wait, and the copy-out of a

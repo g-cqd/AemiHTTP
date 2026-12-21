@@ -9,12 +9,12 @@
 //  `SecPKCS12Import` is not thread-safe.)
 //
 
+internal import AemiKernel
 public import HTTPTransport
-internal import Synchronization
 
 /// A process-wide, lazily-minted self-signed dev TLS identity for tests.
 public enum SharedDevTLSIdentity {
-    private static let cache = Mutex<TransportTLS?>(nil)
+    private static let cache = Lock<TransportTLS?>(nil)
 
     /// The shared dev identity, minting it on first use and returning the cached value thereafter.
     public static func value() throws -> TransportTLS {

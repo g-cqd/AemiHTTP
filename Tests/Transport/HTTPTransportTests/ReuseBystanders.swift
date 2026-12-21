@@ -14,8 +14,8 @@
         internal import Glibc
     #endif
 
+    import AemiKernel
     import Foundation
-    import Synchronization
 
     /// Socket pairs nobody writes to, opened while connections close.
     ///
@@ -35,7 +35,7 @@
 
         /// The most pairs open at once; the oldest is read and closed beyond it.
         static let capacity = 64
-        private let state = Mutex(State())
+        private let state = Lock(State())
 
         /// Opens and recycles pairs on `threads` threads until ``stop()``.
         func run(threads: Int) {

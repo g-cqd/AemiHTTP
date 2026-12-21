@@ -12,9 +12,9 @@
 //  - MetricsMiddleware low-cardinality route pattern + unmatchedLabel
 //
 
+import AemiKernel
 import HTTPCore
 import HTTPZstd
-import Synchronization
 import Testing
 
 @testable import HTTPServer
@@ -290,7 +290,7 @@ struct MiddlewareHardeningTests {
     @Test("MetricsMiddleware records route pattern when matched and unmatchedLabel when unmatched")
     func metricsRoutePatternCardinality() async {
         final class Spy: HTTPMetrics, Sendable {
-            private let state = Mutex<[String]>([])
+            private let state = Lock<[String]>([])
 
             var paths: [String] { state.withLock(\.self) }
 

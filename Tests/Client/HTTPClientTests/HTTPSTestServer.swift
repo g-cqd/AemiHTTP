@@ -9,11 +9,11 @@
 
 #if canImport(Network) && canImport(Security)
 
+    internal import AemiKernel
     internal import HTTPCore
     internal import HTTPServer
     internal import HTTPTestSupport
     internal import HTTPTransport
-    internal import Synchronization
     import Testing
 
     enum HTTPSTestServer {
@@ -22,7 +22,7 @@
         static let proxiedName = TestProxy.proxiedName
 
         /// One identity per process: minting it shells out to `openssl`.
-        static let identity = Mutex<(tls: TransportTLS, certificateDER: [UInt8])?>(nil)
+        static let identity = Lock<(tls: TransportTLS, certificateDER: [UInt8])?>(nil)
 
         static func serverIdentity() throws -> (
             tls: TransportTLS, certificateDER: [UInt8]

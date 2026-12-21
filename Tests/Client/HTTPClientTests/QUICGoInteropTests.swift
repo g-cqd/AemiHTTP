@@ -8,10 +8,10 @@
 //  cache (`QUICGoPeer`).
 //
 
+internal import AemiKernel
 internal import HTTPCore
 internal import HTTPTestSupport
 internal import HTTPTransport
-internal import Synchronization
 import Testing
 
 @testable internal import HTTPClient

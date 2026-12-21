@@ -5,8 +5,8 @@
 //  Records 3-part scatter-gather `send(_:_:_:)` calls independently for issue #2 & #4 tests.
 //
 
+import AemiKernel
 import HTTPTransport
-import Synchronization
 
 final class SpyScatterConnection: TransportConnection, Sendable {
     private struct State {
@@ -18,11 +18,11 @@ final class SpyScatterConnection: TransportConnection, Sendable {
 
     let id: TransportConnectionID
     let peer = TransportAddress(host: "127.0.0.1", port: 12_345)
-    private let state: Mutex<State>
+    private let state: Lock<State>
 
     init(id: TransportConnectionID, inbound: [UInt8]) {
         self.id = id
-        self.state = Mutex(State(inbound: inbound))
+        self.state = Lock(State(inbound: inbound))
     }
 
     deinit {

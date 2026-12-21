@@ -21,6 +21,7 @@
 //  not POSIX); the descriptors they watch are POSIX.1-2017 TCP (RFC 9293) sockets.
 //
 
+internal import AemiKernel
 internal import Darwin
 internal import Dispatch
 internal import Synchronization
@@ -38,12 +39,12 @@ final class KqueueEventLoop: Sendable, TaskExecutor, WritableReadiness {
     /// One dedicated serial queue per worker thread; each submits one long-lived ``runLoop()`` block.
     /// `.userInitiated` so workers are scheduled promptly under CPU contention.
     private let threads: [DispatchQueue]
-    let registry = Mutex<Registry>(Registry())
+    let registry = Lock<Registry>(Registry())
     /// Work submitted from off-loop (executor jobs + control closures), drained each turn on the loop
     /// thread.
     ///
     /// Separate from `registry` so enqueuing never contends with readiness bookkeeping.
-    let inbox = Mutex<Inbox>(Inbox())
+    let inbox = Lock<Inbox>(Inbox())
     /// Control closures queued but not yet run — the lock-free mirror behind ``queuedControlWork``.
     let controlBacklog = Atomic<Int>(0)
     /// How many times `kevent` has returned; an idle loop adds none.

@@ -12,10 +12,10 @@
 //  wire-level oracle the loopback tests need: it observes what h3spec observes, without h3spec.
 //
 
+import AemiKernel
 import Foundation
 import HTTPTestSupport
 import Network
-import Synchronization
 
 /// A loopback QUIC client that reports the application error its peer closes the connection with.
 ///
@@ -37,7 +37,7 @@ final class QUICApplicationCloseProbe: @unchecked Sendable {
 
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "quic.close-code.probe")
-    private let waiters = Mutex<Waiters>(Waiters())
+    private let waiters = Lock<Waiters>(Waiters())
 
     private struct Waiters {
         var isReady = false

@@ -10,10 +10,10 @@
 //  secure path is TLS 1.3 (RFC 8446) and QUIC (RFC 9000).
 //
 
+internal import AemiKernel
 internal import Foundation
 public import HTTPConcurrency
 internal import Network
-internal import Synchronization
 
 /// The Network.framework transport backbone.
 ///
@@ -30,7 +30,7 @@ public final class NetworkFrameworkTransport: ServerTransport {
         label: "http.transport.network-framework",
         qos: .userInitiated
     )
-    private let state = Mutex<State>(State())
+    private let state = Lock<State>(State())
     private let connectionIDs = ConnectionIDAllocator()
     private let taskProvider: any TaskProvider
 

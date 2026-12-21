@@ -13,7 +13,7 @@
 //  (allocation of resources without limits), CWE-400 (uncontrolled resource consumption).
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// A hard ceiling on connections that are accepted, queued, handshaking, or actively served, charged
 /// **before** any task is created (audit F8).
@@ -80,9 +80,9 @@ public final class ConnectionAdmission: Sendable {
     /// `total * ratio`, rounded down and precomputed, so the release path does no floating-point work
     /// under the lock.
     private let resumeWatermark: Int
-    private let state = Mutex<Counts>(Counts())
+    private let state = Lock<Counts>(Counts())
     /// The transport's accept re-arm, invoked once (per saturation cycle) after the lock is dropped.
-    private let resumeHandler = Mutex<(@Sendable () -> Void)?>(nil)
+    private let resumeHandler = Lock<(@Sendable () -> Void)?>(nil)
 
     /// The live accounting: a global total, per-host counts, and the latched saturation flag.
     private struct Counts {

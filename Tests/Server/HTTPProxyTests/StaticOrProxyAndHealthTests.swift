@@ -9,13 +9,13 @@
 //    upstreams, and restores them as soon as a probe returns 200.
 //
 
+import AemiKernel
 import Foundation
 import HTTPClient
 import HTTPCore
 import HTTPProxy
 import HTTPServer
 import HTTPTransport
-import Synchronization
 import Testing
 
 @Suite("HTTPProxy — StaticOrProxyResponder & ActiveHealthCheck")
@@ -89,7 +89,7 @@ struct StaticOrProxyAndHealthTests {
 
     @Test("active health probe removes unhealthy backend from rotation and restores it on recovery")
     func activeHealthProbeFailoverAndRecovery() async throws {
-        let healthyFlag = Mutex(false)
+        let healthyFlag = Lock(false)
         let backendA = Router {
             Route.get("/healthz") { _, _, _ in
                 let ok = healthyFlag.withLock(\.self)

@@ -6,11 +6,11 @@
 //  Server-header, access-log, and CORS middlewares.
 //
 
-import Synchronization
+import AemiKernel
 
 /// A thread-safe ordered recorder for chain-order and log assertions.
 final class Recorder: Sendable {
-    private let storage = Mutex<[String]>([])
+    private let storage = Lock<[String]>([])
 
     func add(_ entry: String) { storage.withLock { $0.append(entry) } }
 

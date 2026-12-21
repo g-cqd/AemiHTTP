@@ -14,6 +14,7 @@
 //  (RFC 9293) over IPv4 (RFC 791). Readiness via BSD kqueue.
 //
 
+internal import AemiKernel
 internal import Darwin
 public import HTTPConcurrency
 internal import Synchronization
@@ -33,7 +34,7 @@ public final class POSIXKqueueTransport: ServerTransport {
     private let configuration: TransportConfiguration
     /// Builds the connection for an accepted socket; ``SwiftSystemTransport`` supplies its own type.
     private let makeConnection: ConnectionMaker
-    private let state = Mutex<State>(State())
+    private let state = Lock<State>(State())
     private let connectionIDs = ConnectionIDAllocator()
     /// Round-robin cursor distributing accepted connections across the loops.
     private let nextLoop = Atomic<Int>(0)

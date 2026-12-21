@@ -11,10 +11,10 @@
 //  `FakeConnection`.
 //
 
+import AemiKernel
 import HTTPCore
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 import Testing
 
 @testable import HTTPServer
@@ -23,7 +23,7 @@ import Testing
 struct BodyLimitRouteTests {
     /// A `Sendable` flag a handler raises, so a test can assert the handler did (not) run.
     private final class Invocation: Sendable {
-        private let invoked = Mutex(false)
+        private let invoked = Lock(false)
 
         func mark() { invoked.withLock { $0 = true } }
 

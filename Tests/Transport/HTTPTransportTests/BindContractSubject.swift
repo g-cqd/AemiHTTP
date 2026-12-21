@@ -13,9 +13,9 @@
 //  real QUIC handshake (RFC 9000) for QUIC.
 //
 
+import AemiKernel
 import Foundation
 import HTTPTestSupport
-import Synchronization
 import Testing
 
 @testable import HTTPTransport
@@ -157,7 +157,7 @@ struct BindContractSubject: Sendable {
         /// The matrix asks for a QUIC listener twenty-two times, and paying that per cell starved the
         /// suite's real-network permit pool until unrelated tests timed out. The identity is not what
         /// any row is about, so it is a fixture, not a per-cell cost.
-        private static let cachedIdentity = Mutex<TransportTLS?>(nil)
+        private static let cachedIdentity = Lock<TransportTLS?>(nil)
 
         /// The shared dev identity for every QUIC column.
         private static func devIdentity() throws -> TransportTLS {

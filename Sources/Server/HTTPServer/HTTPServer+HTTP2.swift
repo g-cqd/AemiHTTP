@@ -54,11 +54,11 @@
 //  running non-escaping right here, ever calls it.
 //
 
+internal import AemiKernel
 internal import HTTP2
 internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
-internal import Synchronization
 internal import WebSocket
 
 extension HTTPServer {
@@ -73,7 +73,7 @@ extension HTTPServer {
     ) async {
         // Advertise Extended CONNECT (RFC 8441 §3) only when the responder declares a WebSocket route.
         var settings = HTTP2Settings()
-        let h2SnapshotCache = Mutex(currentSnapshot)
+        let h2SnapshotCache = Lock(currentSnapshot)
         settings.enableConnectProtocol = h2SnapshotCache.withLock(\.hasWebSocketRoutes)
         // The per-stream receive window each stream is seeded with (RFC 9113 §6.9.2). On a gated stream
         // this is the unconsumed-bytes watermark, since the engine credits it only as the handler

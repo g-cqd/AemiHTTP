@@ -18,7 +18,7 @@
 //  exporting series that PromQL cannot aggregate.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// A registry of Prometheus collectors, rendered in the text exposition format 0.0.4.
 public final class PrometheusRegistry: Sendable {
@@ -54,7 +54,7 @@ public final class PrometheusRegistry: Sendable {
         case valueHistograms([LabelsKey: PrometheusValueHistogram], buckets: [Double], help: String)
     }
 
-    private let families = Mutex<[String: Family]>([:])
+    private let families = Lock<[String: Family]>([:])
 
     /// Creates an empty registry.
     public init() {

@@ -37,6 +37,7 @@
     #else
         internal import Musl
     #endif
+    internal import AemiKernel
     internal import HTTPCore
     internal import Synchronization
 
@@ -48,9 +49,9 @@
         /// Owns the single loop thread: ``start()`` submits one block that runs ``runLoop()`` for the
         /// loop's lifetime. `.userInitiated` so the thread is scheduled promptly under CPU contention.
         private let thread = DispatchQueue(label: "http.transport.epoll.loop", qos: .userInitiated)
-        private let registry = Mutex<Registry>(Registry())
+        private let registry = Lock<Registry>(Registry())
         /// Work submitted from off-loop (executor jobs + control closures), drained each turn on the loop.
-        private let inbox = Mutex<Inbox>(Inbox())
+        private let inbox = Lock<Inbox>(Inbox())
         /// Control closures queued but not yet run — the lock-free mirror behind ``queuedControlWork``.
         private let controlBacklog = Atomic<Int>(0)
         /// How many times `epoll_wait` has returned; an idle loop adds none.

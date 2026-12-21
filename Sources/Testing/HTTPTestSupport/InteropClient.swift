@@ -7,8 +7,8 @@
 //  for why the PTY exists.
 //
 
+internal import AemiKernel
 internal import Foundation
-internal import Synchronization
 
 #if canImport(Darwin)
     internal import Darwin
@@ -25,7 +25,7 @@ internal import Synchronization
 public final class InteropClient: @unchecked Sendable {
     private let process = Process()
     private let input = Pipe()
-    private let collected = Mutex<String>("")
+    private let collected = Lock<String>("")
 
     /// Ignores SIGPIPE once per process: a write to a child that already exited must fail that
     /// write, not kill the test process and every scenario after it (it did, 2026-12-07).

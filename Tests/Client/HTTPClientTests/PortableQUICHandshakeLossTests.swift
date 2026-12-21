@@ -1,3 +1,4 @@
+import AemiKernel
 import HTTPCore
 import HTTPQUIC
 import HTTPTLS
@@ -5,7 +6,6 @@ import HTTPTLS
 // swiftlint:disable:next sorted_imports
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 import Testing
 
 @testable import HTTPClient
@@ -57,7 +57,7 @@ struct PortableQUICHandshakeLossTests {
             alpnProtocols: ["h3"]
         )
         let accepted = try await server.start(admission: nil)
-        let firstDrop = Mutex<ContinuousClock.Instant?>(nil)
+        let firstDrop = Lock<ContinuousClock.Instant?>(nil)
         let relay = try LossyUDPRelay(upstreamPort: server.boundPort) { way, _, datagram in
             guard way == direction, let packet, PacketKind(firstByteOf: datagram) == packet else {
                 return false

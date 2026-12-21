@@ -1,5 +1,5 @@
+import AemiKernel
 import HTTPTransport
-import Synchronization
 
 /// Controllable in-memory transport simulating a dead underlying connection whose `receive`
 /// remains parked (as a failed `NWConnection` whose `stateUpdateHandler` was not invoked) while
@@ -23,14 +23,14 @@ final class FaultyH2Transport: UnleasedTransportConnection, Sendable {
     let tlsPeerSubject: String? = nil
     let tlsPeerIdentity: TLSPeerIdentity? = nil
 
-    private let state: Mutex<State>
+    private let state: Lock<State>
 
     deinit {
         // Test double.
     }
 
     init(failSendAt: Int? = nil, failWithCancellation: Bool = false, blockSendAt: Int? = nil) {
-        self.state = Mutex(
+        self.state = Lock(
             State(
                 failSendAt: failSendAt,
                 failWithCancellation: failWithCancellation,

@@ -12,11 +12,11 @@
 //  (RFC 7301) selects "h3" for HTTP/3 (RFC 9114 §3.1).
 //
 
+internal import AemiKernel
 internal import Foundation
 public import HTTPConcurrency
 public import HTTPCore
 internal import Network
-internal import Synchronization
 
 /// The legacy Network.framework QUIC server backbone (`NWListener` + `NWConnectionGroup`).
 ///
@@ -30,7 +30,7 @@ public final class LegacyQUICTransport: QUICServerTransport {
     private let configuration: TransportConfiguration
     private let limits: HTTPLimits
     private let queue = DispatchQueue(label: "http.transport.quic.legacy")
-    private let state = Mutex<State>(State())
+    private let state = Lock<State>(State())
     private let taskProvider: any TaskProvider
 
     private struct State {

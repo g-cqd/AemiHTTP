@@ -1,10 +1,10 @@
+internal import AemiKernel
 internal import Contracts
 internal import Crypto
 internal import HTTPCore
 internal import HTTPTLS
 internal import HTTPTLSRSA
 internal import HTTPTransport
-internal import Synchronization
 
 final class PortableQUICServerConnection: QUICConnection, Sendable {
     let peer: TransportAddress
@@ -44,7 +44,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         var closed = false
     }
 
-    let core: Mutex<CoreState>
+    let core: Lock<CoreState>
     /// The delayed-ACK, loss detection and idle timers.
     let timers = PortableQUICTimers()
 
@@ -105,7 +105,7 @@ final class PortableQUICServerConnection: QUICConnection, Sendable {
         let (initClient, initServer) = QUICPacketProtection.initialProtectors(
             destinationConnectionID: clientOriginalDCID
         )
-        self.core = Mutex(
+        self.core = Lock(
             CoreState(
                 tls: tls,
                 localConnectionID: scid,

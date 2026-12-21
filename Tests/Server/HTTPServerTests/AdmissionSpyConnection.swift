@@ -8,9 +8,9 @@
 //  the finding's core claim in assertable form.
 //
 
+import AemiKernel
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 
 /// A ``TransportConnection`` that records its reads and closes, parks the serve loop, and carries an
 /// admission ticket the transport attaches at accept time.
@@ -22,8 +22,8 @@ final class AdmissionSpyConnection: UnleasedTransportConnection {
     /// construction because the spy transport builds the connection to hand the ticket to.
     var admissionTicket: AdmissionTicket? { ticket.withLock(\.self) }
 
-    private let ticket = Mutex<AdmissionTicket?>(nil)
-    private let events = Mutex<Events>(Events())
+    private let ticket = Lock<AdmissionTicket?>(nil)
+    private let events = Lock<Events>(Events())
     /// Never opened: a `receive` parks here so an admitted connection holds its slot for the whole
     /// test, exactly as a live keep-alive connection would.
     private let park = AsyncGate()

@@ -1,7 +1,7 @@
+import AemiKernel
 import Crypto
 import HTTPCore
 import HTTPTLS
-import Synchronization
 import Testing
 
 @testable import HTTPQUIC

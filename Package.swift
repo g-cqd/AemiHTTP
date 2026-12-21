@@ -122,7 +122,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        from: "0.1.13"
+        from: "0.1.14"
     )
 }
 
@@ -626,6 +626,18 @@ for target in package.targets where !nonSwiftTargets.contains(target.name) {
         settings.append(.treatAllWarnings(as: .error))
     }
     target.swiftSettings = settings
+}
+
+let lockTargets: Set<String> = [
+    "HTTPCoreTests", "HTTPZstd", "HTTPTestSupport", "HTTPTestSupportTests",
+    "HTTPTLS", "HTTPQUIC", "HTTPQUICTests", "HTTPTLSTests",
+    "HTTPTransport", "HTTPTransportTests", "HTTPClient", "HTTPClientTests",
+    "HTTPServerTests", "HTTPDemos", "HTTPDemosTests",
+    "HTTPObservability", "HTTPObservabilityTests", "HTTPProxy", "HTTPProxyTests"
+]
+
+for target in package.targets where lockTargets.contains(target.name) {
+    target.dependencies.append(.product(name: "AemiKernel", package: "Aemi"))
 }
 
 let httpTLSPortableEngine = Context.environment["HTTP_PORTABLE_TLS"] != nil

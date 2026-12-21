@@ -1,8 +1,8 @@
+internal import AemiKernel
 internal import Crypto
 internal import HTTPCore
 internal import HTTPTLS
 internal import HTTPTransport
-internal import Synchronization
 
 extension PortableQUICServerConnection {
     func receiveCrypto(_ cryptoChunks: [UInt8], space _: QUICPacketSpace) async throws {

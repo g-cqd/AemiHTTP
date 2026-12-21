@@ -8,8 +8,8 @@
 //
 
 #if canImport(Network)
+    internal import AemiKernel
     internal import Network
-    internal import Synchronization
 
     /// Apple `Network.framework` outbound QUIC client connector (RFC 9000 / RFC 9001).
     public struct NetworkQUICClientDialer: QUICClientDialer {
@@ -62,7 +62,7 @@
         private static func ready(
             _ connection: Network.NetworkConnection<Network.QUIC>
         ) async throws {
-            let settled = Mutex(false)
+            let settled = Lock(false)
             try await withCheckedThrowingContinuation {
                 (continuation: CheckedContinuation<Void, any Error>) in
                 connection.onStateUpdate { _, state in

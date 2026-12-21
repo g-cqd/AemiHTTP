@@ -7,9 +7,9 @@
 //  agree, and a PAC script should not run per request.
 //
 
+internal import AemiKernel
 internal import HTTPCore
 internal import HTTPTransport
-internal import Synchronization
 
 #if canImport(CFNetwork)
     internal import Foundation
@@ -28,7 +28,7 @@ final class ProxyRouter: Sendable {
 
     private static let maxCachedOrigins = 1_024
     private let source: Source
-    private let routes = Mutex<[HTTPOrigin: ProxyHop?]>([:])
+    private let routes = Lock<[HTTPOrigin: ProxyHop?]>([:])
 
     /// A router for `policy`; the environment and system settings default to the process's.
     init(policy: HTTPClientProxyPolicy, environment: ProxyEnvironment? = nil) {

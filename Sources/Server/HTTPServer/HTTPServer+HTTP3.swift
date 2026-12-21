@@ -11,11 +11,11 @@
 //  request handed to the responder, and the response flushed back on that stream.
 //
 
+internal import AemiKernel
 internal import HTTP3
 internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTransport
-internal import Synchronization
 internal import WebSocket
 
 extension HTTPServer {

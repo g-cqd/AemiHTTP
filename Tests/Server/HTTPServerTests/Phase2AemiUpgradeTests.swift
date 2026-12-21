@@ -9,9 +9,9 @@
 //  - Router static-route O(1) index respecting dynamic-route precedence
 //
 
+import AemiKernel
 import HTTPConcurrency
 import HTTPCore
-import Synchronization
 import Testing
 
 @testable import HTTPServer
@@ -28,7 +28,7 @@ struct Phase2AemiUpgradeTests {
     @Test("RateLimitMiddleware prevents fixed-window 2x boundary burst via GCRA and emits headers")
     func rateLimitGCRAAndHeaders() async {
         final class ManualClock: Sendable {
-            private let ns = Mutex<Int64>(0)
+            private let ns = Lock<Int64>(0)
 
             deinit {
                 // No teardown beyond ARC.
@@ -72,7 +72,7 @@ struct Phase2AemiUpgradeTests {
     @Test("CacheMiddleware keeps multiple Vary variants and invalidates on unsafe methods")
     func cacheMultiVaryAndUnsafeInvalidation() async {
         final class Counter: Sendable {
-            private let value = Mutex<Int>(0)
+            private let value = Lock<Int>(0)
 
             deinit {
                 // No teardown beyond ARC.

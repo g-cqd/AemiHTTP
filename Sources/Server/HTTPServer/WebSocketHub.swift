@@ -28,6 +28,7 @@
 //      bounds all four dimensions, and every refusal is reported through the return value.
 //
 
+internal import AemiKernel
 internal import HTTPConcurrency
 internal import Synchronization
 public import WebSocket

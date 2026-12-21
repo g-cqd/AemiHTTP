@@ -6,6 +6,7 @@
 //  a fallback delay, unless HTTP/3 is the only protocol) and the per-origin HTTP/3 drivers.
 //
 
+internal import AemiKernel
 internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTLS

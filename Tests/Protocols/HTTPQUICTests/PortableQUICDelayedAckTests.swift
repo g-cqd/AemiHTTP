@@ -1,6 +1,6 @@
+import AemiKernel
 import HTTPQUIC
 import HTTPTestSupport
-import Synchronization
 import Testing
 
 /// RFC 9000 §13.2 on the portable server: an ACK for a lone in-order packet waits (up to

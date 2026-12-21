@@ -6,9 +6,9 @@
 //  `LoadSheddingMiddleware` (Brakmo & Peterson 1995 / Cho et al., Breakwater, OSDI 2020).
 //
 
+import AemiKernel
 import HTTPConcurrency
 import HTTPCore
-import Synchronization
 import Testing
 
 @testable import HTTPServer
@@ -17,7 +17,7 @@ import Testing
 struct VegasLoadSheddingTests {
     @Test("backs off concurrency limit on downstream 503 overload and recovers on fast 200s")
     func vegasBacksOffOnOverloadAndRecovers() async {
-        let clock = Mutex<Int64>(1_000_000_000)
+        let clock = Lock<Int64>(1_000_000_000)
         let vegas = VegasConcurrencyController(
             initialLimit: 10,
             minLimit: 2,

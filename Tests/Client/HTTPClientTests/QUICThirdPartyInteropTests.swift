@@ -11,11 +11,11 @@
 //  Each scenario skips cleanly via `.enabled(if:)` when its external tool is not installed.
 //
 
+internal import AemiKernel
 internal import Foundation
 internal import HTTPCore
 internal import HTTPTestSupport
 internal import HTTPTransport
-internal import Synchronization
 import Testing
 
 @testable internal import HTTPClient

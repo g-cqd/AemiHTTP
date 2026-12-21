@@ -14,10 +14,10 @@
 
 #if canImport(Network) && canImport(Security)
 
+    internal import AemiKernel
     internal import Foundation
     internal import Network
     internal import Security
-    internal import Synchronization
 
     /// Dials TLS connections with Network.framework, for the HTTP client on Apple platforms.
     public enum NetworkFrameworkClientConnector {
@@ -132,7 +132,7 @@
                 parameters.setPrivacyContext(privacyContext(routingThrough: proxy))
             }
             let connection = NWConnection(to: endpoint, using: parameters)
-            let settled = Mutex(false)
+            let settled = Lock(false)
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
                     connection.stateUpdateHandler = { state in
@@ -170,7 +170,7 @@
 
         /// Whether this call is the first to settle the dial: a state after `.ready` or a failure
         /// (a later `.cancelled`) must not resume the continuation a second time.
-        private static func settleOnce(_ settled: borrowing Mutex<Bool>) -> Bool {
+        private static func settleOnce(_ settled: borrowing Lock<Bool>) -> Bool {
             settled.withLock { done in
                 defer { done = true }
                 return !done

@@ -16,9 +16,9 @@
 //  cache releases every stored response instead of leaking all of them (CWE-401, audit finding 14).
 //
 
+internal import AemiKernel
 internal import HTTPConcurrency
 internal import HTTPCore
-internal import Synchronization
 
 /// A bounded LRU cache of responses, keyed by request, validated against each entry's `Vary`.
 final class ResponseCache: Sendable {
@@ -55,7 +55,7 @@ final class ResponseCache: Sendable {
         var entries: BoundedLRU<String, VariantBucket>
     }
 
-    private let state: Mutex<State>
+    private let state: Lock<State>
 
     /// The floor on any entry's accounted cost — the fixed per-entry overhead ``CacheMiddleware`` adds.
     ///
@@ -69,7 +69,7 @@ final class ResponseCache: Sendable {
     /// Creates a cache bounded to `maxBytes` of stored responses.
     init(maxBytes: Int) {
         let maxBytes = max(0, maxBytes)
-        self.state = Mutex(
+        self.state = Lock(
             State(
                 entries: BoundedLRU(
                     capacity: max(1, maxBytes / Self.minimumEntryCost),

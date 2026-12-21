@@ -26,8 +26,8 @@
 //  publish storm cannot inflate the pump's mailbox no matter how fast it arrives.
 //
 
+internal import AemiKernel
 internal import HTTPCore
-internal import Synchronization
 internal import WebSocket
 
 /// A fixed-capacity, drop-oldest broadcast queue for one WebSocket connection.
@@ -61,7 +61,7 @@ final class WebSocketBroadcastMailbox: Sendable {
 
     private let capacity: Int
     private let maxBytes: Int
-    private let state: Mutex<State>
+    private let state: Lock<State>
 
     /// Creates a mailbox holding at most `capacity` undelivered broadcasts and `maxBytes` of them.
     ///
@@ -72,7 +72,7 @@ final class WebSocketBroadcastMailbox: Sendable {
         let bounded = max(1, capacity)
         self.capacity = bounded
         self.maxBytes = max(1, maxBytes)
-        state = Mutex(State(slots: [Entry?](repeating: nil, count: bounded)))
+        state = Lock(State(slots: [Entry?](repeating: nil, count: bounded)))
     }
 
     /// Enqueues `message`, evicting the oldest when full, and raises the wakeup edge if it was down.

@@ -8,8 +8,8 @@
 //  them runs the rest of the suite.
 //
 
+internal import AemiKernel
 internal import Foundation
-internal import Synchronization
 
 /// Builds and runs the quic-go interop peer.
 public enum QUICGoPeer {
@@ -30,7 +30,7 @@ public enum QUICGoPeer {
     /// The built peer, or nil when Go is missing or the build failed.
     public static let executable: String? = build()
 
-    private static let reason = Mutex<String>("")
+    private static let reason = Lock<String>("")
 
     /// Why ``executable`` is nil, for the skip message.
     public static var unavailableReason: String { reason.withLock(\.self) }

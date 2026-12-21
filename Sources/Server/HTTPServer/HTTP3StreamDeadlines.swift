@@ -22,9 +22,9 @@
 //  Standards: RFC 9114 §4.1, §8.1; CWE-400 (uncontrolled resource consumption).
 //
 
+internal import AemiKernel
 internal import HTTPConcurrency
 internal import HTTPCore
-internal import Synchronization
 
 /// The armed read deadlines of one QUIC connection's request streams, in the server clock's instants.
 ///
@@ -57,7 +57,7 @@ final class HTTP3StreamDeadlines: Sendable {
     /// HTTP/2 paths use.
     let wheel = DeadlineWheel()
 
-    private let state = Mutex(State())
+    private let state = Lock(State())
 
     deinit {
         // No teardown beyond ARC: the wheel dies with this index, and its watchdog task is cancelled

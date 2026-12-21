@@ -20,12 +20,12 @@
 //  Standards: RFC 9114 §4.1, §6.2, §8.1; RFC 9204 §2.1.2; RFC 9220 §3; CWE-770, CWE-400.
 //
 
+import AemiKernel
 import HTTP3
 import HTTPCore
 import HTTPTestSupport
 import HTTPTransport
 import QPACK
-import Synchronization
 import Testing
 import WebSocket
 

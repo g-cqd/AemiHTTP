@@ -14,12 +14,12 @@
 //  Timed against an injected ``TestClock``, so the deadline fires exactly when the test advances time.
 //
 
+import AemiKernel
 import HTTP3
 import HTTPCore
 import HTTPTestSupport
 import HTTPTransport
 import QPACK
-import Synchronization
 import Testing
 
 @testable import HTTPServer

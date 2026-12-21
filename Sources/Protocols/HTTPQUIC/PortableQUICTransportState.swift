@@ -1,3 +1,4 @@
+import AemiKernel
 public import HTTPConcurrency
 public import HTTPCore
 

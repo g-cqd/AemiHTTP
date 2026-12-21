@@ -13,11 +13,11 @@
 //    certificate surfaced as `timedOut`.
 //
 
+internal import AemiKernel
 internal import HTTPCore
 internal import HTTPServer
 internal import HTTPTestSupport
 internal import HTTPTransport
-internal import Synchronization
 import Testing
 
 @testable internal import HTTPClient
@@ -44,7 +44,7 @@ struct HTTPClientHTTP3SafetyTests {
 
     /// A QUIC dialer that counts its dials and fails them, and cannot enforce an address filter.
     private final class CountingQUICDialer: QUICClientDialer, Sendable {
-        let dials = Mutex(0)
+        let dials = Lock(0)
 
         deinit {
             // No teardown beyond ARC.

@@ -10,10 +10,10 @@
 //  `NWProtocolQUIC.Metadata`.
 //
 
+internal import AemiKernel
 internal import Foundation
 internal import HTTPCore
 internal import Network
-internal import Synchronization
 
 /// A ``QUICConnection`` backed by a Network.framework `NWConnectionGroup` (legacy backbone).
 final class LegacyQUICConnection: QUICConnection, @unchecked Sendable {
@@ -152,7 +152,7 @@ final class LegacyQUICConnection: QUICConnection, @unchecked Sendable {
     }
 
     private func waitUntilReady(_ connection: NWConnection) async throws {
-        let resumed = Mutex<Bool>(false)
+        let resumed = Lock<Bool>(false)
         try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<Void, any Error>) in
             connection.stateUpdateHandler = { state in
@@ -178,7 +178,7 @@ final class LegacyQUICConnection: QUICConnection, @unchecked Sendable {
     }
 }
 
-extension Mutex where Value == Bool {
+extension Lock where Value == Bool {
     /// Atomically flips a `false` latch to `true`, returning whether this call was the first to do so.
     // swiftlint:disable:next strict_fileprivate - needed across types in-file
     fileprivate func takeFirst() -> Bool {

@@ -1,7 +1,7 @@
+import AemiKernel
 import HTTP3
 import HTTPCore
 import HTTPTransport
-import Synchronization
 import Testing
 
 @testable import HTTPClient
@@ -75,7 +75,7 @@ struct HTTP3ClientDriverTests {
 
         let negotiatedApplicationProtocol: String? = "h3"
 
-        private let state = Mutex(LoopbackServerState())
+        private let state = Lock(LoopbackServerState())
         private let inboundStream: AsyncStream<any QUICStream>
         private let inboundCont: AsyncStream<any QUICStream>.Continuation
 
@@ -310,7 +310,7 @@ struct HTTP3ClientDriverTests {
         let failOnOpen: Bool
         private let inbound: AsyncStream<any QUICStream>
         private let inboundCont: AsyncStream<any QUICStream>.Continuation
-        let closed = Mutex(false)
+        let closed = Lock(false)
 
         init(failOnOpen: Bool) {
             self.failOnOpen = failOnOpen

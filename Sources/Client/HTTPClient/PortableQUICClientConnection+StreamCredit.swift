@@ -1,8 +1,8 @@
+internal import AemiKernel
 internal import HTTPCore
 internal import HTTPQUIC
 internal import HTTPTLS
 internal import HTTPTransport
-internal import Synchronization
 
 //
 //  PortableQUICClientConnection+StreamCredit.swift

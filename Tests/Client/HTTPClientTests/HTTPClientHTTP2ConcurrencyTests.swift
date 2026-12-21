@@ -9,11 +9,11 @@
 
 #if canImport(Network) && canImport(Security)
 
+    internal import AemiKernel
     internal import HTTPClient
     internal import HTTPCore
     internal import HTTPTestSupport
     internal import HTTPTLS
-    internal import Synchronization
     import Testing
 
     @Suite("HTTPClient — HTTP/2 under concurrency", .realNetwork, .serialized)
@@ -22,8 +22,8 @@
             "64 requests in flight each get their response, and the server sees each once",
             arguments: [HTTPClientTLSStack.portable, .platform])
         func everyRequestAnsweredOnce(stack: HTTPClientTLSStack) async throws {
-            let served = Mutex(0)
-            let failures = Mutex<[String]>([])
+            let served = Lock(0)
+            let failures = Lock<[String]>([])
             let requests = 3_000
             let countRequest: @Sendable () -> Void = { served.withLock { $0 += 1 } }
             try await HTTPSTestServer.withServer(onRequest: countRequest) { port, certificate in

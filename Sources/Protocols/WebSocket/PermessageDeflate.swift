@@ -10,8 +10,8 @@
 //    even across thousands of concurrent WebSockets (CWE-770).
 //
 
+internal import AemiKernel
 internal import HTTPDeflate
-internal import Synchronization
 
 /// A per-connection RFC 7692 permessage-deflate codec over HTTPDeflate (raw DEFLATE + sync flush).
 final class PermessageDeflate {
@@ -19,11 +19,11 @@ final class PermessageDeflate {
     /// (RFC 7692 §7.1.1), where zero history carries across messages.
     private enum Pool {
         private static let maxPooled = 8
-        private static let deflators = Mutex<[Deflator]>([])
-        private static let inflators = Mutex<[Inflator]>([])
+        private static let deflators = Lock<[Deflator]>([])
+        private static let inflators = Lock<[Inflator]>([])
 
         private static func borrow<Codec: Sendable, R>(
-            from storage: borrowing Mutex<[Codec]>,
+            from storage: borrowing Lock<[Codec]>,
             make: () -> Codec,
             reset: (inout Codec) -> Void,
             _ body: (inout Codec) -> R

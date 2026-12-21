@@ -37,8 +37,8 @@
 
 #if canImport(Darwin) || canImport(Glibc)
 
+    internal import AemiKernel
     internal import Dispatch
-    internal import Synchronization
 
     #if canImport(Darwin)
         import Darwin

@@ -20,9 +20,9 @@
     #elseif canImport(Glibc)
         internal import Glibc
     #endif
+    internal import AemiKernel
     internal import Dispatch
     import HTTPTestSupport
-    internal import Synchronization
     import Testing
 
     @testable import HTTPTransport
@@ -66,7 +66,7 @@
             "verifyPeer receives the DER chain leaf-first and admits a match",
             .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)))
         func verifyPeerReceivesDERChain() async throws {
-            let sawNonEmptyLeaf = Mutex(false)
+            let sawNonEmptyLeaf = Lock(false)
             try await Self.expectSubject(
                 clientAuth: .required, commonName: "portable-pinned-client"
             ) {

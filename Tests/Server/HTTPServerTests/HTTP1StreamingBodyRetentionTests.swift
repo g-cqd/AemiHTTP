@@ -11,11 +11,11 @@
 //  256 MiB existing anywhere — including in the harness, which would otherwise mask the regression.
 //
 
+import AemiKernel
 import HTTPConcurrency
 import HTTPCore
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 import Testing
 
 @testable import HTTPServer
@@ -36,7 +36,7 @@ struct HTTP1StreamingBodyRetentionTests {
 
     /// What a streaming handler observed, recorded across isolation domains.
     private final class ChunkLog: Sendable {
-        private let state = Mutex<(count: Int, total: Int, largest: Int)>((0, 0, 0))
+        private let state = Lock<(count: Int, total: Int, largest: Int)>((0, 0, 0))
 
         func record(_ chunk: [UInt8]) {
             state.withLock {

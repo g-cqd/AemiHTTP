@@ -18,6 +18,7 @@
 //  wrappers; TCP (RFC 9293) over IPv4 (RFC 791). Readiness via BSD kqueue.
 //
 
+internal import AemiKernel
 internal import Darwin
 internal import HTTPCore
 internal import Synchronization
@@ -52,7 +53,7 @@ public final class SwiftSystemConnection: TransportConnection {
     /// ``ReceiveScratch``). `Mutex`-guarded because `read(2)` runs on the loop thread while the copy-out
     /// runs on the awaiting (pinned) task; the inbound ``DirectionOwner`` makes reads serial, so the
     /// lock is uncontended.
-    private let scratch = Mutex(ReceiveScratch())
+    private let scratch = Lock(ReceiveScratch())
     /// The inbound direction and its sole operation owner (audit F-03).
     ///
     /// Covers the WHOLE receive — the opportunistic read, the parked wait, and the copy-out of a

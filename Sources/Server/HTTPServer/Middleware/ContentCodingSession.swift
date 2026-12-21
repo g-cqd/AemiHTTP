@@ -14,16 +14,16 @@
 //  rather than whenever the last reference to the producer closure happens to go.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// One response's encoder stream — owned, serialized, and releasable independently of the body's fate.
 final class ContentCodingSession: Sendable {
     /// The codec, or nil once finished or released; nil is the terminal state either way.
-    private let encoder: Mutex<(any ContentEncoderStream)?>
+    private let encoder: Lock<(any ContentEncoderStream)?>
 
     /// Takes ownership of `encoder` for the life of one response body.
     init(_ encoder: sending any ContentEncoderStream) {
-        self.encoder = Mutex(encoder)
+        self.encoder = Lock(encoder)
     }
 
     deinit {

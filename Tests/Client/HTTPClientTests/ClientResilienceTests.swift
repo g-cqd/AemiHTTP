@@ -6,9 +6,9 @@
 //  CircuitBreakerClientMiddleware (opens after threshold consecutive failures).
 //
 
+import AemiKernel
 import HTTPClient
 import HTTPCore
-import Synchronization
 import Testing
 
 @Suite("HTTPClient — Retry & Circuit Breaker middlewares")
@@ -16,7 +16,7 @@ struct ClientResilienceTests {
     @Test("RetryClientMiddleware retries transient GET failures and leaves POST alone")
     func retryMiddleware() async throws {
         final class Counter: Sendable {
-            let value = Mutex<Int>(0)
+            let value = Lock<Int>(0)
 
             deinit {
                 // No teardown beyond ARC.

@@ -1,5 +1,5 @@
+internal import AemiKernel
 internal import Dispatch
-internal import Synchronization
 
 //
 //  DescriptorGate.swift
@@ -30,7 +30,7 @@ package final class DescriptorGate: Sendable {
     }
 
     private let descriptor: Int32
-    private let state = Mutex(State())
+    private let state = Lock(State())
 
     /// Guards `descriptor`, which the gate's owner closes only after ``seal()``.
     package init(_ descriptor: Int32) {

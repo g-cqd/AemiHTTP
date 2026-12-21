@@ -11,13 +11,13 @@
 //  referenced and force the very copy-on-write the address oracle is there to detect.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 @testable import HTTPServer
 
 /// Collects streamed body octets and the base address of every chunk buffer.
 final class RecordingBodyWriter: ResponseBodyWriter, Sendable {
-    private let state = Mutex<(bytes: [UInt8], addresses: [UInt], counts: [Int])>(([], [], []))
+    private let state = Lock<(bytes: [UInt8], addresses: [UInt], counts: [Int])>(([], [], []))
 
     deinit {
         // No teardown beyond ARC; the Mutex releases with the instance.

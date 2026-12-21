@@ -24,6 +24,7 @@
 //  calls without ``run()`` fall back to the self-contained per-connection watchdog.
 //
 
+internal import AemiKernel
 internal import HTTPConcurrency
 internal import HTTPTransport
 internal import Synchronization
@@ -48,7 +49,7 @@ extension HTTPServer {
             let shard = Int(connection.id.rawValue & UInt64(deadlineWheels.count - 1))
             let wheel = deadlineWheels[shard]
             if connection is any UnleasedTransportConnection {
-                let serveTask = Mutex<Task<Void, Never>?>(nil)
+                let serveTask = Lock<Task<Void, Never>?>(nil)
                 let lapsed = Atomic<Bool>(false)
                 let deadline = IdleDeadline(in: wheel, escalation: .keepWatching) {
                     lapsed.store(true, ordering: .releasing)

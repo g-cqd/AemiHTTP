@@ -17,10 +17,10 @@
     #elseif canImport(Glibc)
         internal import Glibc
     #endif
+    internal import AemiKernel
     internal import Dispatch
     import Foundation
     import HTTPTestSupport
-    internal import Synchronization
     import Testing
 
     @testable import HTTPTransport
@@ -64,7 +64,7 @@
             let port = transport.boundPort
             #expect(port != 0)
 
-            let serverALPN = Mutex<String?>(nil)
+            let serverALPN = Lock<String?>(nil)
             let server = Task {
                 var iterator = connections.makeAsyncIterator()
                 guard let connection = await iterator.next() else {
@@ -122,7 +122,7 @@
             let port = transport.boundPort
             #expect(port != 0)
 
-            let serverALPN = Mutex<String?>(nil)
+            let serverALPN = Lock<String?>(nil)
             let server = Task { () -> [UInt8]? in
                 var iterator = connections.makeAsyncIterator()
                 guard let connection = await iterator.next() else {

@@ -7,7 +7,7 @@
 //  ones are dropped when met. Bounded per server and in servers, oldest first.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// Session tickets kept by TLS clients for resumption, shared by the connections to a server.
 public final class TLSClientSessionCache: Sendable {
@@ -20,7 +20,7 @@ public final class TLSClientSessionCache: Sendable {
     private let maxServers: Int
     private let maxTicketsPerServer: Int
     private let now: @Sendable () -> UInt64
-    private let store = Mutex(Store())
+    private let store = Lock(Store())
 
     /// A cache holding up to `maxTicketsPerServer` tickets for each of up to `maxServers` servers.
     public convenience init(maxServers: Int = 256, maxTicketsPerServer: Int = 4) {

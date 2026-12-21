@@ -24,14 +24,14 @@
 //  CWE-404 (improper resource shutdown or release).
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// A latch that is signalled once and awaited by any number of callers.
 ///
 /// Signalling is idempotent and never blocks; waiting after the signal returns without suspending. The
 /// continuations are resumed OUTSIDE the lock, so a waiter's resumption never runs under it.
 final class ListenerCloseLatch: Sendable {
-    private let state = Mutex<State>(State())
+    private let state = Lock<State>(State())
 
     private struct State {
         var isSignalled = false

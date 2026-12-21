@@ -24,8 +24,8 @@
 //  over IPv4 RFC 791. CWE-404 (improper resource shutdown or release).
 //
 
+import AemiKernel
 import HTTPTestSupport
-import Synchronization
 import Testing
 
 @testable import HTTPTransport
@@ -79,8 +79,8 @@ struct BindContractShutdownTests {
             host: "127.0.0.1", port: 0, nonBlocking: true, backlog: 16
         )
         // `-1` distinguishes "the completion never ran" from "it ran and the rebind failed".
-        let rebind = Mutex<Int32>(-1)
-        let descriptorStillValid = Mutex(false)
+        let rebind = Lock<Int32>(-1)
+        let descriptorStillValid = Lock(false)
         await withCheckedContinuation { (closed: CheckedContinuation<Void, Never>) in
             loop.closeDescriptor(listener.descriptor) {
                 // On the loop thread, synchronously after `close(2)`: nothing can interleave, so this
@@ -119,8 +119,8 @@ struct BindContractShutdownTests {
             Self.acceptLoop(of: transport),
             "\(backbone) exposes no accept loop to park"
         )
-        let hasReturned = Mutex<Bool>(false)
-        let observed = Mutex<Bool?>(nil)
+        let hasReturned = Lock<Bool>(false)
+        let observed = Lock<Bool?>(nil)
         let throwaway = try #require(Self.throwawaySocket(), "socket(2) for the parking fd failed")
 
         // Park the loop thread inside a control closure of our own — a throwaway descriptor's close —
@@ -171,9 +171,9 @@ struct BindContractShutdownTests {
         let port = transport.boundPort
         let loop = try #require(
             Self.acceptLoop(of: transport), "\(backbone) exposes no accept loop")
-        let release = Mutex<Bool>(false)
-        let joinerSettled = Mutex<Bool>(false)
-        let joinerSaw = Mutex<Int32>(-1)
+        let release = Lock<Bool>(false)
+        let joinerSettled = Lock<Bool>(false)
+        let joinerSaw = Lock<Int32>(-1)
         let throwaway = try #require(Self.throwawaySocket(), "socket(2) for the parking fd failed")
 
         // Park the loop under the TEST's control this time: the point is to hold the close unrun while

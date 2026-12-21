@@ -31,6 +31,7 @@
     #elseif canImport(Musl)
         internal import Musl
     #endif
+    internal import AemiKernel
     internal import Dispatch
     public import HTTPConcurrency
     internal import Synchronization
@@ -87,7 +88,7 @@
             label: "http.transport.portable-tls.accept",
             qos: .userInitiated
         )
-        private let state = Mutex<State>(State())
+        private let state = Lock<State>(State())
         private let connectionIDs = ConnectionIDAllocator()
         private let taskProvider: any TaskProvider
         /// Round-robin cursor distributing accepted connections across the loops.

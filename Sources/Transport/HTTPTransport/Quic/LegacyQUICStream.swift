@@ -8,10 +8,10 @@
 //  (RFC 9114 §4 / §7.1) — and FIN is sent as `isComplete: true` on a send (RFC 9000 §2).
 //
 
+internal import AemiKernel
 internal import Foundation
 internal import HTTPCore
 internal import Network
-internal import Synchronization
 
 /// A ``QUICStream`` backed by a single-stream Network.framework `NWConnection` (legacy backbone).
 ///
@@ -22,7 +22,7 @@ final class LegacyQUICStream: QUICStream, @unchecked Sendable {
     let direction: QUICStreamDirection
     private let connection: NWConnection
     /// Set once the peer's FIN has been surfaced, so a subsequent ``receive()`` reports end-of-stream.
-    private let finished = Mutex<Bool>(false)
+    private let finished = Lock<Bool>(false)
 
     init(id: QUICStreamID, direction: QUICStreamDirection, connection: NWConnection) {
         self.id = id

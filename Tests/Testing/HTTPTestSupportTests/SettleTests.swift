@@ -18,7 +18,7 @@
 //  copy of the loop to inspect. Saying so beats a test that appears to cover it and does not.
 //
 
-internal import Synchronization
+internal import AemiKernel
 import Testing
 
 @testable import HTTPTestSupport
@@ -76,12 +76,12 @@ struct SettleTests {
 
     /// A condition that turns true after a set number of evaluations, counting every call.
     private final class CountingCondition: Sendable {
-        private let state: Mutex<Int>
+        private let state: Lock<Int>
         private let threshold: Int
 
         init(trueAfter threshold: Int) {
             self.threshold = threshold
-            state = Mutex(0)
+            state = Lock(0)
         }
 
         var evaluations: Int { state.withLock(\.self) }

@@ -8,9 +8,9 @@
 //  and the connection driver without a socket.
 //
 
+internal import AemiKernel
 import HTTPCore
 import HTTPTransport
-internal import Synchronization
 import Testing
 import WebSocket
 
@@ -319,7 +319,7 @@ struct HTTPServerWebSocketTests {
 
     /// Counts ``WebSocketHandler/onClose()`` invocations (exactly-once assertion).
     private final class CloseCounter: Sendable {
-        private let closes = Mutex(0)
+        private let closes = Lock(0)
 
         var count: Int { closes.withLock(\.self) }
 

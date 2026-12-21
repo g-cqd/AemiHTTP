@@ -53,6 +53,7 @@
     #elseif canImport(Musl)
         internal import Musl
     #endif
+    internal import AemiKernel
     internal import HTTPConcurrency
     internal import HTTPCore
     internal import Synchronization
@@ -96,7 +97,7 @@
         /// The `SSL` and both memory BIOs, with every call that touches them.
         ///
         /// One lock, both directions — see ``PortableTLSEngine`` for BoringSSL's own wording on why.
-        private let engine: Mutex<PortableTLSEngine>
+        private let engine: Lock<PortableTLSEngine>
         /// Serializes the outbound direction across suspension points: one encrypter, one drainer.
         private let sendPump = AsyncExclusion()
         /// Serializes the inbound direction across suspension points: one decrypter, one copy-out.
@@ -109,9 +110,9 @@
         private let clientAuth: TransportTLS.ClientAuth
         private let verifyPeer: (@Sendable ([[UInt8]]) -> Bool)?
         private let isClosed = Atomic<Bool>(false)
-        private let negotiated = Mutex<String?>(nil)
+        private let negotiated = Lock<String?>(nil)
         /// The verified client-certificate identity (G3), captured once at handshake completion.
-        private let peerIdentity = Mutex<TLSPeerIdentity?>(nil)
+        private let peerIdentity = Lock<TLSPeerIdentity?>(nil)
 
         init(
             id: TransportConnectionID,
@@ -125,7 +126,7 @@
         ) {
             self.id = id
             self.peer = peer
-            self.engine = Mutex(engine)
+            self.engine = Lock(engine)
             self.descriptor = descriptor
             self.gate = DescriptorGate(descriptor)
             self.eventLoop = eventLoop

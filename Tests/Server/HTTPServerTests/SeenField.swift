@@ -6,13 +6,13 @@
 //  handed for one named field, captured across the server's task boundaries (audit R5-SEC1).
 //
 
-import Synchronization
+import AemiKernel
 
 /// The `Mutex`-guarded slot ``RecordingUpgradeHandler`` writes what it saw into.
 final class SeenField: Sendable {
     /// `.none` until the upgrade seam runs; then `.some(value)`, itself optional when the field was
     /// absent — the distinction that separates "never asked" from "asked, and it was stripped".
-    private let value = Mutex<String??>(nil)
+    private let value = Lock<String??>(nil)
 
     deinit {
         // No teardown beyond ARC; the mutex releases with the instance.

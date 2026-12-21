@@ -9,9 +9,9 @@
 //  Unavailable` + `Retry-After` before queues grow unboundedly and collapse latency.
 //
 
+internal import AemiKernel
 public import HTTPConcurrency
 public import HTTPCore
-internal import Synchronization
 
 /// Sheds excess load with `503 Service Unavailable` using a hard concurrency cap, optional bounded
 /// waiting room, and CoDel AQM.
@@ -34,10 +34,10 @@ public struct LoadSheddingMiddleware: HTTPMiddleware {
     }
 
     private final class StateBox: Sendable {
-        let mutex: Mutex<State>
+        let mutex: Lock<State>
 
         init(_ state: State) {
-            self.mutex = Mutex(state)
+            self.mutex = Lock(state)
         }
 
         deinit {

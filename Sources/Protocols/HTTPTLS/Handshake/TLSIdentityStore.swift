@@ -13,16 +13,16 @@
 //  reload = one `replace(with:)` on the store, no listener restart, no port rebind.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// A reloadable identity selector: swap identities for new handshakes atomically.
 public final class TLSIdentityStore: TLSIdentitySelector, Sendable {
     /// The current selector (a whole catalog swaps at once — never a torn default/SNI mix).
-    private let current: Mutex<any TLSIdentitySelector>
+    private let current: Lock<any TLSIdentitySelector>
 
     /// Creates the store with its initial selector.
     public init(_ initial: any TLSIdentitySelector) {
-        current = Mutex(initial)
+        current = Lock(initial)
     }
 
     deinit {

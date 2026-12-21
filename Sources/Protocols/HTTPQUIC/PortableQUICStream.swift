@@ -1,6 +1,6 @@
+internal import AemiKernel
 public import HTTPCore
 public import HTTPTransport
-internal import Synchronization
 
 /// Strictly-Sendable ``QUICStream`` channel used by portable QUIC client and server connections.
 public final class PortableQUICStream: QUICStream, Sendable {
@@ -20,7 +20,7 @@ public final class PortableQUICStream: QUICStream, Sendable {
         var error: (any Error)?
     }
 
-    private let recv = Mutex(RecvState())
+    private let recv = Lock(RecvState())
 
     /// Creates a stream channel backed by `send` and `reset` callbacks.
     ///

@@ -9,7 +9,7 @@
 //  forwarding path costs one addition per chunk and retains nothing beyond the chunk in flight.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// Forwards request-body chunks one at a time while charging their octets against a hard limit.
 ///
@@ -25,7 +25,7 @@ final class ForwardingByteBudget: @unchecked Sendable {
         var tripped = false
     }
 
-    private let accounting = Mutex(Accounting())
+    private let accounting = Lock(Accounting())
 
     /// The source iterator — see the type's note for why it is not lock-guarded (a `mutating async`
     /// call cannot hold a lock across its suspension anyway).

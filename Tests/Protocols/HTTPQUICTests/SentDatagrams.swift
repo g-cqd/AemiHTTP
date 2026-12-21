@@ -1,4 +1,4 @@
-import Synchronization
+import AemiKernel
 
 //
 //  SentDatagrams.swift
@@ -9,7 +9,7 @@ import Synchronization
 
 /// Every datagram a connection sent, in order.
 final class SentDatagrams: Sendable {
-    let list = Mutex<[[UInt8]]>([])
+    let list = Lock<[[UInt8]]>([])
 
     /// Records `datagram`, as a connection's send callback.
     func record(_ datagram: [UInt8]) {

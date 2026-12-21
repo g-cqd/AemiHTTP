@@ -23,7 +23,7 @@
     #elseif canImport(Glibc)
         internal import Glibc
     #endif
-    import Synchronization
+    import AemiKernel
 
     @testable import HTTPTransport
 
@@ -33,7 +33,7 @@
         /// Same economics as the QUIC columns' `cachedIdentity`: `DevTLSIdentity.selfSignedPEM` shells
         /// out to `openssl` for an RSA-2048 key, the matrix asks for this listener eleven times, and
         /// the identity is not what any row is about.
-        private static let cachedPortableIdentity = Mutex<TransportTLS?>(nil)
+        private static let cachedPortableIdentity = Lock<TransportTLS?>(nil)
 
         /// The shared dev identity carried by every portableTLS cell's listener.
         static func portableTLSIdentity() throws -> TransportTLS {

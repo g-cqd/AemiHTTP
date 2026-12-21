@@ -12,9 +12,9 @@
 //  needs the walk count itself to be an assertion rather than a reading of the source.
 //
 
+import AemiKernel
 import HTTPCore
 import HTTPTestSupport
-import Synchronization
 
 @testable import HTTPServer
 
@@ -24,7 +24,7 @@ final class CountingRouter: HTTPRouter {
     private let router: Router
 
     /// Table walks so far: every head-time ``match`` plus every dispatch that had to scan.
-    private let walks = Mutex(0)
+    private let walks = Lock(0)
 
     /// Announces each head-time resolution, so a test can act between the head and the dispatch.
     private let resolved: AsyncEventProbe<String>?

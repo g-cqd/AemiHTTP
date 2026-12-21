@@ -1,6 +1,6 @@
+public import AemiKernel
 public import HTTPCore
 internal import HTTPTransport
-public import Synchronization
 
 //
 //  PortableQUICConnectionCore.swift
@@ -17,7 +17,7 @@ public protocol PortableQUICConnectionCore: AnyObject, Sendable {
     associatedtype SendState: PortableQUICSendState
 
     /// The connection's state behind its lock.
-    var core: Mutex<SendState> { get }
+    var core: Lock<SendState> { get }
 
     /// Puts one datagram on the wire.
     func transmit(_ datagram: [UInt8]) throws

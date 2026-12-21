@@ -9,9 +9,9 @@
 //  never create a serve task for a reject — be asserted without a real listener.
 //
 
+import AemiKernel
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 
 /// An in-memory backbone that applies the admission gate at its accept point, like a socket backbone.
 final class AdmissionSpyTransport: ServerTransport {
@@ -27,7 +27,7 @@ final class AdmissionSpyTransport: ServerTransport {
     /// The connections actually yielded into the accept stream (the admitted ones).
     var yielded: [TransportConnectionID] { accepted.withLock(\.self) }
 
-    private let accepted = Mutex<[TransportConnectionID]>([])
+    private let accepted = Lock<[TransportConnectionID]>([])
 
     /// Creates a transport that will present `inbound` to the gate, in order.
     init(inbound: [AdmissionSpyConnection]) {

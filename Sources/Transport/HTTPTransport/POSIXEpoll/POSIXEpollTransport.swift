@@ -23,6 +23,7 @@
     #else
         internal import Musl
     #endif
+    internal import AemiKernel
     public import HTTPConcurrency
     internal import Synchronization
 
@@ -36,7 +37,7 @@
         public var backbone: TransportBackbone { configuration.backbone }
 
         private let configuration: TransportConfiguration
-        private let state = Mutex<State>(State())
+        private let state = Lock<State>(State())
         private let connectionIDs = ConnectionIDAllocator()
         /// Round-robin cursor distributing accepted connections across the loops.
         private let nextLoop = Atomic<Int>(0)

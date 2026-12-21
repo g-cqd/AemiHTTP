@@ -8,12 +8,12 @@
 //  pool never holds more than `capacity` contexts per key.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// A bounded pool of contexts keyed by an integer (a level, or a window limit).
 final class ZstdContextPool<Context: AnyObject & Sendable>: Sendable {
     private let capacity: Int
-    private let idle = Mutex<[Int: [Context]]>([:])
+    private let idle = Lock<[Int: [Context]]>([:])
 
     init(capacity: Int) {
         self.capacity = capacity

@@ -6,7 +6,7 @@
 //  from an HTTP/2 or HTTP/3 multiplexed driver without `AsyncIterator` actor-isolation warnings.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 final class PullChunkChannel: Sendable {
     private struct State {
@@ -17,7 +17,7 @@ final class PullChunkChannel: Sendable {
         var terminalError: (any Error)?
     }
 
-    private let state = Mutex(State())
+    private let state = Lock(State())
 
     var isComplete: Bool {
         state.withLock { $0.finished && $0.offset >= $0.buffer.count }

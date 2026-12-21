@@ -12,8 +12,8 @@
 //  (allocation of resources without limits) and CWE-400 (uncontrolled resource consumption).
 //
 
+import AemiKernel
 import HTTPTestSupport
-import Synchronization
 import Testing
 
 @testable import HTTPTransport
@@ -23,7 +23,7 @@ struct ConnectionAdmissionTests {
     /// A `Sendable` tally of resume callbacks — the gate invokes them after dropping its lock, from
     /// whichever thread released the last slot.
     private final class Counter: Sendable {
-        private let tally = Mutex<Int>(0)
+        private let tally = Lock<Int>(0)
 
         var value: Int { tally.withLock(\.self) }
 

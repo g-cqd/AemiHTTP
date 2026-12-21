@@ -26,6 +26,7 @@
     #else
         internal import Musl
     #endif
+    internal import AemiKernel
     internal import HTTPCore
     internal import Synchronization
 
@@ -59,7 +60,7 @@
         /// Reused receive buffer for the read path — the Linux mirror of the ``POSIXKqueueConnection``
         /// scratch (audit P1), holding only what this peer has shown it needs (ADD-P2 — see
         /// ``ReceiveScratch``).
-        private let scratch = Mutex(ReceiveScratch())
+        private let scratch = Lock(ReceiveScratch())
         /// The inbound direction and its sole operation owner (audit F-03).
         ///
         /// Covers the WHOLE receive — the opportunistic `read(2)`, the parked wait, and the copy-out of

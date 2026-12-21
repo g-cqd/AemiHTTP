@@ -16,7 +16,7 @@
 //  batch of 1 and flushes immediately).
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// Multi-producer, single-consumer batch-draining mailbox for ``HTTP2Wakeup``.
 final class HTTP2WakeupMailbox: HTTP2WakeupSink, Sendable {
@@ -26,7 +26,7 @@ final class HTTP2WakeupMailbox: HTTP2WakeupSink, Sendable {
         var finished = false
     }
 
-    private let state = Mutex<State>(State())
+    private let state = Lock<State>(State())
 
     deinit {
         // Any parked waiter is resumed by `finish()`.

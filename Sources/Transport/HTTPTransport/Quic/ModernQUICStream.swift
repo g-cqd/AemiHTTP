@@ -9,10 +9,10 @@
 //  done with the stream (ARC-driven: it fires on reset or when the last reference is dropped).
 //
 
+internal import AemiKernel
 internal import Foundation
 internal import HTTPCore
 internal import Network
-internal import Synchronization
 
 /// A ``QUICStream`` backed by a modern Network `QUIC.Stream` (macOS 26+ backbone).
 @available(macOS 26, iOS 26, *)
@@ -21,9 +21,9 @@ final class ModernQUICStream: QUICStream, @unchecked Sendable {
     let direction: QUICStreamDirection
     private let stream: Network.QUIC.Stream<Network.QUICStream>
     /// Set once the peer's FIN has been surfaced, so a later ``receive()`` reports end-of-stream.
-    private let finished = Mutex<Bool>(false)
+    private let finished = Lock<Bool>(false)
     /// Resumes the owning `inboundStreams` handler so it returns and the stream closes (call-once).
-    private let onClose: Mutex<(@Sendable () -> Void)?>
+    private let onClose: Lock<(@Sendable () -> Void)?>
 
     init(
         stream: Network.QUIC.Stream<Network.QUICStream>,
@@ -32,7 +32,7 @@ final class ModernQUICStream: QUICStream, @unchecked Sendable {
         self.stream = stream
         self.id = QUICStreamID(stream.streamID)
         self.direction = stream.directionality == .unidirectional ? .unidirectional : .bidirectional
-        self.onClose = Mutex(onClose)
+        self.onClose = Lock(onClose)
     }
 
     deinit { close() }

@@ -11,12 +11,12 @@
 //    `Set-Cookie` responses unless explicitly permitted (`public` / `s-maxage` / `must-revalidate`)
 //
 
+import AemiKernel
 import HTTP1
 import HTTP3
 import HTTPCore
 import HTTPServer
 import HTTPTestSupport
-import Synchronization
 import Testing
 
 @testable import HTTP2
@@ -44,7 +44,7 @@ struct CVEHardeningTests {
             let wire = Array("GET / HTTP/1.1\r\nHost: \(host)\r\n\r\n".utf8)
             #expect(throws: HTTP1ParseError.invalidHost, "expected invalidHost for Host: \(host)") {
                 try wire.withUnsafeBytes { raw in
-                    var reader = ByteReader(raw)
+                    var reader = HTTPCore.ByteReader(raw)
                     _ = try RequestParser.parse(&reader, limits: .default)
                 }
             }
@@ -64,7 +64,7 @@ struct CVEHardeningTests {
         for host in validHosts {
             let wire = Array("GET / HTTP/1.1\r\nHost: \(host)\r\n\r\n".utf8)
             let parsed = try wire.withUnsafeBytes { raw in
-                var reader = ByteReader(raw)
+                var reader = HTTPCore.ByteReader(raw)
                 return try RequestParser.parse(&reader, limits: .default)
             }
             #expect(parsed.request.authority == host)
@@ -84,7 +84,7 @@ struct CVEHardeningTests {
             let wire = Array(rawReq.utf8)
             #expect(throws: HTTP1ParseError.invalidHost, "expected invalidHost for \(rawReq)") {
                 try wire.withUnsafeBytes { raw in
-                    var reader = ByteReader(raw)
+                    var reader = HTTPCore.ByteReader(raw)
                     _ = try RequestParser.parse(&reader, limits: .default)
                 }
             }
@@ -94,7 +94,7 @@ struct CVEHardeningTests {
             "GET http://Example.COM:8080/ok?x=1 HTTP/1.1\r\nHost: example.com:8080\r\n\r\n".utf8
         )
         let parsed = try matching.withUnsafeBytes { raw in
-            var reader = ByteReader(raw)
+            var reader = HTTPCore.ByteReader(raw)
             return try RequestParser.parse(&reader, limits: .default)
         }
         #expect(parsed.request.authority == "example.com:8080")
@@ -178,7 +178,7 @@ struct CVEHardeningTests {
     )
     func cacheRefusesAuthenticatedResponsesByDefault() async {
         let middleware = CacheMiddleware { 1_000 }
-        let calls = Mutex(0)
+        let calls = Lock(0)
         let responder = ClosureResponder { _, _, _ in
             let count = calls.withLock { current -> Int in
                 current += 1
@@ -207,7 +207,7 @@ struct CVEHardeningTests {
     @Test("CacheMiddleware does not store Set-Cookie responses unless explicitly marked public")
     func cacheRefusesSetCookieResponsesByDefault() async {
         let middleware = CacheMiddleware { 1_000 }
-        let calls = Mutex(0)
+        let calls = Lock(0)
         let responder = ClosureResponder { _, _, _ in
             let count = calls.withLock { current -> Int in
                 current += 1

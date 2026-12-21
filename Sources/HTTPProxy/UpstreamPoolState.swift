@@ -7,7 +7,7 @@
 //  (Traefik-style reactive updates).
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 final class UpstreamPoolState: Sendable {
     private struct Entry: Sendable {
@@ -26,7 +26,7 @@ final class UpstreamPoolState: Sendable {
 
     private let failureThreshold: Int
     private let ejectionDuration: Duration
-    private let mutex: Mutex<State>
+    private let mutex: Lock<State>
 
     init(
         upstreams: [ProxyUpstream],
@@ -35,7 +35,7 @@ final class UpstreamPoolState: Sendable {
     ) {
         self.failureThreshold = max(1, failureThreshold)
         self.ejectionDuration = ejectionDuration
-        self.mutex = Mutex(State(entries: upstreams.map { Entry(upstream: $0) }))
+        self.mutex = Lock(State(entries: upstreams.map { Entry(upstream: $0) }))
     }
 
     deinit {

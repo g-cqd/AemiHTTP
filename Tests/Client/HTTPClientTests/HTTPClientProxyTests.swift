@@ -7,10 +7,10 @@
 //  both TLS stacks, with credentials, absolute-form `http`, and the address filter's vetted target.
 //
 
+internal import AemiKernel
 internal import HTTPCore
 internal import HTTPTestSupport
 internal import HTTPTransport
-internal import Synchronization
 import Testing
 
 @testable internal import HTTPClient

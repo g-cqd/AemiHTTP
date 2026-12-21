@@ -1,14 +1,14 @@
+import AemiKernel
 import HTTPCore
 import HTTPTransport
-import Synchronization
 
 final class FaultyH3QUICStream: QUICStream, Sendable {
     let id: QUICStreamID
     let direction: QUICStreamDirection
     let failOnSendAfter: Int?
-    private let sends = Mutex(0)
+    private let sends = Lock(0)
     private let receiveGate =
-        Mutex<CheckedContinuation<(bytes: [UInt8], fin: Bool)?, any Error>?>(nil)
+        Lock<CheckedContinuation<(bytes: [UInt8], fin: Bool)?, any Error>?>(nil)
 
     init(id: QUICStreamID, direction: QUICStreamDirection, failOnSendAfter: Int?) {
         self.id = id

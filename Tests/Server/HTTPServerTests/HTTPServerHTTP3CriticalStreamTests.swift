@@ -17,12 +17,12 @@
 //  Standards: RFC 9114 §6.2, §6.2.1, §8.1; RFC 9204 §2.1.2, §4.2.
 //
 
+import AemiKernel
 import HTTP3
 import HTTPCore
 import HTTPTestSupport
 import HTTPTransport
 import QPACK
-import Synchronization
 import Testing
 
 @testable import HTTPServer

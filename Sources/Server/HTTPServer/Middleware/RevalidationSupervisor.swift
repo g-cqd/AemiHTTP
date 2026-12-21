@@ -15,7 +15,7 @@
 //  served, and the next request simply revalidates synchronously.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// Bounds background `stale-while-revalidate` refreshes: at most `maxConcurrent`, each under `deadline`.
 ///
@@ -35,7 +35,7 @@ final class RevalidationSupervisor: Sendable {
     /// different objects, and either could be claimed without the other. Here `count` *is* the number of
     /// permits taken, so the two bounds cannot drift apart and a key can never be admitted without
     /// consuming a permit.
-    private let inFlight: Mutex<Set<String>>
+    private let inFlight: Lock<Set<String>>
     private let maxConcurrent: Int
     private let deadline: Duration
     private let spawn: @Sendable (@escaping @Sendable () async -> Void) -> Void
@@ -49,7 +49,7 @@ final class RevalidationSupervisor: Sendable {
         deadline: Duration,
         spawn: @escaping @Sendable (@escaping @Sendable () async -> Void) -> Void
     ) {
-        self.inFlight = Mutex([])
+        self.inFlight = Lock([])
         self.maxConcurrent = max(0, maxConcurrent)
         self.deadline = deadline
         self.spawn = spawn

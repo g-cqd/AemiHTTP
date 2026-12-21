@@ -9,7 +9,7 @@
 //  QUIC stream. ``collect(maxBytes:)`` remains for callers that genuinely want the whole body at once.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// An incremental response body — a producer the engine pumps to the wire (RFC 9112 §7.1 chunked).
 public struct ResponseStream: Sendable {
@@ -52,7 +52,7 @@ public struct ResponseStream: Sendable {
 
     /// A ``ResponseBodyWriter`` that accumulates chunks into a capped buffer (the buffering fallback).
     private final class CollectingWriter: ResponseBodyWriter, Sendable {
-        private let buffer = Mutex<[UInt8]>([])
+        private let buffer = Lock<[UInt8]>([])
         private let cap: Int
 
         init(cap: Int) {

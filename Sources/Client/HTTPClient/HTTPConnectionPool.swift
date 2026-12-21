@@ -10,6 +10,7 @@
 //      LIFO warm reuse, idle expiry, FIFO cancellation-safe waiter queue).
 //
 
+internal import AemiKernel
 internal import HTTPConcurrency
 internal import HTTPCore
 internal import HTTPTLS
@@ -81,7 +82,7 @@ final class HTTPConnectionPool: Sendable {
     let limits: HTTPLimits
     let taskProvider: any TaskProvider
     let shards = ShardedMutex<ShardState>(shards: 16) { _ in ShardState() }
-    let altSvc = Mutex<AltSvcCache>(AltSvcCache())
+    let altSvc = Lock<AltSvcCache>(AltSvcCache())
     let isShutDown = Atomic<Bool>(false)
     /// The proxy each origin goes through, shared with the client so requests and dials agree.
     let router: ProxyRouter

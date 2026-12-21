@@ -8,9 +8,9 @@
 //  flight skipped, or refused for a full handshake.
 //
 
+import AemiKernel
 import Crypto
 import HTTPTransport
-import Synchronization
 import Testing
 
 @testable internal import HTTPTLS
@@ -186,7 +186,7 @@ struct TLSClientResumptionTests {
 
     @Test("an expired ticket is dropped, not offered")
     func expiredTicketIsDropped() {
-        let clock = Mutex<UInt64>(0)
+        let clock = Lock<UInt64>(0)
         let cache = TLSClientSessionCache(maxServers: 4, maxTicketsPerServer: 4) {
             clock.withLock(\.self)
         }

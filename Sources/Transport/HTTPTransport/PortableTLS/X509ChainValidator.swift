@@ -9,9 +9,9 @@
 
 #if HTTP_PORTABLE_TLS_SWIFT
 
+    internal import AemiKernel
     internal import Dispatch
     internal import HTTPTLS
-    internal import Synchronization
 
     /// RFC 5280 §6 chain validator over pinned DER roots via `HTTPTLS.TLSX509ChainValidator`.
     enum X509ChainValidator {
@@ -24,7 +24,7 @@
                     return false
                 }
                 let done = DispatchSemaphore(value: 0)
-                let accepted = Mutex(false)
+                let accepted = Lock(false)
                 Task.detached {
                     let verdict = await inner.validate(chainDER: chain)
                     if case .accepted = verdict {

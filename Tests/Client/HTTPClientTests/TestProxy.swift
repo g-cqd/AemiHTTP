@@ -7,9 +7,9 @@
 //  each optionally demanding credentials. Tunnels are relayed to the real target.
 //
 
+internal import AemiKernel
 internal import HTTPTestSupport
 internal import HTTPTransport
-internal import Synchronization
 
 #if canImport(Darwin)
     internal import Darwin
@@ -29,7 +29,7 @@ final class TestProxy: Sendable {
     /// Names this proxy resolves itself (to reach a loopback server under a non-loopback name).
     let names: [String: String]
     /// What each client asked, in order: `CONNECT host:port`, `GET http://…`, `SOCKS5 host:port`.
-    let requests = Mutex<[String]>([])
+    let requests = Lock<[String]>([])
     private let transport: any ServerTransport
 
     private init(

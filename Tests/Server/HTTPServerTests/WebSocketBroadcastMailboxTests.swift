@@ -8,7 +8,7 @@
 //  section (so a deposit racing a drain can neither be stranded nor lose its edge).
 //
 
-internal import Synchronization
+internal import AemiKernel
 import Testing
 import WebSocket
 
@@ -22,7 +22,7 @@ struct WebSocketBroadcastMailboxTests {
 
     /// Counts wakeup-edge signals, so every test observes the edge instead of discarding it.
     private final class EdgeCounter: Sendable {
-        private let raised = Mutex(0)
+        private let raised = Lock(0)
 
         var count: Int { raised.withLock(\.self) }
 

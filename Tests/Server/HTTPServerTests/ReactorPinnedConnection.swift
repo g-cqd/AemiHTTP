@@ -14,8 +14,8 @@
 //  each call on whatever executor the caller is on, which is precisely the question these suites ask.
 //
 
+import AemiKernel
 import HTTPTransport
-import Synchronization
 
 /// A connection pinned to a serial probe executor, recording where each transport call ran.
 final class ReactorPinnedConnection: UnleasedTransportConnection, Sendable {
@@ -36,7 +36,7 @@ final class ReactorPinnedConnection: UnleasedTransportConnection, Sendable {
         var sendsOffReactor = 0
     }
 
-    private let wire: Mutex<Wire>
+    private let wire: Lock<Wire>
 
     /// Creates a connection that will deliver `inbound` and prefer `executor`.
     init(
@@ -48,7 +48,7 @@ final class ReactorPinnedConnection: UnleasedTransportConnection, Sendable {
         self.id = id
         self.negotiatedApplicationProtocol = alpn
         self.executor = executor
-        wire = Mutex(Wire(inbound: inbound[...]))
+        wire = Lock(Wire(inbound: inbound[...]))
     }
 
     deinit {

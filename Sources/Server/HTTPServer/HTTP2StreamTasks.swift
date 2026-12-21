@@ -36,12 +36,12 @@
 //  id that any exit path forgot to clear would grow without bound (CWE-770).
 //
 
+internal import AemiKernel
 internal import HTTP2
-internal import Synchronization
 
 /// The per-stream dispatched work of one HTTP/2 connection: the drain gate and the cancel handles.
 final class HTTP2StreamTasks: Sendable {
-    private let tasks = Mutex<[HTTP2StreamID: Task<Void, Never>]>([:])
+    private let tasks = Lock<[HTTP2StreamID: Task<Void, Never>]>([:])
 
     deinit {
         // No teardown beyond ARC: `shutdown()` is what ends the tasks, and the serve loop calls it

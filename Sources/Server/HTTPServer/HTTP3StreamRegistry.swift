@@ -30,10 +30,10 @@
 //  RFC 9204 §3.2.1 (field-line sizing, reused for the octet bound); CWE-770.
 //
 
+internal import AemiKernel
 internal import HTTP3
 internal import HTTPCore
 internal import HTTPTransport
-internal import Synchronization
 
 /// The live streams of one HTTP/3 connection: their writers, their dispatch latch, and their mailboxes.
 ///
@@ -157,10 +157,10 @@ final class HTTP3StreamRegistry: Sendable {
     /// hand-offs, which nothing else does.
     private let mailboxByteBudget: Int
 
-    private let entries = Mutex<[QUICStreamID: Entry]>([:])
+    private let entries = Lock<[QUICStreamID: Entry]>([:])
     /// The connection dispatcher's ticket channel — where a stream whose own task has ended is
     /// announced, by id only (audit REG-1).
-    private let dispatcher = Mutex<AsyncStream<QUICStreamID>.Continuation?>(nil)
+    private let dispatcher = Lock<AsyncStream<QUICStreamID>.Continuation?>(nil)
 
     /// Creates a registry whose per-stream mailboxes accumulate at most `mailboxByteBudget` octets.
     init(mailboxByteBudget: Int) {

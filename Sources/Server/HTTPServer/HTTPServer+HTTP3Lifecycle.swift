@@ -17,6 +17,7 @@
 //  CWE-400 — plus RFC 9114 §5.2 (GOAWAY) and RFC 9000 §19.19 (CONNECTION_CLOSE).
 //
 
+internal import AemiKernel
 internal import HTTP3
 internal import HTTPCore
 internal import HTTPTransport

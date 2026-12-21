@@ -13,7 +13,7 @@
 //  different octets than the one-shot form and the byte-identity expectations would catch it.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 @testable import HTTPServer
 
@@ -27,7 +27,7 @@ struct ProbeContentEncoder: StreamingContentEncoder {
 
     /// Counts codec instances that have been created and not yet released.
     final class Lifetime: Sendable {
-        private let live = Mutex(0)
+        private let live = Lock(0)
 
         deinit {
             // No teardown beyond ARC; the Mutex releases with the instance.

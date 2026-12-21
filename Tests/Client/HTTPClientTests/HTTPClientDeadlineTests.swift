@@ -1,5 +1,5 @@
+import AemiKernel
 import HTTPTestSupport
-import Synchronization
 import Testing
 
 @testable import HTTPClient
@@ -19,7 +19,7 @@ struct HTTPClientDeadlineTests {
     {
         let clock = TestClock()
         let idle = TestClock()  // never advanced: its sleep ends only when cancelled
-        let cancelled = Mutex(false)
+        let cancelled = Lock(false)
         let running = Task {
             try await withDeadline(.seconds(5), clock: clock) {
                 do { try await idle.sleep(for: .seconds(3_600)) }

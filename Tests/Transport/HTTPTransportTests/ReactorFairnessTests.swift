@@ -15,9 +15,9 @@
 
 #if canImport(Darwin)
 
+    import AemiKernel
     import Darwin
     import HTTPTestSupport
-    import Synchronization
     import Testing
 
     @testable import HTTPTransport
@@ -35,7 +35,7 @@
         /// under `--parallel` while the code under test was correct. Un-budgeted, the loop would never
         /// look at the readiness set again while this is set, so ANY finite latency proves the quantum.
         private final class Latch: Sendable {
-            private let raised = Mutex(true)
+            private let raised = Lock(true)
             var isRaised: Bool { raised.withLock(\.self) }
 
             func lower() { raised.withLock { $0 = false } }

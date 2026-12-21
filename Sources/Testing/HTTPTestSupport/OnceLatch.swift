@@ -1,4 +1,4 @@
-internal import Synchronization
+internal import AemiKernel
 
 //
 //  OnceLatch.swift
@@ -10,7 +10,7 @@ internal import Synchronization
 
 /// A latch the first ``take()`` wins; every later call loses.
 public final class OnceLatch: Sendable {
-    private let taken = Mutex(false)
+    private let taken = Lock(false)
 
     /// Creates an untaken latch.
     public init() {

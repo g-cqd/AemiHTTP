@@ -11,6 +11,7 @@
 //
 
 import AemiJSON
+import AemiKernel
 import Crypto
 import Foundation
 import HTTPAuth
@@ -18,7 +19,6 @@ import HTTPCore
 import HTTPDemos
 import HTTPObservability
 import HTTPServer
-import Synchronization
 import Testing
 
 @Suite("Demo 1 — HardenedAPIDemo")
@@ -179,7 +179,7 @@ struct HardenedAPIDemoTests {
 
     @Test("enforces deterministic rate limiting, readiness draining, and Prometheus /metrics")
     func rateLimitReadinessAndMetrics() async throws {
-        let clock = Mutex<Int64>(10_000_000_000)
+        let clock = Lock<Int64>(10_000_000_000)
         let demo = try makeDemo(rateLimit: 2) { clock.withLock(\.self) }
 
         let ready1 = await demo.responder.respond(

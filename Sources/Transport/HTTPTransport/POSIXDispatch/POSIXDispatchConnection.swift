@@ -15,6 +15,7 @@
 //  POSIX.1-2017 (IEEE Std 1003.1-2017).
 //
 
+internal import AemiKernel
 internal import Darwin
 internal import Dispatch
 internal import Synchronization
@@ -44,7 +45,7 @@ public final class POSIXDispatchConnection: TransportConnection {
     /// time is a supported state, not a contradiction. With one slot the later parker overwrote the
     /// earlier: the displaced source stayed armed but became unreachable from teardown, and the close
     /// sweep resumed at most one continuation — so one of the two operations never resumed at all.
-    private let waiters = Mutex<Waiters>(Waiters())
+    private let waiters = Lock<Waiters>(Waiters())
     /// The inbound direction and its sole operation owner (audit F-03).
     ///
     /// This backbone has no scratch override, so the whole receive is the readiness wait plus the one
@@ -84,10 +85,10 @@ public final class POSIXDispatchConnection: TransportConnection {
     /// handler to run, since `DispatchSource.cancel()` is asynchronous and each armed source must
     /// quiesce before the fd can be reused.
     private final class CloseBarrier: Sendable {
-        private let remaining: Mutex<Int>
+        private let remaining: Lock<Int>
 
         init(_ count: Int) {
-            remaining = Mutex(count)
+            remaining = Lock(count)
         }
 
         /// Whether this caller is the last to arrive.

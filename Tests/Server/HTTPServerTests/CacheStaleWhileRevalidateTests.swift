@@ -9,9 +9,9 @@
 //  injected spawn the test settles by awaiting the task — no wall clock, no `Task.sleep`.
 //
 
+import AemiKernel
 import HTTPCore
 import HTTPTestSupport
-import Synchronization
 import Testing
 
 @testable import HTTPServer
@@ -24,7 +24,7 @@ struct CacheStaleWhileRevalidateTests {
     /// executor race and any need to sleep, and means a revalidation cannot finish (or release its
     /// single-flight slot) until the test calls ``settle()``.
     private final class SpawnedTasks: Sendable {
-        private let captured = Mutex<[@Sendable () async -> Void]>([])
+        private let captured = Lock<[@Sendable () async -> Void]>([])
 
         /// The middleware's spawn seam: records the background work without running it.
         var spawn: @Sendable (@escaping @Sendable () async -> Void) -> Void {
@@ -58,11 +58,11 @@ struct CacheStaleWhileRevalidateTests {
     /// A responder whose body is whatever the test currently sets — so a revalidation can return a new
     /// representation and the test can prove the stored entry was replaced.
     private final class MutableResponder: HTTPResponder {
-        private let body: Mutex<String>
+        private let body: Lock<String>
         private let cacheControl: String
 
         init(body: String, cacheControl: String) {
-            self.body = Mutex(body)
+            self.body = Lock(body)
             self.cacheControl = cacheControl
         }
 

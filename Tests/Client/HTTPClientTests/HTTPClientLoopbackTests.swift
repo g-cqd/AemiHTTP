@@ -8,12 +8,12 @@
 //  zstd / gzip content decoding, body bounds, and request deadlines.
 //
 
+import AemiKernel
 import HTTPCore
 import HTTPDeflate
 import HTTPTestSupport
 import HTTPTransport
 import HTTPZstd
-import Synchronization
 import Testing
 
 @testable import HTTPClient
@@ -22,7 +22,7 @@ import Testing
 @Suite("HTTPClient — loopback end to end", .realNetwork)
 struct HTTPClientLoopbackTests {
     private final class PeerPorts: Sendable {
-        let ports = Mutex<Set<UInt16>>([])
+        let ports = Lock<Set<UInt16>>([])
 
         deinit {
             // Nothing to release beyond ARC.
@@ -31,7 +31,7 @@ struct HTTPClientLoopbackTests {
 
     /// Holds `/held` responses until released, so a test can line requests up first.
     private final class ResponseHold: Sendable {
-        private let released = Mutex(false)
+        private let released = Lock(false)
 
         func release() {
             released.withLock { $0 = true }

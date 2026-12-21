@@ -8,6 +8,7 @@
 //  it replaced, 64 requests in flight opened a new connection for one request in seven).
 //
 
+internal import AemiKernel
 internal import AemiRuntime
 internal import Synchronization
 

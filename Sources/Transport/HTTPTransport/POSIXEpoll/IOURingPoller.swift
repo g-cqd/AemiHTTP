@@ -30,9 +30,9 @@
 #if canImport(AemiIOURing)
 
     internal import AemiIOURing
+    internal import AemiKernel
     internal import CEpoll
     internal import HTTPCore
-    internal import Synchronization
 
     @safe
     final class IOURingPoller: ReadinessPoller, Sendable {
@@ -48,7 +48,7 @@
         }
 
         private let ring: IOURing
-        private let state = Mutex<State>(State())
+        private let state = Lock<State>(State())
         /// User data of the wake-up and cancel requests.
         ///
         /// Descriptors `-1` and `-2` are never armed, so these cannot collide with a poll request.

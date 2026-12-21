@@ -1,9 +1,9 @@
+import AemiKernel
 import Crypto
 import HTTPCore
 import HTTPQUIC
 import HTTPTLS
 import HTTPTransport
-import Synchronization
 import Testing
 
 @testable import HTTPClient
@@ -206,7 +206,7 @@ struct PortableQUICClientCreditTests {
             host: "127.0.0.1",
             port: 9
         )
-        let closes = Mutex<[Int32]>([])
+        let closes = Lock<[Int32]>([])
         let connection = PortableQUICClientConnection(
             host: "127.0.0.1",
             port: 9,

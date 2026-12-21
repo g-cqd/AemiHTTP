@@ -1,6 +1,6 @@
+import AemiKernel
 import Dispatch
 import Foundation
-import Synchronization
 import Testing
 
 @testable import HTTPCore
@@ -12,8 +12,8 @@ struct DescriptorGateConcurrencyTests {
         let gate = DescriptorGate(42)
         let bothEntered = DispatchSemaphore(value: 0)
         let allowExit = DispatchSemaphore(value: 0)
-        let enteredCount = Mutex(0)
-        let sealFinished = Mutex(false)
+        let enteredCount = Lock(0)
+        let sealFinished = Lock(false)
         let group = DispatchGroup()
 
         for _ in 0 ..< 2 {

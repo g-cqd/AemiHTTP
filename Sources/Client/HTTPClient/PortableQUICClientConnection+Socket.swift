@@ -1,3 +1,4 @@
+internal import AemiKernel
 internal import AemiRuntime
 internal import Crypto
 internal import Dispatch
@@ -6,7 +7,6 @@ internal import HTTPQUIC
 internal import HTTPTLS
 internal import HTTPTLSRSA
 internal import HTTPTransport
-internal import Synchronization
 
 #if canImport(Darwin)
     internal import Darwin

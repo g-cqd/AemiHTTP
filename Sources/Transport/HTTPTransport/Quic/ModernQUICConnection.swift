@@ -11,9 +11,9 @@
 //  which unwinds `inboundStreams` and tears the connection down.
 //
 
+internal import AemiKernel
 internal import HTTPConcurrency
 internal import Network
-internal import Synchronization
 
 /// A ``QUICConnection`` backed by a modern `NetworkConnection<QUIC>` (macOS 26+ backbone).
 @available(macOS 26, iOS 26, *)
@@ -30,7 +30,7 @@ final class ModernQUICConnection: QUICConnection, @unchecked Sendable {
     private let connection: Network.NetworkConnection<Network.QUIC>
     private let inbound: AsyncStream<any QUICStream>
     private let continuation: AsyncStream<any QUICStream>.Continuation
-    private let inboundTask = Mutex<Task<Void, Never>?>(nil)
+    private let inboundTask = Lock<Task<Void, Never>?>(nil)
     private let taskProvider: any TaskProvider
 
     init(

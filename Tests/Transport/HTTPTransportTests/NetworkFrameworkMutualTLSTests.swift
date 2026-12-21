@@ -10,11 +10,11 @@
 //  the mirror of the server's local identity, and is minted with `DevTLSIdentity.selfSigned`.
 //
 
+internal import AemiKernel
 internal import Dispatch
 import HTTPTestSupport
 internal import Network
 internal import Security
-internal import Synchronization
 import Testing
 
 @testable import HTTPTransport
@@ -99,7 +99,7 @@ struct NetworkFrameworkMutualTLSTests {
         .timeLimit(TestLivenessBudget.timeLimit(minutes: 1)))
     func verifyPeerPinAdmitsMatchingChain() async throws {
         let clientIdentity = try Self.clientIdentity(commonName: "pinned-client")
-        let sawNonEmptyLeaf = Mutex(false)
+        let sawNonEmptyLeaf = Lock(false)
         // Accept only a present chain whose leaf (first element) carries real DER bytes — proving the
         // `sec_protocol_metadata_access_peer_certificate_chain` → `SecCertificateCopyData` path works.
         let transport = try Self.mutualTLSTransport { chain in

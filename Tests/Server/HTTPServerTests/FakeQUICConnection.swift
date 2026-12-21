@@ -8,10 +8,10 @@
 //  regression needs and what an end-to-end loopback client cannot express.
 //
 
+import AemiKernel
 import HTTPCore
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 
 /// A ``QUICConnection`` over scripted in-memory streams, recording the server's own opened streams.
 final class FakeQUICConnection: QUICConnection, @unchecked Sendable {
@@ -25,7 +25,7 @@ final class FakeQUICConnection: QUICConnection, @unchecked Sendable {
         var ticket: AdmissionTicket?
     }
 
-    private let state = Mutex(State())
+    private let state = Lock(State())
     private let inbound: AsyncStream<any QUICStream>
     private let continuation: AsyncStream<any QUICStream>.Continuation
 

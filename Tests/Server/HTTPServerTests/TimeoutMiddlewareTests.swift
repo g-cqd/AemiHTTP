@@ -12,9 +12,9 @@
 //  bug to be fixed with more task-group logic — and a nested deadline may only narrow, never widen.
 //
 
+internal import AemiKernel
 import HTTPCore
 import HTTPServer
-internal import Synchronization
 import Testing
 
 @Suite("Middleware — per-request timeout (504)")
@@ -88,7 +88,7 @@ struct TimeoutMiddlewareTests {
     /// silently defeating the outer bound.
     @Test("a nested timeout narrows the deadline and never widens it")
     func nestedDeadlineOnlyNarrows() async {
-        let seen = Mutex<ContinuousClock.Instant?>(nil)
+        let seen = Lock<ContinuousClock.Instant?>(nil)
         let app = ClosureResponder { _, _, context in
             seen.withLock { $0 = context.deadline }
             return .text("ok")

@@ -1,4 +1,4 @@
-internal import Synchronization
+internal import AemiKernel
 
 //
 //  PortableQUICDatagramQueue.swift
@@ -20,7 +20,7 @@ final class PortableQUICDatagramQueue: Sendable {
 
     private let maxBuffered: Int
     private let maxBatchSize: Int
-    private let state = Mutex(State())
+    private let state = Lock(State())
 
     init(maxBuffered: Int = 4_096, maxBatchSize: Int = 64) {
         self.maxBuffered = maxBuffered

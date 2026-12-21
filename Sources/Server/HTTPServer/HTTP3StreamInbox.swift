@@ -28,7 +28,7 @@
 //  One producer (the stream's reader task) + one consumer (its serve loop). Not a multi-party channel.
 //
 
-internal import Synchronization
+internal import AemiKernel
 
 /// One HTTP/3 request stream's merged mailbox: inbound QUIC chunks plus routed-event wakeups.
 final class HTTP3StreamInbox: Sendable {
@@ -79,7 +79,7 @@ final class HTTP3StreamInbox: Sendable {
         }
     }
 
-    private let state = Mutex(State())
+    private let state = Lock(State())
 
     deinit {
         // No teardown beyond ARC; `close()` is what resumes any parked party.

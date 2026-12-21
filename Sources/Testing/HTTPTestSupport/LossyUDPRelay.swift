@@ -1,6 +1,6 @@
+internal import AemiKernel
 internal import Foundation
 internal import HTTPCore
-internal import Synchronization
 
 #if canImport(Darwin)
     import Darwin
@@ -43,7 +43,7 @@ public final class LossyUDPRelay: Sendable {
     public let port: UInt16
     private let front: Int32
     private let back: Int32
-    private let state = Mutex(State())
+    private let state = Lock(State())
     private let drop: DropRule
 
     /// Binds the relay and starts forwarding; `drop` picks the datagrams to lose.

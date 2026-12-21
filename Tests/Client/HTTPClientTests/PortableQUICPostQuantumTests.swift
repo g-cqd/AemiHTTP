@@ -1,7 +1,7 @@
+import AemiKernel
 import HTTPCore
 import HTTPTestSupport
 import HTTPTransport
-import Synchronization
 import Testing
 
 @testable import HTTPClient
@@ -28,7 +28,7 @@ struct PortableQUICPostQuantumTests {
     func hybridHandshake() async throws {
         let server = try await PortableQUICLoopback.start()
         defer { Task { await server.shutdown() } }
-        let initialSizes = Mutex<[Int]>([])
+        let initialSizes = Lock<[Int]>([])
         let relay = try LossyUDPRelay(upstreamPort: server.transport.boundPort) {
             way, _, datagram in
             if way == .toServer, Self.isInitial(datagram) {

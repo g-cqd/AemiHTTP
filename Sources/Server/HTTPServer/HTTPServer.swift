@@ -32,7 +32,7 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// in-flight request finishes on the generation it read while new requests pick up the new one:
     /// the graceful old/new split falls out with no drain, and no request can straddle two generations
     /// (audit CR-F12).
-    let snapshot: Mutex<ResponderSnapshot>
+    let snapshot: Lock<ResponderSnapshot>
     /// RCU-style release/acquire generation stamp matching the current snapshot generation.
     ///
     /// Grounded in McKenney & Slingwine (PDCS 1998): readers compare their per-connection cached
@@ -64,7 +64,7 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// instead of by the injected clock's address-only `Instant`.
     let epoch: C.Instant
     /// The `Alt-Svc` value advertising HTTP/3 (RFC 7838), set once the QUIC listener binds its port.
-    let altSvc = Mutex<String?>(nil)
+    let altSvc = Lock<String?>(nil)
 
     /// Set once ``shutdown()`` begins a graceful drain.
     ///
@@ -117,7 +117,7 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     /// A QUIC connection is not a ``TransportConnection`` — it multiplexes streams rather than being
     /// one — so it needs its own registry; without it the drain reached only the TCP half of the
     /// server. ``shutdown(within:)`` GOAWAYs each of these, then force-closes whatever has not drained.
-    let activeQUICConnections = Mutex<[Int: HTTP3ConnectionScope]>([:])
+    let activeQUICConnections = Lock<[Int: HTTP3ConnectionScope]>([:])
 
     /// The source of ``activeQUICConnections`` keys — a QUIC connection has no transport-assigned id.
     let nextQUICHandleID = Atomic<Int>(0)
@@ -148,7 +148,7 @@ public final class HTTPServer<C: Clock>: Sendable where C.Duration == Duration {
     ) {
         self.transport = transport
         self.quicTransport = quicTransport
-        self.snapshot = Mutex(ResponderSnapshot(responder, generation: 0))
+        self.snapshot = Lock(ResponderSnapshot(responder, generation: 0))
         self.limits = limits
         self.handlerExecution = handlerExecution
         if case .adaptive(let threshold) = handlerExecution {

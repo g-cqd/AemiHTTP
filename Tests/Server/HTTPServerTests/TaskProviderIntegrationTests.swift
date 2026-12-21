@@ -8,6 +8,7 @@
 //  `AemiTestKit.TaskProviderSpy`.
 //
 
+import AemiKernel
 import HTTPConcurrency
 import HTTPCore
 import HTTPTestSupport
@@ -71,7 +72,7 @@ struct TaskProviderIntegrationTests {
     @Test("CacheMiddleware routes stale-while-revalidate refreshes through injected TaskProvider")
     func cacheMiddlewareInjectsTaskProvider() async throws {
         let spy = TaskProviderSpy(label: "CacheMiddleware")
-        let clock = Mutex<Int>(1_000)
+        let clock = Lock<Int>(1_000)
         let cache = CacheMiddleware(now: { clock.withLock(\.self) }, taskProvider: spy)
         let hits = Atomic<Int>(0)
         let responder = ClosureResponder { _, _, _ in

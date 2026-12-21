@@ -6,8 +6,8 @@
 //  `PortableQUICSendState.sealQueuedStreamData()`.
 //
 
+import AemiKernel
 import HTTPCore
-import Synchronization
 import Testing
 
 @testable import HTTPQUIC

@@ -20,10 +20,10 @@
 //  (RFC 7301) selects "h3" for HTTP/3 (RFC 9114 §3.1). Gated to macOS 26+ via ``QUICTransportFactory``.
 //
 
+internal import AemiKernel
 public import HTTPConcurrency
 public import HTTPCore
 internal import Network
-internal import Synchronization
 
 /// The modern Network.framework QUIC server backbone (`NetworkListener<QUIC>`, macOS 26+).
 ///
@@ -37,9 +37,9 @@ internal import Synchronization
 public final class ModernQUICTransport: QUICServerTransport {
     private let configuration: TransportConfiguration
     private let limits: HTTPLimits
-    private let listenerBox = Mutex<Network.NetworkListener<Network.QUIC>?>(nil)
-    private let runTask = Mutex<Task<Void, Never>?>(nil)
-    private let bindState = Mutex<BindState>(BindState())
+    private let listenerBox = Lock<Network.NetworkListener<Network.QUIC>?>(nil)
+    private let runTask = Lock<Task<Void, Never>?>(nil)
+    private let bindState = Lock<BindState>(BindState())
     private let taskProvider: any TaskProvider
 
     /// Tracks the listener's progress toward a bound port so ``start(admission:)`` fails closed.
