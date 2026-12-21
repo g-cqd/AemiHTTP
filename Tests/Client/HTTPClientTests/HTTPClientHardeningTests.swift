@@ -68,7 +68,7 @@ struct HTTPClientHardeningTests {
             await tight.shutdown()
 
             // Default configuration enforces a non-nil decompression-bomb ratio cap (CWE-409).
-            #expect(HTTPClientConfiguration().maxDecompressionRatio == 100)
+            #expect(HTTPClientConfiguration().maxDecompressionRatio == 4_096)
         }
     }
 
