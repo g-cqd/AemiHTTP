@@ -74,7 +74,7 @@ func client(args []string) {
 		fmt.Fprintln(os.Stderr, "cannot load", *caPath, err)
 		os.Exit(2)
 	}
-	transport := &http3.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}
+	transport := &http3.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool}}
 	defer transport.Close()
 	httpClient := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 
@@ -113,7 +113,7 @@ func server() {
 		os.Exit(2)
 	}
 	h3 := &http3.Server{
-		TLSConfig:  http3.ConfigureTLSConfig(&tls.Config{Certificates: []tls.Certificate{certificate}}),
+		TLSConfig:  http3.ConfigureTLSConfig(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate}}),
 		QUICConfig: &quic.Config{},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("interop"))
