@@ -33,9 +33,11 @@ public struct HTTPClientConfiguration: Sendable {
     /// Upper bound on the response body, both on the wire and after content decoding.
     public var maxResponseBodyBytes: Int = 64 * 1_024 * 1_024
     /// Optional upper bound on decompressed/wire expansion ratio when `automaticDecompression` is on
-    /// (CWE-409). `nil` relies on `maxResponseBodyBytes` alone; set a positive integer (e.g. `100`)
-    /// when fetching untrusted URLs.
-    public var maxDecompressionRatio: Int?
+    /// (CWE-409).
+    ///
+    /// Defaults to `100` (matching generous real-world text compression while blocking
+    /// decompression bombs); set `nil` to rely on `maxResponseBodyBytes` alone.
+    public var maxDecompressionRatio: Int? = 100
     /// Advertise and decode `zstd` / `gzip` / `deflate` (and `br` where available) content codings.
     public var automaticDecompression = true
     /// Optional resolved-IP filter enforced inside `TCPClientConnector` right before `connect(2)`

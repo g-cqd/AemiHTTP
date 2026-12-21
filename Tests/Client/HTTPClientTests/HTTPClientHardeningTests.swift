@@ -66,6 +66,9 @@ struct HTTPClientHardeningTests {
                 _ = try await tight.get("http://127.0.0.1:\(port)/zstd")
             }
             await tight.shutdown()
+
+            // Default configuration enforces a non-nil decompression-bomb ratio cap (CWE-409).
+            #expect(HTTPClientConfiguration().maxDecompressionRatio == 100)
         }
     }
 
