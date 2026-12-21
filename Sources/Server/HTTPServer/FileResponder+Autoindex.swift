@@ -145,8 +145,11 @@ extension FileResponder {
     /// Percent-encodes RFC 3986 non-unreserved bytes in a single filename segment so characters such
     /// as `?`, `#`, `%`, or whitespace in filenames never alter URL structure in autoindex `href`s.
     private static func percentEncodePathSegment(_ name: String) -> String {
-        let hex: [UInt8] = Array("0123456789ABCDEF".utf8)
-        var out: [UInt8] = []
+        let hex: [Character] = [
+            "0", "1", "2", "3", "4", "5", "6", "7",
+            "8", "9", "A", "B", "C", "D", "E", "F"
+        ]
+        var out = ""
         out.reserveCapacity(name.utf8.count)
         for b in name.utf8 {
             let isUnreserved =
@@ -155,15 +158,15 @@ extension FileResponder {
                 || (b >= 0x30 && b <= 0x39)  // 0-9
                 || b == 0x2D || b == 0x2E || b == 0x5F || b == 0x7E  // - . _ ~
             if isUnreserved {
-                out.append(b)
+                out.unicodeScalars.append(UnicodeScalar(b))
             }
             else {
-                out.append(0x25)  // '%'
+                out.append("%")
                 out.append(hex[Int(b >> 4)])
                 out.append(hex[Int(b & 0x0F)])
             }
         }
-        return String(bytes: out, encoding: .utf8) ?? name
+        return out
     }
 
     /// HTML-escapes `&`, `<`, `>`, `"`, `'` via SIMD `AemiKernel.HTMLEscape` so a crafted filename
