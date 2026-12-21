@@ -67,6 +67,9 @@ extension FileResponder {
             return []
         }
         defer { unsafe closedir(stream) }
+        // `dup` shares the open file description's directory offset, so a second autoindex request
+        // on the same cached root directory descriptor would start at EOF unless rewound (CWE-362).
+        unsafe rewinddir(stream)
         var entries: [Entry] = []
         while let record = unsafe readdir(stream) {
             guard let entry = unsafe Self.entry(record, in: directory) else {
@@ -108,14 +111,17 @@ extension FileResponder {
 
     /// Renders the listing as an HTML document, escaping every entry name (XSS-safe).
     private static func renderAutoindex(requestPath: String, entries: [Entry]) -> String {
-        let title = htmlEscaped(requestPath)
+        let normalizedBase = Self.normalizedDirectoryPath(requestPath)
+        let title = htmlEscaped(normalizedBase)
         var html = "<!DOCTYPE html>\n"
         html += "<html><head><meta charset=\"utf-8\"><title>Index of \(title)</title></head>\n"
         html += "<body><h1>Index of \(title)</h1>\n"
         html += "<table><tr><th>Name</th><th>Size</th><th>Last modified</th></tr>\n"
         for entry in entries {
             let display = entry.isDirectory ? entry.name + "/" : entry.name
-            let href = htmlEscaped(join(requestPath, display))
+            let encodedSegment =
+                Self.percentEncodePathSegment(entry.name) + (entry.isDirectory ? "/" : "")
+            let href = htmlEscaped(normalizedBase + encodedSegment)
             let name = htmlEscaped(display)
             let size = entry.isDirectory ? "-" : String(entry.size)
             html += "<tr><td><a href=\"\(href)\">\(name)</a></td>"
@@ -125,9 +131,39 @@ extension FileResponder {
         return html
     }
 
-    /// Joins a request path and an entry name with exactly one slash.
-    private static func join(_ requestPath: String, _ name: String) -> String {
-        requestPath.hasSuffix("/") ? requestPath + name : requestPath + "/" + name
+    /// Normalizes a directory request path: strips query/fragment and collapses repeated slashes
+    /// so `//` can never produce protocol-relative `<a href="//entry">` links (CWE-601).
+    private static func normalizedDirectoryPath(_ requestPath: String) -> String {
+        let pathOnly = requestPath.prefix { $0 != "?" && $0 != "#" }
+        let segments = pathOnly.split(separator: "/")
+        guard !segments.isEmpty else {
+            return "/"
+        }
+        return "/" + segments.joined(separator: "/") + "/"
+    }
+
+    /// Percent-encodes RFC 3986 non-unreserved bytes in a single filename segment so characters such
+    /// as `?`, `#`, `%`, or whitespace in filenames never alter URL structure in autoindex `href`s.
+    private static func percentEncodePathSegment(_ name: String) -> String {
+        let hex: [UInt8] = Array("0123456789ABCDEF".utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(name.utf8.count)
+        for b in name.utf8 {
+            let isUnreserved =
+                (b >= 0x41 && b <= 0x5A)  // A-Z
+                || (b >= 0x61 && b <= 0x7A)  // a-z
+                || (b >= 0x30 && b <= 0x39)  // 0-9
+                || b == 0x2D || b == 0x2E || b == 0x5F || b == 0x7E  // - . _ ~
+            if isUnreserved {
+                out.append(b)
+            }
+            else {
+                out.append(0x25)  // '%'
+                out.append(hex[Int(b >> 4)])
+                out.append(hex[Int(b & 0x0F)])
+            }
+        }
+        return String(bytes: out, encoding: .utf8) ?? name
     }
 
     /// HTML-escapes `&`, `<`, `>`, `"`, `'` via SIMD `AemiKernel.HTMLEscape` so a crafted filename

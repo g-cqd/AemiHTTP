@@ -280,4 +280,36 @@ struct Phase4bMiddlewareTests {
         let res = await app.respond(to: req, body: .collected([]), context: secureContext)
         #expect(res.head.status == .forbidden)
     }
+
+    @Test("CSRFMiddleware exemptPathPrefixes enforces segment boundaries and rejects .. traversal")
+    func csrfExemptPrefixesEnforceSegmentBoundaries() async {
+        let app = ClosureResponder { _, _, _ in
+            ServerResponse(HTTPResponse(status: .ok))
+        }
+        .wrapped(by: CSRFMiddleware(exemptPathPrefixes: ["/webhooks"]))
+
+        var crossSite = HTTPFields()
+        _ = crossSite.append("cross-site", for: .secFetchSite)
+
+        let exactOK = await app.respond(
+            to: HTTPRequest(method: .post, path: "/webhooks/stripe", headerFields: crossSite),
+            body: .collected([]),
+            context: RequestContext()
+        )
+        #expect(exactOK.head.status == .ok)
+
+        let siblingBlocked = await app.respond(
+            to: HTTPRequest(method: .post, path: "/webhooks-admin", headerFields: crossSite),
+            body: .collected([]),
+            context: RequestContext()
+        )
+        #expect(siblingBlocked.head.status == .forbidden)
+
+        let traversalBlocked = await app.respond(
+            to: HTTPRequest(method: .post, path: "/webhooks/../account", headerFields: crossSite),
+            body: .collected([]),
+            context: RequestContext()
+        )
+        #expect(traversalBlocked.head.status == .forbidden)
+    }
 }

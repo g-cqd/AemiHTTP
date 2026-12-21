@@ -273,7 +273,7 @@ public struct ReverseProxyResponder: HTTPResponder {
             let forToken = peerHost.contains(":") ? "\"[\(peerHost)]\"" : peerHost
             var forwarded = "for=\(forToken);proto=\(proto)"
             if let incomingHost = request.effectiveAuthority {
-                forwarded += ";host=\"\(incomingHost)\""
+                forwarded += ";host=\"\(Self.escapeRFC7239QuotedString(incomingHost))\""
             }
             _ = fields.append(forwarded, for: .forwarded)
         }
@@ -308,6 +308,24 @@ public struct ReverseProxyResponder: HTTPResponder {
             path: targetPath,
             headerFields: fields
         )
+    }
+
+    /// Escapes `\` and `"` and strips control bytes inside an RFC 7239 quoted-string parameter so
+    /// a programmatically constructed authority can never inject extra `Forwarded` parameters.
+    private static func escapeRFC7239QuotedString(_ value: String) -> String {
+        var out = ""
+        out.reserveCapacity(value.utf8.count)
+        for scalar in value.unicodeScalars {
+            let v = scalar.value
+            if v < 0x20 || v == 0x7F {
+                continue
+            }
+            if scalar == "\\" || scalar == "\"" {
+                out.append("\\")
+            }
+            out.unicodeScalars.append(scalar)
+        }
+        return out
     }
 
     private func rewritePath(_ path: String, upstream: ProxyUpstream) -> String {

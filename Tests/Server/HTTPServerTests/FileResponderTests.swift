@@ -295,6 +295,14 @@ struct FileResponderTests {
             #expect(html.contains("a&amp;b&lt;c.txt"))  // escaped
             #expect(!html.contains("a&b<c.txt"))  // never the raw, unescaped name
             #expect(html.contains("plain.txt"))
+
+            // Double-slash root request must not emit protocol-relative `href="//entry"` links (CWE-601),
+            // and special URL chars in filenames must be percent-encoded in `href`.
+            let dbl = await responder.respond(to: get("//"), body: [])
+            let dblHTML = String(bytes: dbl.body, encoding: .utf8) ?? ""
+            #expect(!dblHTML.contains("href=\"//"))
+            #expect(dblHTML.contains("href=\"/plain.txt\""))
+            #expect(dblHTML.contains("href=\"/a%26b%3Cc.txt\""))
         }
     }
 

@@ -108,6 +108,28 @@ struct LocalCAAndHTTPSRedirectTests {
             context: RequestContext()
         )
         #expect(crlfResp.head.status == .badRequest)
+
+        // When allowedHosts is configured, unrecognized Host headers return 421 Misdirected Request (CWE-601).
+        let restricted = HTTPSRedirectResponder(
+            httpsPort: 443,
+            allowedHosts: ["app.example.test"]
+        )
+        let okRestricted = await restricted.respond(
+            to: req,
+            body: .collected([]),
+            context: RequestContext()
+        )
+        #expect(okRestricted.head.status == .permanentRedirect)
+
+        var evilHeaders = HTTPFields()
+        _ = evilHeaders.setValue("phishing.example", for: .host)
+        let evilReq = HTTPRequest(method: .get, path: "/login", headerFields: evilHeaders)
+        let rejected = await restricted.respond(
+            to: evilReq,
+            body: .collected([]),
+            context: RequestContext()
+        )
+        #expect(rejected.head.status == .misdirectedRequest)
     }
 
     #if canImport(Network) || HTTP_PORTABLE_TLS

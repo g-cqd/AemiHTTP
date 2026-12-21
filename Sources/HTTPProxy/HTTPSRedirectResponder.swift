@@ -16,24 +16,37 @@ public struct HTTPSRedirectResponder: HTTPResponder, Sendable {
     private let resolveHTTPSPort: @Sendable () -> UInt16
     /// Fallback hostname used if the incoming request lacks a `Host` header.
     public let fallbackHost: String
+    /// Optional lowercased hostname allowlist (CWE-601).
+    ///
+    /// When non-empty, requests whose `Host` is not in `allowedHosts` are rejected with
+    /// `421 Misdirected Request` instead of redirecting to an attacker-controlled host.
+    public let allowedHosts: Set<String>?
 
     /// Creates a redirect responder pointing at a fixed `httpsPort`.
-    public init(httpsPort: UInt16, fallbackHost: String = "localhost") {
+    public init(
+        httpsPort: UInt16,
+        fallbackHost: String = "localhost",
+        allowedHosts: Set<String>? = nil
+    ) {
         self.resolveHTTPSPort = { httpsPort }
         self.fallbackHost = fallbackHost
+        self.allowedHosts = allowedHosts.map { Set($0.map { $0.lowercased() }) }
     }
 
     /// Creates a redirect responder resolving the target HTTPS port dynamically (useful with port 0).
     public init(
         resolveHTTPSPort: @escaping @Sendable () -> UInt16,
-        fallbackHost: String = "localhost"
+        fallbackHost: String = "localhost",
+        allowedHosts: Set<String>? = nil
     ) {
         self.resolveHTTPSPort = resolveHTTPSPort
         self.fallbackHost = fallbackHost
+        self.allowedHosts = allowedHosts.map { Set($0.map { $0.lowercased() }) }
     }
 
-    /// Answers `request` with `308 Permanent Redirect` to `https://<host>[:port]<path>`, or
-    /// `400 Bad Request` if the incoming `Host` header is malformed.
+    /// Answers `request` with `308 Permanent Redirect` to `https://<host>[:port]<path>`,
+    /// `400 Bad Request` if the incoming `Host` header is malformed, or `421 Misdirected Request`
+    /// when `allowedHosts` is configured and does not contain the incoming host (CWE-601).
     public func respond(
         to request: HTTPRequest,
         body _: RequestBody,
@@ -42,6 +55,9 @@ public struct HTTPSRedirectResponder: HTTPResponder, Sendable {
         let rawHost = request.headerFields[.host] ?? request.authority ?? fallbackHost
         guard let hostOnly = Self.extractSafeHost(from: rawHost) else {
             return ServerResponse(HTTPResponse(status: .badRequest))
+        }
+        if let allowedHosts, !allowedHosts.isEmpty, !allowedHosts.contains(hostOnly.lowercased()) {
+            return ServerResponse(HTTPResponse(status: .misdirectedRequest))
         }
         let targetPort = resolveHTTPSPort()
         let authority = targetPort == 443 ? hostOnly : "\(hostOnly):\(targetPort)"

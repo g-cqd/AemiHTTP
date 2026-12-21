@@ -47,7 +47,7 @@ public struct CSRFMiddleware: HTTPMiddleware {
         if request.method == .get || request.method == .head || request.method == .options {
             return await next.respond(to: request, body: body, context: context)
         }
-        if exemptPathPrefixes.contains(where: { request.path.hasPrefix($0) }) {
+        if Self.isExempt(path: request.path, prefixes: exemptPathPrefixes) {
             return await next.respond(to: request, body: body, context: context)
         }
         if let origin = request.headerFields[.origin], trustedOrigins.contains(origin) {
@@ -76,6 +76,29 @@ public struct CSRFMiddleware: HTTPMiddleware {
             }
         }
         return await next.respond(to: request, body: body, context: context)
+    }
+
+    /// Segment-aware prefix match that rejects `..` traversal segments and requires a `/` boundary
+    /// (or exact match) so an exemption for `"/webhooks"` does not exempt `"/webhooks-admin"` or
+    /// `"/webhooks/../account"` (CWE-352).
+    private static func isExempt(path: String, prefixes: [String]) -> Bool {
+        guard !prefixes.isEmpty else {
+            return false
+        }
+        let pathOnly = String(path.prefix { $0 != "?" && $0 != "#" })
+        guard !pathOnly.split(separator: "/").contains("..") else {
+            return false
+        }
+        return prefixes.contains { prefix in
+            guard pathOnly.hasPrefix(prefix) else {
+                return false
+            }
+            if prefix.hasSuffix("/") || pathOnly.count == prefix.count {
+                return true
+            }
+            let boundary = pathOnly.index(pathOnly.startIndex, offsetBy: prefix.count)
+            return pathOnly[boundary] == "/"
+        }
     }
 
     private static func originMatchesAuthority(
