@@ -122,7 +122,7 @@ func aemiDependency() -> Package.Dependency {
     }
     return .package(
         url: "https://github.com/g-cqd/Aemi.git",
-        from: "0.1.14"
+        from: "0.1.15"
     )
 }
 
@@ -167,7 +167,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/g-cqd/AemiJSON.git",
-            from: "0.2.12"
+            from: "0.2.13"
         ),
         .package(
             url: "https://github.com/g-cqd/Contracts.git",
