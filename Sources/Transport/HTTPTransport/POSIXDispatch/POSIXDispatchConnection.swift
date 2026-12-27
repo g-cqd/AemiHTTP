@@ -59,13 +59,6 @@ public final class POSIXDispatchConnection: TransportConnection {
     /// is drained, and — through ``sendFile(descriptor:offset:length:)`` — every chunk of a file body.
     private let sendOwner = DirectionOwner<Void>()
 
-    /// How many directions currently have a parked waiter — 0, 1, or 2.
-    ///
-    /// Exposed for the P0.2 invariant: with a read and a write both parked this is 2. Under the former
-    /// single-slot design it could only ever be 1, because the later parker overwrote the earlier. See
-    /// ``waiters`` for why that mattered.
-    var parkedDirectionCount: Int { waiters.withLock(\.parked).count }
-
     /// A parked read or write: its readiness source plus a closure that fails the awaiting continuation
     /// (read → EOF, write → error) when the connection is torn down out from under it.
     private struct Waiter {
