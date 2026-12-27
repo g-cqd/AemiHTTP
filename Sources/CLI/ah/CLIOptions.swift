@@ -118,12 +118,15 @@ struct CLIOptions: Sendable {
 
     enum Command: Sendable {
         case help
+        case version
         case serve(ServeConfig)
         case proxy(ProxyConfig)
         case stack(StackConfig)
         case inspect(InspectConfig)
         case trust(TrustConfig)
     }
+
+    static let version = "0.1.21"
 
     struct TrustConfig: Sendable {
         var caDirectory: String?
@@ -162,6 +165,9 @@ struct CLIOptions: Sendable {
         }
         if first == "-h" || first == "--help" || first == "help" {
             return Self(command: .help, common: CommonConfig())
+        }
+        if first == "-V" || first == "--version" || first == "version" {
+            return Self(command: .version, common: CommonConfig())
         }
         let rest = Array(args.dropFirst())
         switch first {

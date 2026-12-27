@@ -36,6 +36,8 @@ enum AHCLI {
             switch options.command {
                 case .help:
                     print(CLIOptions.usage)
+                case .version:
+                    print(CLIOptions.version)
                 case .serve(let serve):
                     try await runServe(serve, common: options.common)
                 case .proxy(let proxy):

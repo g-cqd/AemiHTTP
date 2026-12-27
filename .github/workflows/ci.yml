@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   merge_group:
   # On-demand full run; with `update_baseline` it also captures a runner-class benchmark
@@ -37,10 +38,34 @@ jobs:
   # this package's own and runs after it. `.ci/swift-ci local` runs the same checks on a developer's machine.
   ci:
     name: Checks
-    uses: g-cqd/swift-ci/.github/workflows/swift-ci.yml@841575d0ad11004f226a3b5aedbb1481d0b8350d # v0.3.4
+    uses: g-cqd/swift-ci/.github/workflows/swift-ci.yml@841575d0ad11004f226a3b5aedbb1481d0b8350d # v0.3.7
     permissions:
       contents: read
       actions: write # a save prunes the caches it replaces
+    secrets:
+      DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+      DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+      NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+
+  publish:
+    name: Release
+    needs: ci
+    if: ${{ needs.ci.outputs.publish == 'true' && needs.ci.result == 'success' }}
+    uses: g-cqd/swift-ci/.github/workflows/publish.yml@841575d0ad11004f226a3b5aedbb1481d0b8350d # v0.3.7
+    permissions:
+      contents: write
+
+  attest:
+    name: Attest · Build Provenance
+    needs: [ci, publish]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.publish.result == 'success' }}
+    uses: g-cqd/swift-ci/.github/workflows/attest-release.yml@841575d0ad11004f226a3b5aedbb1481d0b8350d # v0.3.7
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
 
   # ---------------------------------------------------------------------------
   # SE-0458 strict memory safety — the STAGED gate (ADR 0009, superseding ADR 0002).

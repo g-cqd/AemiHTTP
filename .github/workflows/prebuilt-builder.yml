@@ -1,0 +1,75 @@
+name: Prebuilt Builder Image
+
+# Builds and publishes ghcr.io/g-cqd/aemihttp-builder:<version> (and :latest) on every v* release tag
+# so downstream Linux CI workflows can reuse precompiled AemiHTTP, CCryptoBoringSSL, swift-crypto,
+# swift-certificates, HTTPTLS, HTTPQUIC, HTTPClient, HTTPServer, and the prebuilt `ah` CLI binary.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: prebuilt-builder-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-image:
+    name: Publish ghcr.io/g-cqd/aemihttp-builder
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute image tags
+        id: meta
+        run: |
+          raw="${GITHUB_REF_NAME}"
+          ver="${raw#v}"
+          tags="ghcr.io/g-cqd/aemihttp-builder:${ver}"
+          if [[ "$raw" == v* ]]; then
+            tags="${tags},ghcr.io/g-cqd/aemihttp-builder:latest"
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@4907a6ddec9925e95a0a9e82d737909242048105 # v4.1.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push prebuilt AemiHTTP builder image
+        run: |
+          cat > /tmp/Dockerfile.aemihttp-builder <<'EOF'
+          FROM swift:6.4.1-noble
+          RUN apt-get update -qq \
+              && apt-get install -y -qq --no-install-recommends libbrotli-dev ca-certificates curl \
+              && rm -rf /var/lib/apt/lists/*
+          WORKDIR /opt/aemihttp
+          COPY . /opt/aemihttp/src
+          RUN cd /opt/aemihttp/src \
+              && swift build -c release --enable-experimental-prebuilts \
+                   --cache-path /opt/aemihttp/spm-cache \
+                   --scratch-path /opt/aemihttp/build \
+                   --product AemiHTTP --product HTTPClient --product HTTPServer \
+                   --product HTTPCore --product HTTPDeflate --product HTTPZstd --product ah \
+              && install -m 0755 /opt/aemihttp/build/release/ah /usr/local/bin/ah \
+              && rm -rf /opt/aemihttp/src/.git
+          ENV AEMIHTTP_PREBUILT_CACHE=/opt/aemihttp/spm-cache \
+              AEMIHTTP_PREBUILT_BUILD=/opt/aemihttp/build
+          EOF
+          IFS=',' read -ra tag_list <<< "${{ steps.meta.outputs.tags }}"
+          tag_args=()
+          for t in "${tag_list[@]}"; do
+            tag_args+=(-t "$t")
+          done
+          docker build -f /tmp/Dockerfile.aemihttp-builder "${tag_args[@]}" .
+          for t in "${tag_list[@]}"; do
+            docker push "$t"
+          done
