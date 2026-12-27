@@ -24,25 +24,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Compute image tags
         id: meta
         run: |
           raw="${GITHUB_REF_NAME}"
-          ver="${raw#v}"
-          tags="ghcr.io/g-cqd/aemihttp-builder:${ver}"
           if [[ "$raw" == v* ]]; then
-            tags="${tags},ghcr.io/g-cqd/aemihttp-builder:latest"
+            ver="${raw#v}"
+            tags="ghcr.io/g-cqd/aemihttp-builder:${ver},ghcr.io/g-cqd/aemihttp-builder:latest"
+          else
+            ver="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//' || echo main)"
+            tags="ghcr.io/g-cqd/aemihttp-builder:${ver},ghcr.io/g-cqd/aemihttp-builder:latest"
           fi
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
-        uses: docker/login-action@4907a6ddec9925e95a0a9e82d737909242048105 # v4.1.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
 
       - name: Build and push prebuilt AemiHTTP builder image
         run: |
