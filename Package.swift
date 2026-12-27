@@ -171,7 +171,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/g-cqd/Contracts.git",
-            from: "0.2.8"
+            from: "0.2.9"
         ),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.8.1"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.16.2"),
