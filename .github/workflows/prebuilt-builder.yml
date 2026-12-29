@@ -49,6 +49,8 @@ jobs:
         run: |
           cat > /tmp/Dockerfile.aemihttp-builder <<'EOF'
           FROM swift:6.4.1-noble
+          LABEL org.opencontainers.image.source="https://github.com/g-cqd/AemiHTTP" \
+                org.opencontainers.image.description="Prebuilt AemiHTTP + ah CLI + Swift 6.4.1 Linux builder image"
           RUN apt-get update -qq \
               && apt-get install -y -qq --no-install-recommends libbrotli-dev ca-certificates curl \
               && rm -rf /var/lib/apt/lists/*
